@@ -1,0 +1,54 @@
+//! Keel — Architecture Synthesis & Trade-off Engine.
+//!
+//! The core has no dependency on UI, HTTP or persistence.
+
+pub mod bundle;
+pub mod catalog;
+pub mod compare;
+pub mod control;
+pub mod engine;
+pub mod explore;
+pub mod liveness;
+pub mod model;
+pub mod pareto;
+pub mod protocol;
+pub mod recognize;
+pub mod reconstruction;
+pub mod report;
+pub mod server;
+pub mod sim;
+pub mod spec;
+pub mod synthesis;
+pub mod verify;
+
+/// Engine and model version: results are reproducible for identical inputs and version.
+pub const ENGINE_VERSION: &str = concat!("keel-core/", env!("CARGO_PKG_VERSION"), " model/1");
+
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunReport {
+    pub engine_version: String,
+    pub problem: spec::Problem,
+    pub candidates: Vec<verify::CandidateReport>,
+    /// Candidates whose verdict is VERIFIED; empty means "no valid solution" in this set.
+    pub admissible: Vec<String>,
+}
+
+pub fn run(problem: &spec::Problem, protocols: &[protocol::Protocol]) -> RunReport {
+    let candidates: Vec<verify::CandidateReport> = protocols
+        .iter()
+        .map(|p| verify::verify(problem, p))
+        .collect();
+    let admissible = candidates
+        .iter()
+        .filter(|c| c.verdict == verify::Verdict::Verified)
+        .map(|c| c.protocol.id.clone())
+        .collect();
+    RunReport {
+        engine_version: ENGINE_VERSION.into(),
+        problem: problem.clone(),
+        candidates,
+        admissible,
+    }
+}

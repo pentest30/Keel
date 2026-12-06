@@ -1,0 +1,531 @@
+# Keel — Architecture Synthesis & Trade-off Engine (M1, M2, M4, M5)
+
+A Rust implementation of milestones **M1**, **M2**, **M4** and **M5** from `MVP_REQUIREMENTS.md`:
+
+- **M1:** state and transition types, the primitive library, an explicit-state checker
+  for safety and fairness-aware liveness, the reference catalog and the verification
+  acceptance scenarios.
+- **M2:** bounded synthesis from the primitives, pruning rules that each give a
+  reason, merging of behaviourally identical candidates, minimal admissible designs,
+  structural pattern recognition, and a conflict analysis when no valid solution exists.
+
+- **M4:** a seeded discrete-event simulator, independent of the checker, that runs each
+  admissible design's own protocol stages under a common workload. It provides the
+  analytical outage benchmark, Pareto comparison that handles noise and missing data, a
+  disclosed weighted ranking, priority and workload sensitivity, and a JSON export that
+  re-runs identically.
+
+- **M5:** a local web UI and HTTP API. Runs execute on a bounded background executor
+  and can be cancelled, keeping partial results. Run inputs and results are persisted
+  and immutable, while decisions are appended. Exports are a Markdown ADR and a JSON
+  bundle; re-importing the bundle into the same engine reproduces the run exactly. The
+  whole decision workflow runs locally, with no AI service.
+
+M3 extensions (message ordering, an independent journal authority) are not built yet.
+
+## The decision workflow (M5)
+
+```bash
+cargo run --release -- serve            # http://127.0.0.1:8080, runs stored in ./keel-data
+```
+
+Options: `--addr host:port`, `--data <dir>`, and `--jobs <n>` for concurrent runs (each
+run already uses every core while verifying).
+
+Open the URL. The four views follow FR-08:
+
+1. **Problem.** A structured form covers authorities, requirements, capabilities
+   (yes/no/unknown), the finite domain, the failure model and search limits. Below it
+   are the workload (a preset, quick fields, or the full JSON) and the objectives with
+   optional weights. *Validate* lists the properties that will be checked. *Run* queues
+   the job. When you open a past run, the form shows its inputs; running again creates
+   a new run and keeps the old one.
+2. **Candidates.** This view shows the outcome and search statistics, and a card per
+   minimal verified design with its request-path diagram and workers. Rejections are
+   grouped by violated property, each with its shortest counterexample trace. It also
+   shows the pruning rules applied, minimal relaxations when no design is valid, and a
+   filterable table of every candidate. Opening a candidate verifies it fully (not the
+   early-stopped screening) and shows every property's verdict and counterexample.
+3. **Simulation.** A metrics table gives mean ± standard deviation over repetitions,
+   with the best value per objective in bold. Two time-series charts follow, with
+   outage windows, a hover crosshair and legend toggles. The view ends with the
+   analytical check, the Pareto frontier with dominated designs still inspectable, the
+   disclosed weighted ranking, and priority and workload sensitivity.
+4. **Decision.** Choose a verified design. Frontier designs are trade-offs; choosing a
+   dominated one requires a reason. Add a rationale, a reason for each rejected option,
+   unresolved items and who decided. Decisions are appended, never overwritten. Download
+   the ADR or the bundle here, and preview the ADR.
+
+A bar on every view shows the run id, status and progress, a *Cancel* button, the input
+hash (FNV-1a of the canonical request and the engine version), the engine version and
+whether the run reproduces an imported bundle. *Import bundle* in the sidebar re-runs a
+bundle and reports `identical` or `differs`.
+
+### HTTP API (spec §6)
+
+| Method & path | Purpose |
+|---|---|
+| `POST /problems` | Validate and store a problem; returns its id and the properties to check |
+| `GET /problems/{id}` | A stored problem |
+| `POST /runs` | Queue a run: `{problem, workload?, objectives?, weights?, workload_sensitivity?, include?}` → 202 |
+| `GET /runs` | Run summaries (status, progress, outcome, decision, reproduction) |
+| `GET /runs/{id}` | Inputs, status, progress and results (the candidate list is served separately) |
+| `GET /runs/{id}/candidates?verdict=&q=&offset=&limit=` | Filtered, paged candidate summaries |
+| `GET /runs/{id}/candidates/{candidateId}` | Full verification evidence for one candidate (URL-encode the id) |
+| `POST /runs/{id}/cancel` | Cancel a queued or running job; partial results are kept and marked |
+| `POST /runs/{id}/decisions` | Append a decision `{chosen, rationale, rejected?, unresolved?, decided_by?}` |
+| `GET /runs/{id}/export?format=md\|json` | ADR (Markdown) or bundle (JSON) |
+| `POST /runs/import` | Re-run a bundle and compare its results |
+| `GET /meta` | Engine version, scenario and workload templates, metrics, catalog |
+
+Errors come back as `{"errors": [...]}` with status 400, 404, 409, 415 or 422, and 429
+when the queue is full. The server binds to 127.0.0.1 by default. It answers only
+requests whose `Host` is its own address, which guards against DNS rebinding. It accepts
+only `application/json` POST bodies, which blocks cross-site form posts. The UI is
+served with a strict Content-Security-Policy. There is no authentication: this is a
+local, single-user tool.
+
+**Persistence.** Each run is stored in `<data>/runs/<id>.json`, written atomically
+through a temporary file and a rename. A run that was in progress when the server
+stopped is loaded back as `interrupted`.
+
+**The bundle** (`keel.bundle/0.1`) contains:
+
+- the request: problem, failure model, limits, workload with seed, objectives, weights
+- the checked properties with their formulas
+- the synthesis report: candidate definitions, verdict per property, exploration
+  bounds, counterexamples, assumptions, pruning, conflicts
+- the comparison: per-repetition metrics, summaries, Pareto result, ranking,
+  sensitivity
+- the decision history, including rejected options with rationale and unresolved items
+- limitations, the engine version and the input hash
+
+Wall-clock timings are kept out of the results, so a re-run compares byte for byte.
+
+From the command line:
+
+```bash
+cargo run --release -- bundle --scenario event-first --workload order-confirmation > bundle.json
+```
+
+```bash
+cargo run --release -- reproduce bundle.json       # "Reproduced: the re-run is identical ..."
+```
+
+```bash
+cargo run --release -- adr bundle.json > ADR.md    # the same ADR as the UI export
+```
+
+`bundle --no-workload` stops after verification. `reproduce` refuses a bundle made by
+another engine version, and reports a bundle whose request no longer matches its input
+hash.
+
+## Run it
+
+You need Rust 1.85 or later (edition 2024). There are no external services.
+
+```bash
+cargo test --release
+```
+
+```bash
+cargo run --release -- verify                         # db-first scenario, every catalog protocol, with traces
+```
+
+```bash
+cargo run --release -- verify --scenario event-first --no-traces
+```
+
+```bash
+cargo run --release -- verify --protocol commit-gated-timeout-discard --assumptions
+```
+
+```bash
+cargo run --release -- verify --problem examples/db-first.json --json
+```
+
+```bash
+cargo run --release -- catalog
+```
+
+```bash
+cargo run --release -- synthesize --scenario db-first            # derive designs from the problem alone
+```
+
+```bash
+cargo run --release -- synthesize --scenario event-first --traces --assumptions
+```
+
+```bash
+cargo run --release -- synthesize --scenario broker-only-db-first   # contradictory: no valid solution
+```
+
+```bash
+cargo run --release -- synthesize --scenario db-first --max-steps 4 --all --json
+```
+
+```bash
+cargo run --release -- show 'db:S>C.ce>L|-|dedup'                   # full evidence for one candidate
+```
+
+```bash
+cargo run --release -- simulate --scenario event-first                 # AC-10 outage benchmark (default workload)
+```
+
+```bash
+cargo run --release -- simulate --scenario event-first --workload order-confirmation --weights acceptance_rate=3,convergence_latency_p99=1,cost=1 --sensitivity
+```
+
+```bash
+cargo run --release -- simulate --scenario event-first --workload saturated   # AC-11: non-draining backlog
+```
+
+```bash
+cargo run --release -- simulate --scenario db-first --workload examples/order-confirmation.workload.json --json > report.json
+```
+
+```bash
+cargo run --release -- reproduce report.json                           # AC-14: identical re-run
+```
+
+Exit codes: `0` means at least one candidate was verified, `2` means no valid solution,
+and `1` means invalid input.
+
+## Results on the reference scenarios
+
+| Candidate | db-first | event-first | Why it fails |
+|---|---|---|---|
+| dual-write-db-first | REJECTED | REJECTED | INV-03: lost event (commit, then crash before publish) |
+| dual-write-publish-first | REJECTED | REJECTED | INV-01: ghost event (publish, then rollback) |
+| outbox | **VERIFIED** | **VERIFIED** | |
+| outbox-no-dedup | REJECTED | REJECTED | INV-04: a lost ACK leads to a second business effect |
+| outbox-unsafe-cleanup | REJECTED | REJECTED | INV-03: row deleted before a confirmed send |
+| outbox-unchecked | REJECTED | REJECTED | INV-08: 60 + 60 units authorized against a stock of 100 |
+| listen-to-yourself | REJECTED | **VERIFIED** | INV-05: the event is visible before the DB effect |
+| listen-to-yourself-unchecked | REJECTED | REJECTED | INV-08 (and INV-05 under db-first) |
+| commit-gated | **VERIFIED** | **VERIFIED** | |
+| commit-gated-timeout-discard | REJECTED | REJECTED | INV-03: resolver discards, then a late commit |
+| cdc-reconstruction | **VERIFIED** | **VERIFIED** | |
+| cdc-unsafe-retention | REJECTED | REJECTED | INV-03: history expires before publication |
+
+Each reference case has 139 to 5,286 reachable states. All 12 candidates on one scenario
+(about 14,500 states in total) take roughly 35 ms on a 4-vCPU Xeon @ 2.3 GHz.
+NFR-03 targets 10,000 states within 5 s per case.
+
+## Synthesis (M2)
+
+**Search.** For each allowed authority, the engine considers:
+
+- every request-path sequence of up to `limits.max_steps` steps (default 3) drawn from
+  22 step variants
+- crossed with every combination of background workers, at most one variant per kind
+- crossed with both consumer dedup tactics
+
+`src/synthesis.rs` knows no pattern names. A test checks that its source contains none
+of the catalog's pattern labels and never calls the recognizer.
+
+**Pruning, with reasons.** Two groups of rules remove impossible, dead or redundant
+structures:
+
+- request-path rules S01–S10, such as a repeated primitive, no commit point, an empty
+  transaction, RELEASE without STAGE, or a redundant pre-check
+- data-flow rules W1–W4, such as a worker with no input, a durable record nothing reads,
+  or a staged event that is never released
+
+Unsafe designs are *not* pruned. They go to the verifier, so their counterexamples stay
+inspectable. Then admission rules C1 and C2 drop candidates whose authority is not
+allowed or that need a capability declared `no`. Every rule reports its count and an
+example candidate.
+
+**Verification.** Candidates are screened in parallel. The order of results is fixed, so
+runs are deterministic. A candidate's exploration stops at its first mandatory safety
+violation: it is rejected either way, and its other properties are reported as "not
+evaluated". `keel show <id>` gives the full evidence. Candidates explored to completion
+are fingerprinted (FNV over the labelled transition system), and identical models are
+merged as behavioural duplicates.
+
+**Minimal designs.** A verified design is *minimal* when no other verified design is a
+strict sub-structure of it. A sub-structure has the same authority, a subsequence of
+steps using fewer flags, a subset of workers, and dedup no stronger. Minimal designs are
+then labelled by structural signature (`src/recognize.rs`). The labels never affect
+admissibility, and a design that matches no signature is reported as an "unclassified
+composition".
+
+| Scenario | Candidates | Time | Minimal verified designs found |
+|---|---|---|---|
+| db-first, ≤3 steps | 3,636 (180 verified) | ~2.2 s | Transactional Outbox, CDC + reconstruction, Commit-Gated Messaging |
+| event-first, ≤3 steps | 3,636 (184 verified) | ~2.2 s | the three above + Listen to Yourself |
+| event-first, ≤4 steps | 7,728 (336 verified) | ~4.3 s | same four families |
+| broker-only + db-first (contradictory) | 102 (0 verified) | ~2.1 s | none; relax: allow DB authority, or drop INV-05, or drop INV-02 |
+
+Times are wall clock on 4 vCPUs (Xeon @ 2.3 GHz).
+
+Results worth noting:
+
+- The minimal commit-gated design is `STAGE -> DB_COMMIT` with a fenced resolver and
+  *no* RELEASE in the request path: the resolver is enough. Without the resolver,
+  `STAGE -> DB_COMMIT -> RELEASE` fails LIV-01 (crash before release).
+- The minimal outbox keeps its rows forever. Cleanup is a retention and storage
+  trade-off for the simulation (M4), not a correctness requirement.
+- Outbox and CDC have isomorphic models (223 states each). They are deliberately not
+  merged: their labels differ and so will their operational costs.
+
+**No valid solution (AC-12).** The search is repeated without the authority and
+capability declarations, and the engine reports the minimal sets of constraints whose
+relaxation would admit a design. Screening gives exact blocking sets for fully explored
+candidates and lower bounds for those stopped early. A candidate whose lower bound
+already contains a known exact set is skipped; this is sound, since it can never give a
+smaller relaxation. The rest are fully verified within a budget. Each relaxation is
+exact for its cited example, and the report says when the budget cut the analysis short.
+
+## Simulation and comparison (M4)
+
+**What is simulated.** The simulator runs each *minimal verified* design from synthesis,
+plus its verified bounded-retention variant (the same design with safe expiry of outbox
+rows, history or log entries). Catalog protocols can be added with `--include`, but
+only if they verify. Conditional and rejected designs are listed and never ranked.
+
+**Engine (`src/sim/`).** The engine is a discrete-event simulator:
+
+- Time is integer microseconds. Events at the same time run in insertion order.
+- Randomness comes from SplitMix64 streams, separate for arrivals, service times and
+  ACK losses. Every design therefore sees the same arrivals for a given seed (common
+  random numbers).
+- Each request-path step runs on the database or broker station, a FIFO single server
+  plus a fixed latency. Then the design's own workers run: relay, CDC reader,
+  projector, resolver scan and consumer.
+
+The model covers:
+
+- **Outages:** queued request-path work fails fast; worker queues pause.
+- **Timeouts.**
+- **Finite durable storage:** requests are refused when it is full (backpressure).
+- **Lost ACKs:** retries with backoff and a cap, so duplicates occur; atomic dedup
+  suppresses duplicate effects.
+- **Warmup and drain.**
+
+A request counts as accepted only when its authoritative decision is durable. Rejections
+(unavailable, timeout, storage), unfinished work, and logical operations versus physical
+deliveries are counted separately.
+
+**Metrics.** Each run reports:
+
+- acceptance rate and throughput
+- acceptance and end-to-end convergence latency (p50, p95, p99, each with its sample size)
+- publication and materialization lag
+- consistency-gap duration
+- publication and materialization backlog, with a time series
+- peak and average durable storage
+- retries, duplicate deliveries and duplicate effects
+- recovery time per outage: recovered, *non-draining under continuing arrivals*, or not
+  recovered
+- unfinished operations
+- cost in user-defined units
+
+With repetitions, each metric is reported as mean ± standard deviation over n runs.
+
+**Analytical check.** With constant arrivals and a single outage, every design that
+keeps accepting during the outage is compared against λ·d and λ·d/(μ−λ). On the AC-10
+benchmark the outbox accepts exactly 30,000 events during the outage. Its peak backlog
+is 30,001, including one event already in flight, and it drains in 99.9975 s (100 s
+expected). Broker-first designs accept nothing during the outage. 150,000 requests
+simulate in about 50 ms.
+
+**Pareto and ranking (`src/pareto.rs`).** Ranking follows these rules:
+
+- **Dominance:** a design dominates another if it is no worse on every selected
+  objective and strictly better on at least one.
+- **Noise:** with repetitions, a difference counts only beyond twice the combined
+  standard error.
+- **Infinite values:** a backlog that never drains is worse than any finite value.
+- **Missing metrics:** a metric missing for one design makes that pair incomparable and
+  is never filled in. A metric missing for *every* design (for example recovery time
+  when there is no outage) is reported as not applicable and left out.
+- **Weighted ranking (optional):** applies to the frontier only. Normalization is
+  min-max per objective and is disclosed in the report. A design with a missing weighted
+  metric is not scored.
+- **Ties:** reported as ties, never broken arbitrarily.
+- **Sensitivity:** reports the winner under equal weights and with 50% of the weight
+  on each objective in turn. `--sensitivity` also re-runs with arrival rate ×0.5 and
+  ×1.5, outage durations ×0.5 and ×2, and with no outages, and shows how the frontier
+  changes.
+
+**Reproducibility (AC-14).** The JSON report contains the full request (problem,
+workload, seed, objectives, weights) and the engine version. `keel reproduce` re-runs it
+and checks that the result is identical. This needs serde_json's `float_roundtrip`;
+without it the re-imported inputs could drift by one ULP.
+
+On the stochastic order-confirmation workload (event-first problem), the frontier is
+**outbox with bounded retention** against **Listen to Yourself with bounded retention**:
+
+| Design | Acceptance during a 15 s broker outage | p99 convergence |
+|---|---|---|
+| Outbox + bounded retention | 100% | ~14 s (outage backlog) |
+| Listen to Yourself + bounded retention | 86% | ~14 ms |
+
+Other results on this workload:
+
+- CDC is dominated by the outbox because its log-tailing lag is longer.
+- Commit-gated messaging is dominated: it refuses requests during broker outages and pays
+  for the resolver scan interval.
+- Designs that retain durable records forever are dominated on storage.
+
+## How the model works
+
+**Protocol = data.** A protocol is built from the following parts. `src/model.rs` gives the semantics of each primitive.
+
+- **Authority:** where the decision is committed, either the database or the broker.
+- **Request-path steps:** each step is one atomic boundary:
+  - `AUTHORIZE` (an unlocked read)
+  - `DB_COMMIT[check|effect|outbox|history]`
+  - `APPEND[guarded]`
+  - `PUBLISH`
+  - `STAGE`
+  - `RELEASE`
+- **Background workers:**
+  - `RELAY`
+  - `PROJECT`
+  - `RECONSTRUCT+RELAY`
+  - `RESOLVE`
+  - `EXPIRE` of outbox rows, log entries and change history, each in a safe or unsafe form
+- **Consumer deduplication tactic:** none or atomic.
+
+Catalog entries carry a pattern name only as a label; the verifier never reads it.
+
+**State.** Each operation has two parts:
+
+- **Durable facts:** A, D and P as historical facts, plus the outbox row, staged
+  message, log entry, change history, consumed copies, N(e) and the dedup record.
+- **Volatile handler state:** the program counter, the handler status and the verdict of
+  an unlocked read. `CRASH` erases only this part.
+
+Two concurrent operations share one aggregate, and each has a stable operation ID.
+
+**Failure model.** The checker covers these failures:
+
+- application crashes, up to a configured bound
+- database rollback
+- broker unavailable on the request path
+- lost relay and consumer ACKs, which cause duplicate physical publications and redelivery
+- client retries that reuse the same operation ID
+
+**Safety.** The explorer runs a breadth-first search with canonical state hashing and a
+predecessor link for every state. States are stored in the order they are discovered,
+so the first violation found always has a shortest trace (FR-05).
+
+**Liveness.** Each property has the form `G(A → F Q)`. The checker uses the following rules:
+
+- A run may stutter, so if a run can stop with an obligation still pending, that counts as a violation.
+- Progress steps are under *strong fairness*. These are the handler steps, relay,
+  projector, resolver, expiry and consumer.
+- Crashes, retries, rollbacks, outages and lost ACKs are *unfair*. They can happen, but
+  the model never relies on them to make progress.
+
+The search splits the pending states into strongly connected components (Tarjan), then
+refines them in the Emerson–Lei style. The counterexample is a prefix followed by a
+repeating cycle (a lasso), or a "stops here" marker.
+
+**Verdicts.**
+
+- `REJECTED`: a counterexample exists, an authority is not allowed, or a required
+  capability is declared `no`.
+- `CONDITIONAL`: a required capability is `unknown`. Unknown capabilities are never
+  assumed to be available.
+- `INCONCLUSIVE`: the state budget was reached. In that case liveness is never reported
+  as passed.
+
+## Additions to spec v0.1 (proposed for v0.2)
+
+| ID | Property | Why |
+|---|---|---|
+| INV-06 | `G((A ∧ ¬D) → R_D)` | Event-first designs need the log entry kept until it is projected. |
+| INV-07 | `G(¬(A ∧ Abort))` | Decisions must be irrevocable. This is what makes the commit-gated fence safe. |
+| INV-08 | `G(Σ authorized qty ≤ stock)` | Gives AC-07 a concrete domain invariant to check. |
+| LIV-03 | `G(A → F N ≥ 1)` | The consumer side of "effectively once" (AC-06). |
+
+**INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
+rejected right after its commit, before any crash happens. The liveness lasso shows the
+crash that turns this gap into a lost event.
+
+## Limits of this model (also listed in every report)
+
+- The model is finite: 1 to 3 operations, at most 3 crashes, and counters that saturate
+  at 2. Results are not a proof about an unbounded system or about deployed code.
+- Fairness is an assumption about the deployment: recovery is eventual, retries are
+  fair, and no poison message blocks a worker forever.
+- Message ordering, an independent journal authority and the partial-state CDC
+  reconstruction check are not modeled. The reconstruction ambiguity check (§4.4, AC-08)
+  runs on a separately declared finite domain (`src/reconstruction.rs`).
+- Liveness is only checked when exploration is complete.
+
+## Layout
+
+```
+src/spec.rs            Problem Q: requirements, capabilities (yes/no/unknown), domain, failures, limits
+src/protocol.rs        Primitive vocabulary, protocol composition, capability requirements
+src/model.rs           Durable/volatile state and transition semantics
+src/explore.rs         BFS explorer, canonical hashing, shortest traces
+src/liveness.rs        Fair-SCC liveness search (+ unit tests on hand-built graphs)
+src/verify.rs          Properties, verdicts, admissibility, assumptions
+src/catalog.rs         Reference protocols, negative controls, scenarios
+src/reconstruction.rs  Reconstruction ambiguity check
+src/synthesis.rs       Name-free enumeration, pruning rules, structural reduction order
+src/engine.rs          Synthesis run: parallel screening, duplicates, minimal designs, conflicts
+src/recognize.rs       Structural pattern signatures (labels only, applied after verification)
+tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
+tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
+src/sim/config.rs      Workload inputs (units in names), validation, presets
+src/sim/engine.rs      Discrete-event simulator interpreting each design's stages
+src/sim/stats.rs       Metrics, percentiles, missing/infinite observations, repetition stats
+src/sim/mod.rs         Repetitions with common random numbers, analytical check
+src/pareto.rs          Dominance, frontier, weighted ranking, priority sensitivity
+src/compare.rs         Decision comparison: designs to simulate, workload sensitivity, request
+tests/simulation.rs    AC-06 (quantitative), AC-10, AC-11, AC-14, AC-15, NFR-04, Pareto rules
+src/control.rs         Cooperative cancellation and progress (NFR-02)
+src/bundle.rs          Run request and input hash, execution, decisions, bundle, ADR renderer
+src/server.rs          HTTP API, job executor, file persistence (tiny_http)
+ui/                    index.html, app.js, style.css (embedded in the binary; no build step)
+tests/server.rs        M5: API workflow, persistence, cancellation, decisions, exports, re-import
+```
+
+## Known limits of the synthesis
+
+- Designs are rediscovered *relative to this primitive vocabulary*. Primitives such as
+  RELAY and RESOLVE are recovery mechanisms (FR-02), not patterns, but the vocabulary
+  still shapes what can be found.
+- Two request-path rules exclude compositions that are legitimate but redundant here:
+  - S03: APPEND under database authority, since PUBLISH covers it.
+  - S06: republishing after an authoritative APPEND.
+- Merging covers identical explored models only. Candidates stopped at a safety
+  violation are never merged, because equal prefixes prove nothing.
+- The default depth is 3 steps. At depth 4 the minimal designs are unchanged, which is
+  evidence, not proof, that depth 3 suffices for this problem class.
+
+## Known limits of the simulation
+
+- **Stations are single FIFO servers with fixed latency.** The relay, CDC reader,
+  projector and consumer do not contend for database or broker capacity. Batching and
+  worker counts are expressed only through `capacity_per_s`.
+- **Cost reflects only what the user enters.** It is ops × unit cost + GB-hours ×
+  storage cost, in the user's own units, and is not calibrated.
+- **Unsafe variants are not simulated.** They fail verification and are never ranked.
+- **Storage is never reclaimed by time-based retention.** CDC history and broker logs
+  without an expiry worker grow without bound, which is what the bounded-retention
+  variants make visible.
+
+## Known limits of the UI and service
+
+- **Local and single-user.** There are no accounts and no authentication. Binding to a
+  non-loopback address exposes the API to that network.
+- **One worker by default.** `--jobs` adds concurrent runs, but each run already uses
+  every core while verifying, so extra workers mostly help when simulations dominate.
+- **Runs are kept, not garbage-collected.** Delete files in `<data>/runs` to remove a
+  run. A bundle of the full scenario is about 3 MB, mostly the summary of every
+  candidate.
+- **Cancellation is cooperative.** It takes effect between candidates and between
+  designs, so a single large exploration finishes before the job stops.
+
+## Next
+
+- **M3 extensions:** message ordering, an independent journal authority, and keys per
+  aggregate.

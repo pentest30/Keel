@@ -1,0 +1,651 @@
+use keel::{catalog, report, spec::Problem};
+use std::process::ExitCode;
+use std::time::Instant;
+
+const USAGE: &str = "\
+keel — Architecture Synthesis & Trade-off Engine
+
+USAGE:
+  keel verify [--scenario <db-first|event-first> | --problem <file.json>]
+             [--protocol <id>]... [--json] [--no-traces] [--assumptions]
+  keel synthesize [--scenario <name> | --problem <file.json>] [--max-steps <n>]
+                [--json] [--traces] [--assumptions] [--all]
+  keel show <candidate-id> [--scenario <name> | --problem <file.json>]
+                                    Verify one synthesized candidate and print its evidence
+  keel simulate [--scenario <name> | --problem <file.json>]
+               [--workload <preset|file.json>] [--objectives m[:min|max],...]
+               [--weights m=w,...] [--sensitivity] [--include <catalog-id>]... [--json]
+                                    Simulate the admissible designs and compare them (Pareto)
+  keel bundle [--scenario <name> | --problem <file.json>] [simulate options] [--no-workload]
+                                    Run synthesis (and simulation) and print the JSON bundle
+  keel adr <bundle.json>             Render a bundle as a Markdown ADR
+  keel reproduce <bundle.json | report.json>
+                                    Re-run an exported bundle or comparison; check it is identical
+  keel serve [--addr 127.0.0.1:8080] [--data <dir>] [--jobs <n>]
+                                    Start the local web UI and HTTP API
+  keel workload <preset>             Print a workload preset as JSON (a template)
+  keel catalog                       List reference protocols
+  keel scenario <name>               Print a scenario problem as JSON (a template)
+  keel help
+
+Exit code: 0 if at least one candidate is verified, 2 if none is, 1 on input errors.
+Scenarios: db-first, event-first, broker-only-db-first (no valid solution).
+Workload presets: outage-benchmark, saturated, order-confirmation.";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("verify") => verify(&args[1..]),
+        Some("synthesize") => synthesize(&args[1..]),
+        Some("show") => show(&args[1..]),
+        Some("simulate") => simulate(&args[1..]),
+        Some("reproduce") => reproduce(&args[1..]),
+        Some("serve") => serve(&args[1..]),
+        Some("bundle") => make_bundle(&args[1..]),
+        Some("adr") => adr(&args[1..]),
+        Some("workload") => match args.get(1).and_then(|n| keel::sim::config::preset(n)) {
+            Some(w) => {
+                println!("{}", serde_json::to_string_pretty(&w).unwrap());
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!(
+                    "unknown preset; available: {}",
+                    keel::sim::config::PRESETS.join(", ")
+                );
+                ExitCode::from(1)
+            }
+        },
+        Some("catalog") => {
+            for p in catalog::all() {
+                println!("{:<30} {}", p.id, p.name);
+                println!("{:<30} {}", "", p.signature());
+            }
+            ExitCode::SUCCESS
+        }
+        Some("scenario") => match args.get(1).and_then(|n| catalog::scenario(n)) {
+            Some(p) => {
+                println!("{}", serde_json::to_string_pretty(&p).unwrap());
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!(
+                    "unknown scenario; available: {}",
+                    catalog::SCENARIOS.join(", ")
+                );
+                ExitCode::from(1)
+            }
+        },
+        Some("help") | Some("--help") | Some("-h") | None => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("unknown command '{other}'\n\n{USAGE}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn verify(args: &[String]) -> ExitCode {
+    let mut problem: Option<Problem> = None;
+    let mut ids: Vec<String> = Vec::new();
+    let mut json = false;
+    let mut traces = true;
+    let mut assumptions = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--scenario" => {
+                let name = it.next().map(String::as_str).unwrap_or("");
+                match catalog::scenario(name) {
+                    Some(p) => problem = Some(p),
+                    None => {
+                        eprintln!(
+                            "unknown scenario '{name}'; available: {}",
+                            catalog::SCENARIOS.join(", ")
+                        );
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            "--problem" => {
+                let path = it.next().map(String::as_str).unwrap_or("");
+                let text = match std::fs::read_to_string(path) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("cannot read {path}: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                match serde_json::from_str::<Problem>(&text) {
+                    Ok(p) => problem = Some(p),
+                    Err(e) => {
+                        eprintln!("invalid problem JSON in {path}: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            "--protocol" => ids.push(it.next().cloned().unwrap_or_default()),
+            "--json" => json = true,
+            "--no-traces" => traces = false,
+            "--assumptions" => assumptions = true,
+            other => {
+                eprintln!("unknown option '{other}'\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let problem = problem.unwrap_or_else(catalog::db_first_problem);
+    if let Err(errors) = problem.validate() {
+        eprintln!("invalid problem:");
+        for e in errors {
+            eprintln!("  - {e}");
+        }
+        return ExitCode::from(1);
+    }
+    let protocols = if ids.is_empty() {
+        catalog::all()
+    } else {
+        let mut v = Vec::new();
+        for id in &ids {
+            match catalog::get(id) {
+                Some(p) => v.push(p),
+                None => {
+                    eprintln!("unknown protocol '{id}' (see `keel catalog`)");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        v
+    };
+
+    let started = Instant::now();
+    let run = keel::run(&problem, &protocols);
+    let elapsed = started.elapsed();
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&run).unwrap());
+    } else {
+        print!(
+            "{}",
+            report::render_run(
+                &run,
+                &report::TextOptions {
+                    traces,
+                    assumptions
+                }
+            )
+        );
+        let total: usize = run.candidates.iter().map(|c| c.exploration.states).sum();
+        println!(
+            "\nExplored {total} states across {} candidates in {:.0} ms (wall clock, not part of the reproducible result).",
+            run.candidates.len(),
+            elapsed.as_secs_f64() * 1000.0
+        );
+    }
+    if run.admissible.is_empty() {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Parses --scenario / --problem; returns remaining args.
+fn load_problem(args: &[String]) -> Result<(Problem, Vec<String>), ExitCode> {
+    let mut problem = None;
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--scenario" => {
+                let name = it.next().map(String::as_str).unwrap_or("");
+                match catalog::scenario(name) {
+                    Some(p) => problem = Some(p),
+                    None => {
+                        eprintln!(
+                            "unknown scenario '{name}'; available: {}",
+                            catalog::SCENARIOS.join(", ")
+                        );
+                        return Err(ExitCode::from(1));
+                    }
+                }
+            }
+            "--problem" => {
+                let path = it.next().map(String::as_str).unwrap_or("");
+                let text = std::fs::read_to_string(path).map_err(|e| {
+                    eprintln!("cannot read {path}: {e}");
+                    ExitCode::from(1)
+                })?;
+                problem = Some(serde_json::from_str::<Problem>(&text).map_err(|e| {
+                    eprintln!("invalid problem JSON in {path}: {e}");
+                    ExitCode::from(1)
+                })?);
+            }
+            _ => rest.push(a.clone()),
+        }
+    }
+    let problem = problem.unwrap_or_else(catalog::db_first_problem);
+    if let Err(errors) = problem.validate() {
+        eprintln!("invalid problem:");
+        for e in errors {
+            eprintln!("  - {e}");
+        }
+        return Err(ExitCode::from(1));
+    }
+    Ok((problem, rest))
+}
+
+fn synthesize(args: &[String]) -> ExitCode {
+    let (mut problem, rest) = match load_problem(args) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let (mut json, mut traces, mut assumptions, mut all) = (false, false, false, false);
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--traces" => traces = true,
+            "--assumptions" => assumptions = true,
+            "--all" => all = true,
+            "--max-steps" => match it.next().and_then(|v| v.parse().ok()) {
+                Some(n) => problem.limits.max_steps = n,
+                None => {
+                    eprintln!("--max-steps needs a number");
+                    return ExitCode::from(1);
+                }
+            },
+            other => {
+                eprintln!("unknown option '{other}'\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if let Err(errors) = problem.validate() {
+        for e in errors {
+            eprintln!("invalid problem: {e}");
+        }
+        return ExitCode::from(1);
+    }
+    let started = Instant::now();
+    let r = keel::engine::synthesize(&problem);
+    let elapsed = started.elapsed();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!(
+            "{}",
+            report::render_synthesis(
+                &r,
+                &report::TextOptions {
+                    traces,
+                    assumptions
+                }
+            )
+        );
+        if all {
+            println!("\nAll candidates:");
+            for c in &r.candidates {
+                println!(
+                    "  {:<52} {:<24} {:<22} {}",
+                    c.id,
+                    c.verdict.label(),
+                    c.violated.join(","),
+                    c.equivalent_to
+                        .as_deref()
+                        .map(|e| format!("≡ {e}"))
+                        .unwrap_or_default()
+                );
+            }
+        }
+        println!(
+            "\nSynthesis took {:.2} s (wall clock, not part of the reproducible result).",
+            elapsed.as_secs_f64()
+        );
+    }
+    if r.counts.verified > 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
+fn show(args: &[String]) -> ExitCode {
+    let (problem, rest) = match load_problem(args) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let Some(id) = rest.first() else {
+        eprintln!("usage: keel show <candidate-id> [--scenario <name>]");
+        return ExitCode::from(1);
+    };
+    let Some(proto) = keel::engine::find_candidate(&problem, id).or_else(|| catalog::get(id))
+    else {
+        eprintln!("no candidate '{id}' in the synthesis space or catalog");
+        return ExitCode::from(1);
+    };
+    let r = keel::verify::verify(&problem, &proto);
+    let rec = keel::recognize::recognize(&proto);
+    println!("Recognized : {}", rec.label());
+    if !rec.tactics.is_empty() {
+        println!("Tactics    : {}", rec.tactics.join("; "));
+    }
+    print!(
+        "{}",
+        report::render_candidate(
+            &r,
+            &report::TextOptions {
+                traces: true,
+                assumptions: true
+            }
+        )
+    );
+    ExitCode::SUCCESS
+}
+
+fn simulate(args: &[String]) -> ExitCode {
+    let (req, json) = match comparison_args(args, &[]) {
+        Ok((r, json, _)) => (r, json),
+        Err(c) => return c,
+    };
+    let started = Instant::now();
+    match keel::compare::compare(&req) {
+        Ok(r) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r).unwrap());
+            } else {
+                print!("{}", report::render_comparison(&r));
+                println!(
+                    "\nComparison took {:.2} s (wall clock, not part of the reproducible result).",
+                    started.elapsed().as_secs_f64()
+                );
+            }
+            if r.designs.is_empty() {
+                ExitCode::from(2)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(errors) => {
+            for e in errors {
+                eprintln!("invalid input: {e}");
+            }
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Parses the problem, workload and comparison options shared by `simulate` and `bundle`.
+/// Flags listed in `extra` are returned instead of rejected.
+fn comparison_args(
+    args: &[String],
+    extra: &[&str],
+) -> Result<(keel::compare::ComparisonRequest, bool, Vec<String>), ExitCode> {
+    let (problem, rest) = load_problem(args)?;
+    let mut flags = Vec::new();
+    let mut req = keel::compare::ComparisonRequest {
+        problem,
+        workload: keel::sim::config::outage_benchmark(),
+        objectives: Vec::new(),
+        weights: Vec::new(),
+        workload_sensitivity: false,
+        extra_protocols: Vec::new(),
+    };
+    let mut json = false;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().unwrap_or_default();
+        match a.as_str() {
+            "--workload" => {
+                let v = value();
+                match keel::sim::config::preset(&v) {
+                    Some(w) => req.workload = w,
+                    None => match std::fs::read_to_string(&v)
+                        .map_err(|e| e.to_string())
+                        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+                    {
+                        Ok(w) => req.workload = w,
+                        Err(e) => {
+                            eprintln!(
+                                "'{v}' is neither a preset ({}) nor a readable workload file: {e}",
+                                keel::sim::config::PRESETS.join(", ")
+                            );
+                            return Err(ExitCode::from(1));
+                        }
+                    },
+                }
+            }
+            "--objectives" => req.objectives = value().split(',').map(String::from).collect(),
+            "--weights" => {
+                for pair in value().split(',') {
+                    match pair
+                        .split_once('=')
+                        .and_then(|(m, w)| w.parse::<f64>().ok().map(|w| (m.to_string(), w)))
+                    {
+                        Some(p) => req.weights.push(p),
+                        None => {
+                            eprintln!("weights must look like metric=number,metric=number");
+                            return Err(ExitCode::from(1));
+                        }
+                    }
+                }
+            }
+            "--sensitivity" => req.workload_sensitivity = true,
+            "--include" => req.extra_protocols.push(value()),
+            "--json" => json = true,
+            other if extra.contains(&other) => flags.push(other.to_string()),
+            other => {
+                eprintln!("unknown option '{other}'\n\n{USAGE}");
+                return Err(ExitCode::from(1));
+            }
+        }
+    }
+    Ok((req, json, flags))
+}
+
+fn serve(args: &[String]) -> ExitCode {
+    let mut cfg = keel::server::Config::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let v = it.next().cloned().unwrap_or_default();
+        match a.as_str() {
+            "--addr" => cfg.addr = v,
+            "--data" => cfg.data_dir = v.into(),
+            "--jobs" => match v.parse() {
+                Ok(n) if n >= 1 => cfg.jobs = n,
+                _ => {
+                    eprintln!("--jobs needs a positive number");
+                    return ExitCode::from(1);
+                }
+            },
+            other => {
+                eprintln!("unknown option '{other}'\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let data = cfg.data_dir.display().to_string();
+    match keel::server::start(cfg) {
+        Ok(h) => {
+            println!(
+                "Keel {} listening on {} (runs stored in {data})",
+                keel::ENGINE_VERSION,
+                h.url()
+            );
+            loop {
+                std::thread::park();
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn make_bundle(args: &[String]) -> ExitCode {
+    let (req, _, flags) = match comparison_args(args, &["--no-workload"]) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let request = keel::bundle::RunRequest {
+        problem: req.problem,
+        workload: (!flags.iter().any(|f| f == "--no-workload")).then_some(req.workload),
+        objectives: req.objectives,
+        weights: req.weights,
+        workload_sensitivity: req.workload_sensitivity,
+        include: req.extra_protocols,
+    };
+    if let Err(errors) = request.validate() {
+        for e in errors {
+            eprintln!("invalid input: {e}");
+        }
+        return ExitCode::from(1);
+    }
+    let results = keel::bundle::execute(&request, &keel::control::Control::default());
+    let run = keel::bundle::Run {
+        id: format!("cli-{}", request.input_hash()),
+        engine_version: keel::ENGINE_VERSION.into(),
+        input_hash: request.input_hash(),
+        created_at_unix_s: 0,
+        status: keel::bundle::Status::Completed,
+        error: None,
+        request,
+        results,
+        decisions: Vec::new(),
+        elapsed_ms: None,
+        reproduction: None,
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&keel::bundle::bundle(&run)).unwrap()
+    );
+    ExitCode::SUCCESS
+}
+
+fn read_bundle(path: &str) -> Result<keel::bundle::Bundle, ExitCode> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        eprintln!("cannot read {path}: {e}");
+        ExitCode::from(1)
+    })?;
+    serde_json::from_str(&text).map_err(|e| {
+        eprintln!("{path} is not a valid Keel bundle: {e}");
+        ExitCode::from(1)
+    })
+}
+
+fn adr(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else {
+        eprintln!("usage: keel adr <bundle.json>");
+        return ExitCode::from(1);
+    };
+    match read_bundle(path) {
+        Ok(b) => {
+            print!("{}", keel::bundle::render_adr(&b));
+            ExitCode::SUCCESS
+        }
+        Err(c) => c,
+    }
+}
+
+fn reproduce_bundle(path: &str) -> ExitCode {
+    let b = match read_bundle(path) {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    if b.engine_version != keel::ENGINE_VERSION {
+        eprintln!(
+            "bundle was produced by {}, this is {}: results are only reproducible with the same engine version",
+            b.engine_version,
+            keel::ENGINE_VERSION
+        );
+        return ExitCode::from(1);
+    }
+    if b.request.input_hash() != b.input_hash {
+        println!("NOT reproduced: the bundle's request does not match its input hash (edited?).");
+        return ExitCode::from(2);
+    }
+    let fresh = keel::bundle::execute(&b.request, &keel::control::Control::default());
+    let diffs = keel::bundle::reproduction_differences(&b.results, &fresh);
+    if diffs.is_empty() {
+        println!(
+            "Reproduced: the re-run is identical to {path} (input hash {}).",
+            b.input_hash
+        );
+        ExitCode::SUCCESS
+    } else {
+        println!("NOT reproduced: the re-run differs from {path} at:");
+        for d in diffs {
+            println!("  {d}");
+        }
+        ExitCode::from(2)
+    }
+}
+
+fn reproduce(args: &[String]) -> ExitCode {
+    if let Some(path) = args.first() {
+        let is_bundle = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .is_some_and(|v| v.get("bundle_schema").is_some());
+        if is_bundle {
+            return reproduce_bundle(path);
+        }
+    }
+    let Some(path) = args.first() else {
+        eprintln!("usage: keel reproduce <report.json>");
+        return ExitCode::from(1);
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("cannot read {path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("invalid JSON: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if value["engine_version"] != keel::ENGINE_VERSION {
+        eprintln!(
+            "report was produced by {}, this is {}: results are only reproducible with the same engine version",
+            value["engine_version"],
+            keel::ENGINE_VERSION
+        );
+        return ExitCode::from(1);
+    }
+    let req: keel::compare::ComparisonRequest =
+        match serde_json::from_value(value["request"].clone()) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("report has no valid request: {e}");
+                return ExitCode::from(1);
+            }
+        };
+    match keel::compare::compare(&req) {
+        Ok(r) => {
+            let again = serde_json::to_value(&r).unwrap();
+            if again == value {
+                println!(
+                    "Reproduced: the re-run is identical to {path} ({} designs).",
+                    r.designs.len()
+                );
+                ExitCode::SUCCESS
+            } else {
+                println!("NOT reproduced: the re-run differs from {path}.");
+                ExitCode::from(2)
+            }
+        }
+        Err(errors) => {
+            for e in errors {
+                eprintln!("invalid input: {e}");
+            }
+            ExitCode::from(1)
+        }
+    }
+}

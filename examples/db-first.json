@@ -1,0 +1,40 @@
+{
+  "schema": "keel.problem/0.1",
+  "name": "Order confirmation, database-first visibility",
+  "allowed_authorities": [
+    "database",
+    "broker"
+  ],
+  "capabilities": {
+    "atomic_local_transaction": "yes",
+    "durable_broker_log": "yes",
+    "conditional_append": "yes",
+    "durable_staging": "yes",
+    "committed_change_history": "yes",
+    "atomic_deduplication": "yes"
+  },
+  "requirements": {
+    "db_first_visibility": true,
+    "at_most_once_effect": true,
+    "eventual_publication": true,
+    "eventual_materialization": true,
+    "eventual_consumer_effect": true
+  },
+  "domain": {
+    "stock": 100,
+    "quantities": [
+      60,
+      60
+    ]
+  },
+  "failures": {
+    "max_crashes": 1,
+    "client_retries": true,
+    "lost_acks": true,
+    "db_rollback": true,
+    "broker_unavailable": true
+  },
+  "limits": {
+    "max_states": 500000
+  }
+}

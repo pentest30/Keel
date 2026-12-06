@@ -1,0 +1,536 @@
+//! Verification of one candidate protocol against a problem (FR-05), with
+//! admissibility checks on authority and capabilities.
+
+use crate::explore::{Graph, TraceStep, explore, explore_until};
+use crate::liveness::find_fair_lasso;
+use crate::model::{Durable, State, op_name};
+use crate::protocol::{Protocol, Step, Worker};
+use crate::spec::{Capability, Problem, Tri};
+use serde::Serialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Verdict {
+    /// Relevant finite model explored and property checked (model scope only).
+    Verified,
+    /// Reproducible counterexample or unsatisfied hard constraint.
+    Rejected,
+    /// Holds under additional assumptions not yet established (e.g. unknown capability).
+    Conditional,
+    /// Budget reached, unsupported check or insufficient information.
+    Inconclusive,
+    /// Property-level only: not checked because screening stopped at an earlier
+    /// safety violation that already rejects the candidate.
+    NotEvaluated,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Verified => "VERIFIED (model scope)",
+            Verdict::Rejected => "REJECTED",
+            Verdict::Conditional => "CONDITIONAL",
+            Verdict::Inconclusive => "INCONCLUSIVE",
+            Verdict::NotEvaluated => "not evaluated",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum PropId {
+    #[serde(rename = "INV-01")]
+    Inv01,
+    #[serde(rename = "INV-02")]
+    Inv02,
+    #[serde(rename = "INV-03")]
+    Inv03,
+    #[serde(rename = "INV-04")]
+    Inv04,
+    #[serde(rename = "INV-05")]
+    Inv05,
+    #[serde(rename = "INV-06")]
+    Inv06,
+    #[serde(rename = "INV-07")]
+    Inv07,
+    #[serde(rename = "INV-08")]
+    Inv08,
+    #[serde(rename = "LIV-01")]
+    Liv01,
+    #[serde(rename = "LIV-02")]
+    Liv02,
+    #[serde(rename = "LIV-03")]
+    Liv03,
+}
+
+impl PropId {
+    pub fn code(self) -> &'static str {
+        match self {
+            PropId::Inv01 => "INV-01",
+            PropId::Inv02 => "INV-02",
+            PropId::Inv03 => "INV-03",
+            PropId::Inv04 => "INV-04",
+            PropId::Inv05 => "INV-05",
+            PropId::Inv06 => "INV-06",
+            PropId::Inv07 => "INV-07",
+            PropId::Inv08 => "INV-08",
+            PropId::Liv01 => "LIV-01",
+            PropId::Liv02 => "LIV-02",
+            PropId::Liv03 => "LIV-03",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            PropId::Inv01 => "No event for an unauthorized decision",
+            PropId::Inv02 => "No database effect for an unauthorized decision",
+            PropId::Inv03 => "Recoverable publication gap",
+            PropId::Inv04 => "At-most-once consumer business effect",
+            PropId::Inv05 => "Database-first visibility",
+            PropId::Inv06 => "Recoverable materialization gap",
+            PropId::Inv07 => "Decisions are irrevocable",
+            PropId::Inv08 => "Domain capacity respected",
+            PropId::Liv01 => "Eventual visible publication",
+            PropId::Liv02 => "Eventual database materialization",
+            PropId::Liv03 => "Eventual consumer business effect",
+        }
+    }
+    pub fn formula(self) -> &'static str {
+        match self {
+            PropId::Inv01 => "G(P(e) -> A(e))",
+            PropId::Inv02 => "G(D(e) -> A(e))",
+            PropId::Inv03 => "G((A(e) and not P(e)) -> R(e))",
+            PropId::Inv04 => "G(N(e) <= 1)",
+            PropId::Inv05 => "G(P(e) -> D(e))",
+            PropId::Inv06 => "G((A(e) and not D(e)) -> R_D(e))",
+            PropId::Inv07 => "G(not (A(e) and Abort(e)))",
+            PropId::Inv08 => "G(sum of authorized quantities <= stock)",
+            PropId::Liv01 => "G(A(e) -> F P(e))",
+            PropId::Liv02 => "G(A(e) -> F D(e))",
+            PropId::Liv03 => "G(A(e) -> F N(e) >= 1)",
+        }
+    }
+    /// Where the property comes from: the v0.1 specification or a proposed v0.2 addition.
+    pub fn origin(self) -> &'static str {
+        match self {
+            PropId::Inv06 | PropId::Inv07 | PropId::Inv08 | PropId::Liv03 => "proposed v0.2",
+            _ => "spec v0.1",
+        }
+    }
+    pub fn is_liveness(self) -> bool {
+        matches!(self, PropId::Liv01 | PropId::Liv02 | PropId::Liv03)
+    }
+
+    /// Safety: a description of the first violation in `s`, if any.
+    fn violation(self, p: &Problem, s: &State) -> Option<String> {
+        if self == PropId::Inv08 {
+            let total = s.authorized_total(p);
+            return (total > p.domain.stock as u16)
+                .then(|| format!("authorized {total} units but only {} exist", p.domain.stock));
+        }
+        for (e, d) in s.durable.iter().enumerate() {
+            let bad = match self {
+                PropId::Inv01 => {
+                    (d.p() && !d.a()).then_some("event visible without authorization (ghost event)")
+                }
+                PropId::Inv02 => {
+                    (d.d() && !d.a()).then_some("database effect without authorization")
+                }
+                PropId::Inv03 => (d.a() && !d.p() && !d.recoverable_publication()).then_some(
+                    "authorized, unpublished and nothing durable left to publish from (lost event)",
+                ),
+                PropId::Inv04 => {
+                    (d.effects > 1).then_some("consumer applied the business effect more than once")
+                }
+                PropId::Inv05 => {
+                    (d.p() && !d.d()).then_some("event visible before the database effect")
+                }
+                PropId::Inv06 => (d.a() && !d.d() && !d.recoverable_materialization()).then_some(
+                    "authorized, not materialized and nothing durable left to project from",
+                ),
+                PropId::Inv07 => {
+                    (d.authorized && d.aborted).then_some("operation both authorized and aborted")
+                }
+                _ => None,
+            };
+            if let Some(msg) = bad {
+                return Some(format!("{}: {msg}", op_name(e)));
+            }
+        }
+        None
+    }
+
+    fn pending(self, d: &Durable) -> bool {
+        match self {
+            PropId::Liv01 => d.a() && !d.p(),
+            PropId::Liv02 => d.a() && !d.d(),
+            PropId::Liv03 => d.a() && d.effects == 0,
+            _ => false,
+        }
+    }
+}
+
+pub fn properties_for(p: &Problem) -> Vec<PropId> {
+    let r = &p.requirements;
+    let mut v = vec![PropId::Inv01, PropId::Inv02, PropId::Inv03];
+    if r.at_most_once_effect {
+        v.push(PropId::Inv04);
+    }
+    if r.db_first_visibility {
+        v.push(PropId::Inv05);
+    }
+    if r.eventual_materialization {
+        v.push(PropId::Inv06);
+    }
+    v.push(PropId::Inv07);
+    v.push(PropId::Inv08);
+    if r.eventual_publication {
+        v.push(PropId::Liv01);
+    }
+    if r.eventual_materialization {
+        v.push(PropId::Liv02);
+    }
+    if r.eventual_consumer_effect {
+        v.push(PropId::Liv03);
+    }
+    v
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Counterexample {
+    Safety {
+        violation: String,
+        trace: Vec<TraceStep>,
+    },
+    Liveness {
+        op: String,
+        prefix: Vec<TraceStep>,
+        cycle: Vec<TraceStep>,
+        stutters: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PropertyResult {
+    pub id: PropId,
+    pub title: String,
+    pub formula: String,
+    pub origin: String,
+    pub verdict: Verdict,
+    pub detail: String,
+    pub counterexample: Option<Counterexample>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CapabilityFinding {
+    pub capability: Capability,
+    pub needed_for: String,
+    pub declared: Tri,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Exploration {
+    pub states: usize,
+    pub transitions: usize,
+    pub complete: bool,
+    pub stopped_at_violation: bool,
+    pub max_states: usize,
+    pub operations: usize,
+    pub max_crashes: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CandidateReport {
+    pub protocol: Protocol,
+    pub signature: String,
+    pub verdict: Verdict,
+    pub reasons: Vec<String>,
+    pub capabilities: Vec<CapabilityFinding>,
+    pub exploration: Exploration,
+    pub properties: Vec<PropertyResult>,
+    pub assumptions: Vec<String>,
+}
+
+pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
+    let g = explore(p, proto, p.limits.max_states);
+    verify_graph(p, proto, &g)
+}
+
+/// Screening verification for synthesis: exploration stops at the first violation of a
+/// mandatory safety property (the candidate is rejected either way; its remaining
+/// properties are reported as not evaluated). Returns the model fingerprint only for
+/// fully explored models: equal fingerprints mean identical models.
+pub fn verify_screening(p: &Problem, proto: &Protocol) -> (CandidateReport, Option<u64>) {
+    let safety: Vec<PropId> = properties_for(p)
+        .into_iter()
+        .filter(|x| !x.is_liveness())
+        .collect();
+    let stop = |s: &State| safety.iter().any(|id| id.violation(p, s).is_some());
+    let g = explore_until(p, proto, p.limits.max_states, &stop);
+    let fp = g.complete.then(|| g.fingerprint());
+    (verify_graph(p, proto, &g), fp)
+}
+
+pub fn verify_graph(p: &Problem, proto: &Protocol, g: &Graph) -> CandidateReport {
+    let mut properties = Vec::new();
+    for id in properties_for(p) {
+        properties.push(if id.is_liveness() {
+            check_liveness(g, id)
+        } else {
+            check_safety(p, g, id)
+        });
+    }
+
+    let capabilities: Vec<CapabilityFinding> = proto
+        .required_capabilities()
+        .into_iter()
+        .map(|(c, why)| CapabilityFinding {
+            capability: c,
+            needed_for: why,
+            declared: p.capability(c),
+        })
+        .collect();
+
+    let mut reasons = Vec::new();
+    let mut verdict = Verdict::Verified;
+    let mut demote = |v: Verdict, why: String, reasons: &mut Vec<String>| {
+        let rank = |v: Verdict| match v {
+            Verdict::Verified => 0,
+            Verdict::Conditional => 1,
+            Verdict::Inconclusive => 2,
+            Verdict::Rejected => 3,
+            Verdict::NotEvaluated => 0,
+        };
+        if rank(v) > rank(verdict) {
+            verdict = v;
+        }
+        reasons.push(why);
+    };
+
+    if !p.allowed_authorities.contains(&proto.authority) {
+        demote(
+            Verdict::Rejected,
+            format!(
+                "authority '{}' is not allowed by the problem",
+                proto.authority.label()
+            ),
+            &mut reasons,
+        );
+    }
+    for f in &capabilities {
+        match f.declared {
+            Tri::No => demote(
+                Verdict::Rejected,
+                format!(
+                    "requires {} (for {}), declared unavailable",
+                    f.capability.label(),
+                    f.needed_for
+                ),
+                &mut reasons,
+            ),
+            Tri::Unknown => demote(
+                Verdict::Conditional,
+                format!(
+                    "requires {} (for {}), availability unknown",
+                    f.capability.label(),
+                    f.needed_for
+                ),
+                &mut reasons,
+            ),
+            Tri::Yes => {}
+        }
+    }
+    for r in &properties {
+        match r.verdict {
+            Verdict::Rejected => demote(
+                Verdict::Rejected,
+                format!("{} {} violated: {}", r.id.code(), r.title, r.detail),
+                &mut reasons,
+            ),
+            Verdict::Inconclusive => demote(
+                Verdict::Inconclusive,
+                format!("{} {}: {}", r.id.code(), r.title, r.detail),
+                &mut reasons,
+            ),
+            _ => {}
+        }
+    }
+
+    CandidateReport {
+        protocol: proto.clone(),
+        signature: proto.signature(),
+        verdict,
+        reasons,
+        capabilities,
+        exploration: Exploration {
+            states: g.states.len(),
+            transitions: g.transitions,
+            complete: g.complete,
+            stopped_at_violation: g.stopped_at_violation,
+            max_states: p.limits.max_states,
+            operations: p.domain.quantities.len(),
+            max_crashes: p.failures.max_crashes,
+        },
+        properties,
+        assumptions: assumptions(p, proto),
+    }
+}
+
+fn check_safety(p: &Problem, g: &Graph, id: PropId) -> PropertyResult {
+    // States are in BFS order: the first violation has a shortest trace.
+    for (i, s) in g.states.iter().enumerate() {
+        if let Some(violation) = id.violation(p, s) {
+            return result(
+                id,
+                Verdict::Rejected,
+                violation.clone(),
+                Some(Counterexample::Safety {
+                    violation,
+                    trace: g.trace_to(i as u32),
+                }),
+            );
+        }
+    }
+    if g.stopped_at_violation {
+        return result(
+            id,
+            Verdict::NotEvaluated,
+            "screening stopped at the first safety violation; run `keel show` for full evidence"
+                .into(),
+            None,
+        );
+    }
+    if g.complete {
+        result(
+            id,
+            Verdict::Verified,
+            format!("holds in all {} reachable states", g.states.len()),
+            None,
+        )
+    } else {
+        result(
+            id,
+            Verdict::Inconclusive,
+            format!(
+                "no violation in {} explored states, but the state budget was reached before exhaustion",
+                g.states.len()
+            ),
+            None,
+        )
+    }
+}
+
+fn check_liveness(g: &Graph, id: PropId) -> PropertyResult {
+    if g.stopped_at_violation {
+        return result(
+            id,
+            Verdict::NotEvaluated,
+            "screening stopped at the first safety violation; run `keel show` for full evidence"
+                .into(),
+            None,
+        );
+    }
+    if !g.complete {
+        return result(
+            id,
+            Verdict::Inconclusive,
+            format!(
+                "state budget reached after {} states; liveness needs the complete graph",
+                g.states.len()
+            ),
+            None,
+        );
+    }
+    let n = g.states.first().map_or(0, |s| s.durable.len());
+    for e in 0..n {
+        if let Some(lasso) = find_fair_lasso(g, |s| id.pending(&s.durable[e])) {
+            let how = if lasso.stutters {
+                "the run can stop with the obligation outstanding (no fair step remains enabled)"
+            } else {
+                "a fair cycle keeps the obligation outstanding forever"
+            };
+            return result(
+                id,
+                Verdict::Rejected,
+                format!("{}: {how}", op_name(e)),
+                Some(Counterexample::Liveness {
+                    op: op_name(e),
+                    prefix: lasso.prefix,
+                    cycle: lasso.cycle,
+                    stutters: lasso.stutters,
+                }),
+            );
+        }
+    }
+    result(
+        id,
+        Verdict::Verified,
+        "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)".into(),
+        None,
+    )
+}
+
+fn result(
+    id: PropId,
+    verdict: Verdict,
+    detail: String,
+    cx: Option<Counterexample>,
+) -> PropertyResult {
+    PropertyResult {
+        id,
+        title: id.title().into(),
+        formula: id.formula().into(),
+        origin: id.origin().into(),
+        verdict,
+        detail,
+        counterexample: cx,
+    }
+}
+
+fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
+    let f = &p.failures;
+    let mut a = vec![
+        format!(
+            "Finite model: {} concurrent operation(s) on one aggregate, stock {}, quantities {:?}.",
+            p.domain.quantities.len(),
+            p.domain.stock,
+            p.domain.quantities
+        ),
+        format!("At most {} application crash(es) per run; durable state survives a crash.", f.max_crashes),
+        "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.".into(),
+        "Client retries are possible but never relied upon for liveness.".into(),
+        "Copy and effect counters saturate at 2 (2 means 'more than once').".into(),
+    ];
+    let mut failures = Vec::new();
+    if f.lost_acks {
+        failures.push("lost ACKs");
+    }
+    if f.db_rollback {
+        failures.push("database rollback");
+    }
+    if f.broker_unavailable {
+        failures.push("broker unavailable on the request path");
+    }
+    if f.client_retries {
+        failures.push("client retries with stable operation ids");
+    }
+    if !failures.is_empty() {
+        a.push(format!("Modeled failures: {}.", failures.join(", ")));
+    }
+    if proto.uses_append() {
+        a.push("The broker deduplicates appends by operation id.".into());
+    }
+    if proto.has_worker(|w| matches!(w, Worker::Projector)) {
+        a.push("The projector applies the effect and its checkpoint atomically.".into());
+    }
+    if proto
+        .steps
+        .iter()
+        .any(|s| matches!(s, Step::DbCommit { .. }))
+    {
+        a.push(
+            "The local transaction is keyed by operation id (a retried commit is a no-op).".into(),
+        );
+    }
+    a.push("Results hold for this abstract model only, not for an unbounded system or a deployed implementation.".into());
+    a
+}

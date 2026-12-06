@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keel — Architecture Synthesis &amp; Trade-off Engine</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <strong>Keel</strong>
+    <span class="muted" id="engine-version"></span>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Views">
+    <a href="#/problem" data-view="problem">1 · Problem</a>
+    <a href="#/candidates" data-view="candidates">2 · Candidates</a>
+    <a href="#/simulation" data-view="simulation">3 · Simulation</a>
+    <a href="#/decision" data-view="decision">4 · Decision</a>
+  </nav>
+</header>
+<div class="layout">
+  <aside class="runs" aria-label="Runs">
+    <div class="runs-head">
+      <h2>Runs</h2>
+      <button type="button" id="new-run" class="small">New</button>
+    </div>
+    <label class="import">Import bundle
+      <input type="file" id="import-file" accept=".json,application/json">
+    </label>
+    <ul id="run-list"></ul>
+  </aside>
+  <main>
+    <section id="run-bar" class="run-bar" hidden></section>
+    <div id="flash" class="flash" role="status" hidden></div>
+    <section id="view"></section>
+  </main>
+</div>
+</body>
+</html>

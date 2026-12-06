@@ -1,0 +1,677 @@
+//! Transition semantics of the primitives over an abstract state (P = (S, s0, T, A)).
+//!
+//! Durable and volatile state are kept apart: CRASH clears volatile state only.
+//! Counters (published copies, consumed copies, business effects) saturate at 2,
+//! which keeps the state space finite; 2 reads as "more than once".
+//!
+//! Fairness labelling: progress transitions are `fair` (if one is enabled again and again,
+//! it eventually happens). Crashes, client retries, rollbacks, broker unavailability and
+//! lost ACKs are `unfair`: they may happen, but the model never relies on them.
+
+use crate::protocol::{Dedup, Protocol, Step, Worker};
+use crate::spec::{Authority, Problem};
+
+pub const SATURATION: u8 = 2;
+
+fn inc(x: u8) -> u8 {
+    (x + 1).min(SATURATION)
+}
+
+pub fn op_name(e: usize) -> String {
+    format!("op{}", e + 1)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Row {
+    #[default]
+    Absent,
+    Pending,
+    Sent,
+}
+
+/// Durable facts for one operation identity e. A, D and P are historical (never revoked).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Durable {
+    /// A(e): authoritative decision committed.
+    pub authorized: bool,
+    /// Definitive rejection (ABORT) recorded durably.
+    pub aborted: bool,
+    /// The local transaction for this operation id committed (idempotency key).
+    pub db_txn: bool,
+    /// D(e): database business effect committed.
+    pub db_effect: bool,
+    pub outbox: Row,
+    /// Invisible staged event present in the broker.
+    pub staged: bool,
+    /// Authoritative log entry retained in the broker.
+    pub log: bool,
+    /// Committed change history retained for CDC.
+    pub history: bool,
+    pub history_ckpt: bool,
+    /// Visible copies accepted by the broker; P(e) = published > 0.
+    pub published: u8,
+    /// Copies acknowledged by the consumer.
+    pub consumed: u8,
+    /// N(e): consumer business effects.
+    pub effects: u8,
+    /// Consumer dedup record for this operation id.
+    pub dedup: bool,
+}
+
+impl Durable {
+    pub fn a(&self) -> bool {
+        self.authorized
+    }
+    pub fn d(&self) -> bool {
+        self.db_effect
+    }
+    pub fn p(&self) -> bool {
+        self.published > 0
+    }
+    /// R(e): durable information sufficient to publish the event later.
+    pub fn recoverable_publication(&self) -> bool {
+        self.outbox == Row::Pending || self.staged || self.history || self.log
+    }
+    /// Durable information sufficient to materialize the database effect later.
+    pub fn recoverable_materialization(&self) -> bool {
+        self.log
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HandlerStatus {
+    #[default]
+    Running,
+    Completed,
+    Rejected,
+    Failed,
+    Crashed,
+}
+
+/// Volatile request-handler state, lost on crash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Volatile {
+    pub pc: u8,
+    pub status: HandlerStatus,
+    /// Verdict remembered from an unlocked AUTHORIZE read.
+    pub read_ok: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct State {
+    pub durable: Vec<Durable>,
+    pub volatile: Vec<Volatile>,
+    pub crashes: u8,
+}
+
+impl State {
+    pub fn initial(p: &Problem) -> State {
+        let n = p.domain.quantities.len();
+        State {
+            durable: vec![Durable::default(); n],
+            volatile: vec![Volatile::default(); n],
+            crashes: 0,
+        }
+    }
+
+    pub fn authorized_total(&self, p: &Problem) -> u16 {
+        self.durable
+            .iter()
+            .zip(&p.domain.quantities)
+            .filter(|(d, _)| d.authorized)
+            .map(|(_, &q)| q as u16)
+            .sum()
+    }
+
+    pub fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        for (e, (d, v)) in self.durable.iter().zip(&self.volatile).enumerate() {
+            let mut f: Vec<String> = Vec::new();
+            if d.authorized {
+                f.push("A".into());
+            }
+            if d.aborted {
+                f.push("ABORTED".into());
+            }
+            if d.db_effect {
+                f.push("D".into());
+            }
+            if d.published > 0 {
+                f.push(format!("P×{}", count(d.published)));
+            }
+            match d.outbox {
+                Row::Absent => {}
+                Row::Pending => f.push("outbox:pending".into()),
+                Row::Sent => f.push("outbox:sent".into()),
+            }
+            if d.staged {
+                f.push("staged".into());
+            }
+            if d.log {
+                f.push("log".into());
+            }
+            if d.history {
+                f.push(
+                    if d.history_ckpt {
+                        "history:published"
+                    } else {
+                        "history"
+                    }
+                    .into(),
+                );
+            }
+            if d.effects > 0 {
+                f.push(format!("N={}", count(d.effects)));
+            }
+            if f.is_empty() {
+                f.push("-".into());
+            }
+            let h = match v.status {
+                HandlerStatus::Running => format!("running@{}", v.pc + 1),
+                HandlerStatus::Completed => "completed".into(),
+                HandlerStatus::Rejected => "rejected".into(),
+                HandlerStatus::Failed => "failed".into(),
+                HandlerStatus::Crashed => "crashed".into(),
+            };
+            parts.push(format!("{}[{} | {}]", op_name(e), f.join(" "), h));
+        }
+        let mut s = parts.join("  ");
+        if self.crashes > 0 {
+            s.push_str(&format!("  crashes={}", self.crashes));
+        }
+        s
+    }
+}
+
+fn count(x: u8) -> String {
+    if x >= SATURATION {
+        format!("{SATURATION}+")
+    } else {
+        x.to_string()
+    }
+}
+
+pub struct Transition {
+    pub label: String,
+    pub fair: bool,
+    pub next: State,
+}
+
+/// Ends the handler with a final status, canonicalizing volatile fields.
+fn finish(t: &mut State, e: usize, status: HandlerStatus) {
+    t.volatile[e] = Volatile {
+        pc: 0,
+        status,
+        read_ok: false,
+    };
+}
+
+fn advance(t: &mut State, e: usize, len: usize) {
+    t.volatile[e].pc += 1;
+    if t.volatile[e].pc as usize >= len {
+        finish(t, e, HandlerStatus::Completed);
+    }
+}
+
+/// All transitions enabled in `s`, in a deterministic order.
+pub fn successors(p: &Problem, proto: &Protocol, s: &State) -> Vec<Transition> {
+    let mut out = Vec::new();
+    for e in 0..s.durable.len() {
+        handler(p, proto, s, e, &mut out);
+    }
+    if s.crashes < p.failures.max_crashes
+        && s.volatile
+            .iter()
+            .any(|v| v.status == HandlerStatus::Running)
+    {
+        let mut t = s.clone();
+        t.crashes += 1;
+        for v in &mut t.volatile {
+            if v.status == HandlerStatus::Running {
+                *v = Volatile {
+                    pc: 0,
+                    status: HandlerStatus::Crashed,
+                    read_ok: false,
+                };
+            }
+        }
+        out.push(Transition {
+            label: "CRASH: application process (volatile state lost)".into(),
+            fair: false,
+            next: t,
+        });
+    }
+    for w in &proto.workers {
+        for e in 0..s.durable.len() {
+            worker(p, *w, s, e, &mut out);
+        }
+    }
+    for e in 0..s.durable.len() {
+        consumer(p, proto.dedup, s, e, &mut out);
+    }
+    out
+}
+
+fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Transition>) {
+    let name = op_name(e);
+    let v = s.volatile[e];
+    let mut emit = |label: String, fair: bool, next: State| {
+        out.push(Transition {
+            label: format!("{name}: {label}"),
+            fair,
+            next,
+        })
+    };
+    match v.status {
+        HandlerStatus::Running => {}
+        HandlerStatus::Failed | HandlerStatus::Crashed => {
+            if p.failures.client_retries {
+                let mut t = s.clone();
+                t.volatile[e] = Volatile::default();
+                emit("client retries with the same operation id".into(), false, t);
+            }
+            return;
+        }
+        HandlerStatus::Completed | HandlerStatus::Rejected => return,
+    }
+
+    let len = proto.steps.len();
+    let d = s.durable[e];
+    let q = p.domain.quantities[e] as i32;
+    let avail = p.domain.stock as i32 - s.authorized_total(p) as i32;
+    let broker_down = p.failures.broker_unavailable;
+
+    match proto.steps[v.pc as usize] {
+        Step::ReadCheck => {
+            let mut t = s.clone();
+            if avail >= q {
+                t.volatile[e].read_ok = true;
+                advance(&mut t, e, len);
+                emit(
+                    format!("AUTHORIZE reads available={avail} ≥ {q}: ok (no lock held)"),
+                    true,
+                    t,
+                );
+            } else {
+                finish(&mut t, e, HandlerStatus::Rejected);
+                emit(
+                    format!("AUTHORIZE reads available={avail} < {q}: rejected"),
+                    true,
+                    t,
+                );
+            }
+        }
+        Step::DbCommit {
+            check,
+            effect,
+            outbox,
+            history,
+        } => {
+            if d.aborted {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Rejected);
+                emit(
+                    "DB_COMMIT refused: ABORT already recorded for this id".into(),
+                    true,
+                    t,
+                );
+            } else if d.db_txn {
+                let mut t = s.clone();
+                advance(&mut t, e, len);
+                emit(
+                    "DB_COMMIT skipped: operation id already committed".into(),
+                    true,
+                    t,
+                );
+            } else {
+                if check && avail < q {
+                    let mut t = s.clone();
+                    finish(&mut t, e, HandlerStatus::Rejected);
+                    emit(
+                        format!(
+                            "DB_COMMIT rejected by in-transaction check (available={avail} < {q})"
+                        ),
+                        true,
+                        t,
+                    );
+                } else {
+                    let mut t = s.clone();
+                    let mut wrote = Vec::new();
+                    {
+                        let td = &mut t.durable[e];
+                        td.db_txn = true;
+                        if proto.authority == Authority::Database {
+                            td.authorized = true;
+                            wrote.push("A");
+                        }
+                        if effect {
+                            td.db_effect = true;
+                            wrote.push("D");
+                        }
+                        if outbox {
+                            td.outbox = Row::Pending;
+                            wrote.push("outbox row");
+                        }
+                        if history {
+                            td.history = true;
+                            wrote.push("change history");
+                        }
+                    }
+                    advance(&mut t, e, len);
+                    emit(format!("DB_COMMIT commits [{}]", wrote.join(", ")), true, t);
+                }
+                if p.failures.db_rollback {
+                    let mut t = s.clone();
+                    finish(&mut t, e, HandlerStatus::Failed);
+                    emit("DB_COMMIT rolls back (nothing persisted)".into(), false, t);
+                }
+            }
+        }
+        Step::Append { guard } => {
+            if d.log || (d.authorized && proto.authority == Authority::Broker) {
+                let mut t = s.clone();
+                advance(&mut t, e, len);
+                emit("APPEND deduplicated by operation id".into(), true, t);
+            } else if guard && avail < q {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Rejected);
+                emit(
+                    format!(
+                        "APPEND rejected: expected-version guard failed (available={avail} < {q})"
+                    ),
+                    true,
+                    t,
+                );
+            } else {
+                let mut t = s.clone();
+                {
+                    let td = &mut t.durable[e];
+                    td.log = true;
+                    td.published = inc(td.published);
+                    if proto.authority == Authority::Broker {
+                        td.authorized = true;
+                    }
+                }
+                advance(&mut t, e, len);
+                let a = if proto.authority == Authority::Broker {
+                    "A, "
+                } else {
+                    ""
+                };
+                emit(format!("APPEND accepted [{a}P, log entry]"), true, t);
+            }
+            if broker_down && !d.log {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit("APPEND fails: broker unavailable".into(), false, t);
+            }
+        }
+        Step::Publish => {
+            let mut t = s.clone();
+            t.durable[e].published = inc(d.published);
+            advance(&mut t, e, len);
+            emit("PUBLISH accepted [P]".into(), true, t);
+            if broker_down {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit(
+                    "PUBLISH fails: broker unavailable (no recovery record)".into(),
+                    false,
+                    t,
+                );
+            }
+        }
+        Step::Stage => {
+            let mut t = s.clone();
+            t.durable[e].staged = true;
+            advance(&mut t, e, len);
+            emit("STAGE invisible event".into(), true, t);
+            if broker_down {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit("STAGE fails: broker unavailable".into(), false, t);
+            }
+        }
+        Step::Release => {
+            if !d.authorized {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit("RELEASE refused: no commit evidence".into(), true, t);
+            } else if !d.staged {
+                let mut t = s.clone();
+                if d.published > 0 {
+                    advance(&mut t, e, len);
+                    emit("RELEASE skipped: already released".into(), true, t);
+                } else {
+                    finish(&mut t, e, HandlerStatus::Failed);
+                    emit(
+                        "RELEASE fails: staged event no longer exists".into(),
+                        true,
+                        t,
+                    );
+                }
+            } else {
+                let mut t = s.clone();
+                t.durable[e].staged = false;
+                t.durable[e].published = inc(d.published);
+                advance(&mut t, e, len);
+                emit("RELEASE staged event [P]".into(), true, t);
+                if broker_down {
+                    let mut t = s.clone();
+                    finish(&mut t, e, HandlerStatus::Failed);
+                    emit(
+                        "RELEASE fails: broker unavailable (event stays staged)".into(),
+                        false,
+                        t,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>) {
+    let d = s.durable[e];
+    let name = op_name(e);
+    let mut emit = |label: String, fair: bool, f: &dyn Fn(&mut Durable)| {
+        let mut t = s.clone();
+        f(&mut t.durable[e]);
+        out.push(Transition {
+            label: format!("{name}: {label}"),
+            fair,
+            next: t,
+        });
+    };
+    match w {
+        Worker::OutboxRelay => {
+            if d.outbox == Row::Pending {
+                emit(
+                    "RELAY outbox row -> broker, ACK received [P]".into(),
+                    true,
+                    &|d| {
+                        d.published = inc(d.published);
+                        d.outbox = Row::Sent;
+                    },
+                );
+                if p.failures.lost_acks {
+                    emit(
+                        "RELAY outbox row -> broker, ACK lost (row stays pending)".into(),
+                        false,
+                        &|d| {
+                            d.published = inc(d.published);
+                        },
+                    );
+                }
+            }
+        }
+        Worker::OutboxCleanup { require_sent } => {
+            if d.outbox == Row::Sent || (d.outbox == Row::Pending && !require_sent) {
+                let what = if d.outbox == Row::Sent {
+                    "sent"
+                } else {
+                    "UNSENT"
+                };
+                emit(format!("EXPIRE {what} outbox row"), true, &|d| {
+                    d.outbox = Row::Absent
+                });
+            }
+        }
+        Worker::Projector => {
+            if d.log && !d.db_effect {
+                emit(
+                    "PROJECT log entry -> database [D] + checkpoint".into(),
+                    true,
+                    &|d| {
+                        d.db_effect = true;
+                    },
+                );
+            }
+        }
+        Worker::LogExpiry { require_projected } => {
+            if d.log && (d.db_effect || !require_projected) {
+                let what = if d.db_effect {
+                    "projected"
+                } else {
+                    "UNPROJECTED"
+                };
+                emit(format!("EXPIRE {what} log entry"), true, &|d| d.log = false);
+            }
+        }
+        Worker::HistoryRelay => {
+            if d.history && !d.history_ckpt {
+                emit(
+                    "RECONSTRUCT from history + RELAY, ACK received [P]".into(),
+                    true,
+                    &|d| {
+                        d.published = inc(d.published);
+                        d.history_ckpt = true;
+                    },
+                );
+                if p.failures.lost_acks {
+                    emit(
+                        "RECONSTRUCT from history + RELAY, ACK lost".into(),
+                        false,
+                        &|d| {
+                            d.published = inc(d.published);
+                        },
+                    );
+                }
+            }
+        }
+        Worker::HistoryExpiry { require_published } => {
+            if d.history && (d.history_ckpt || !require_published) {
+                let what = if d.history_ckpt {
+                    "published"
+                } else {
+                    "UNPUBLISHED"
+                };
+                emit(format!("EXPIRE {what} change history"), true, &|d| {
+                    d.history = false
+                });
+            }
+        }
+        Worker::Resolver { fence } => {
+            if d.staged {
+                if d.authorized {
+                    emit(
+                        "RESOLVE: commit evidence found -> RELEASE [P]".into(),
+                        true,
+                        &|d| {
+                            d.staged = false;
+                            d.published = inc(d.published);
+                        },
+                    );
+                } else if d.aborted {
+                    emit(
+                        "RESOLVE: ABORT recorded -> DISCARD staged event".into(),
+                        true,
+                        &|d| {
+                            d.staged = false;
+                        },
+                    );
+                } else if fence {
+                    emit(
+                        "RESOLVE: no commit yet -> ABORT fence recorded in database".into(),
+                        true,
+                        &|d| {
+                            d.aborted = true;
+                        },
+                    );
+                } else {
+                    emit(
+                        "RESOLVE: timeout, no commit seen -> DISCARD staged event".into(),
+                        true,
+                        &|d| {
+                            d.staged = false;
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn consumer(p: &Problem, dedup: Dedup, s: &State, e: usize, out: &mut Vec<Transition>) {
+    let d = s.durable[e];
+    if d.published <= d.consumed {
+        return;
+    }
+    let name = op_name(e);
+    let mut emit = |label: &str, fair: bool, f: &dyn Fn(&mut Durable)| {
+        let mut t = s.clone();
+        f(&mut t.durable[e]);
+        out.push(Transition {
+            label: format!("{name}: {label}"),
+            fair,
+            next: t,
+        });
+    };
+    match dedup {
+        Dedup::None => {
+            emit("CONSUME: business effect + ACK [N+1]", true, &|d| {
+                d.effects = inc(d.effects);
+                d.consumed = inc(d.consumed);
+            });
+            if p.failures.lost_acks {
+                emit(
+                    "CONSUME: business effect, ACK lost -> redelivery [N+1]",
+                    false,
+                    &|d| {
+                        d.effects = inc(d.effects);
+                    },
+                );
+            }
+        }
+        Dedup::Atomic => {
+            if d.dedup {
+                emit(
+                    "CONSUME: duplicate id detected, ACK (no effect)",
+                    true,
+                    &|d| {
+                        d.consumed = inc(d.consumed);
+                    },
+                );
+            } else {
+                emit(
+                    "CONSUME: atomic {record id + business effect} + ACK [N+1]",
+                    true,
+                    &|d| {
+                        d.effects = inc(d.effects);
+                        d.dedup = true;
+                        d.consumed = inc(d.consumed);
+                    },
+                );
+                if p.failures.lost_acks {
+                    emit(
+                        "CONSUME: atomic {record id + effect}, ACK lost -> redelivery",
+                        false,
+                        &|d| {
+                            d.effects = inc(d.effects);
+                            d.dedup = true;
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
