@@ -6,7 +6,7 @@ const USAGE: &str = "\
 keel — Architecture Synthesis & Trade-off Engine
 
 USAGE:
-  keel verify [--scenario <db-first|event-first> | --problem <file.json>]
+  keel verify [--scenario <name> | --problem <file.json>]
              [--protocol <id>]... [--json] [--no-traces] [--assumptions]
   keel synthesize [--scenario <name> | --problem <file.json>] [--max-steps <n>]
                 [--json] [--traces] [--assumptions] [--all]
@@ -29,7 +29,8 @@ USAGE:
   keel help
 
 Exit code: 0 if at least one candidate is verified, 2 if none is, 1 on input errors.
-Scenarios: db-first, event-first, broker-only-db-first (no valid solution).
+Scenarios: db-first, event-first, broker-only-db-first (no valid solution), ordered-db-first,
+           journal, journal-db-first, two-aggregates.
 Workload presets: outage-benchmark, saturated, order-confirmation.";
 
 fn main() -> ExitCode {

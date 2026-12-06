@@ -13,13 +13,19 @@ pub const PROBLEM_SCHEMA: &str = "keel.problem/0.1";
 pub enum Authority {
     Database,
     Broker,
+    /// An independent durable journal (event store) that is neither the database nor
+    /// the broker; database effects and visible events are both derived from it.
+    Journal,
 }
 
 impl Authority {
+    pub const ALL: [Authority; 3] = [Authority::Database, Authority::Broker, Authority::Journal];
+
     pub fn label(self) -> &'static str {
         match self {
             Authority::Database => "database",
             Authority::Broker => "broker / event store",
+            Authority::Journal => "independent journal",
         }
     }
 }
@@ -49,6 +55,9 @@ pub enum Capability {
     CommittedChangeHistory,
     /// The consumer records the operation id and the business effect atomically.
     AtomicDeduplication,
+    /// An independent durable journal: appends are durable, deduplicated by operation id,
+    /// ordered per aggregate, and support an expected-version guard.
+    DurableJournal,
 }
 
 impl Capability {
@@ -60,6 +69,7 @@ impl Capability {
             Capability::DurableStaging => "durable invisible staging",
             Capability::CommittedChangeHistory => "committed change history (CDC)",
             Capability::AtomicDeduplication => "atomic consumer deduplication",
+            Capability::DurableJournal => "independent durable journal",
         }
     }
 }
@@ -77,16 +87,31 @@ pub struct Requirements {
     pub eventual_materialization: bool,
     /// LIV-03: G(A(e) -> F N(e) >= 1).
     pub eventual_consumer_effect: bool,
+    /// INV-09: events of one aggregate become visible in the order their decisions were
+    /// authorized.
+    #[serde(default)]
+    pub per_key_order: bool,
 }
 
-/// The modeled business domain: concurrent commands drawing on one aggregate's capacity.
+/// The modeled business domain: concurrent commands, each drawing on the capacity of
+/// the aggregate it targets (the concurrency scope).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Domain {
-    /// Units available on the aggregate (e.g. stock).
+    /// Units available on each aggregate (e.g. stock).
     pub stock: u8,
     /// Units requested by each concurrent operation (1 to 3 operations).
     pub quantities: Vec<u8>,
+    /// Aggregate key of each operation (0 to 2). Empty means every operation targets
+    /// the same aggregate. Capacity checks and ordering apply per key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<u8>,
+}
+
+impl Domain {
+    pub fn key(&self, e: usize) -> u8 {
+        self.keys.get(e).copied().unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +127,8 @@ pub struct FailureModel {
     pub db_rollback: bool,
     /// The broker can be temporarily unavailable to the request path.
     pub broker_unavailable: bool,
+    /// An independent journal can be temporarily unavailable to the request path.
+    pub journal_unavailable: bool,
 }
 
 impl Default for FailureModel {
@@ -112,6 +139,7 @@ impl Default for FailureModel {
             lost_acks: true,
             db_rollback: true,
             broker_unavailable: true,
+            journal_unavailable: true,
         }
     }
 }
@@ -179,6 +207,15 @@ impl Problem {
         }
         if self.domain.quantities.contains(&0) {
             errors.push("every requested quantity must be at least 1".into());
+        }
+        if !self.domain.keys.is_empty() && self.domain.keys.len() != n {
+            errors.push(format!(
+                "domain.keys must give one aggregate key per operation ({n}), found {}",
+                self.domain.keys.len()
+            ));
+        }
+        if self.domain.keys.iter().any(|&k| k > 2) {
+            errors.push("aggregate keys must be 0, 1 or 2".into());
         }
         if self.failures.max_crashes > 3 {
             errors.push("failures.max_crashes above 3 is outside the supported model scope".into());

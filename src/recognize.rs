@@ -38,13 +38,13 @@ pub fn recognize(p: &Protocol) -> Recognition {
     // Atomic state + event intent at the commit point, read by a relay.
     if p.authority == Authority::Database
         && commit_writes(|s| matches!(s, Step::DbCommit { outbox: true, .. }))
-        && has_worker(|w| matches!(w, Worker::OutboxRelay))
+        && has_worker(|w| matches!(w, Worker::OutboxRelay { .. }))
     {
         r.patterns.push("Transactional Outbox".into());
     }
     // Events reconstructed from retained committed history.
     if commit_writes(|s| matches!(s, Step::DbCommit { history: true, .. }))
-        && has_worker(|w| matches!(w, Worker::HistoryRelay))
+        && has_worker(|w| matches!(w, Worker::HistoryRelay { .. }))
     {
         r.patterns
             .push("CDC + deterministic event reconstruction".into());
@@ -61,6 +61,13 @@ pub fn recognize(p: &Protocol) -> Recognition {
     if p.authority == Authority::Broker && has_worker(|w| matches!(w, Worker::Projector)) {
         r.patterns
             .push("Listen to Yourself / event-first projection".into());
+    }
+    // The decision is an append to an independent event store; D and P are derived.
+    if p.authority == Authority::Journal
+        && has_worker(|w| matches!(w, Worker::JournalProjector | Worker::JournalRelay { .. }))
+    {
+        r.patterns
+            .push("Event sourcing + projection/publication".into());
     }
     if p.authority == Authority::Database && pos(|s| matches!(s, Step::Publish)).is_some() {
         r.patterns.push("Direct dual write".into());
@@ -96,7 +103,10 @@ pub fn recognize(p: &Protocol) -> Recognition {
             }
             | Worker::HistoryExpiry {
                 require_published: true,
-            } => "retention bounded by confirmed progress",
+            }
+            | Worker::JournalExpiry { require_done: true } => {
+                "retention bounded by confirmed progress"
+            }
             Worker::OutboxCleanup {
                 require_sent: false,
             }
@@ -105,13 +115,28 @@ pub fn recognize(p: &Protocol) -> Recognition {
             }
             | Worker::HistoryExpiry {
                 require_published: false,
+            }
+            | Worker::JournalExpiry {
+                require_done: false,
             } => "retention independent of progress",
-            Worker::Resolver { fence: true } => "fenced resolution",
-            Worker::Resolver { fence: false } => "timeout discard",
-            _ => continue,
+            Worker::Resolver { fence: true, .. } => "fenced resolution",
+            Worker::Resolver { fence: false, .. } => "timeout discard",
+            Worker::JournalRelay {
+                after_projection: true,
+                ..
+            } => "publication gated on projection",
+            _ => "",
         };
-        if !r.tactics.iter().any(|x| x == t) {
-            r.tactics.push(t.into());
+        let ordered = w
+            .is_ordered()
+            .then_some("per-aggregate ordered relay (head-of-line)");
+        for t in [Some(t).filter(|t| !t.is_empty()), ordered]
+            .into_iter()
+            .flatten()
+        {
+            if !r.tactics.iter().any(|x| x == t) {
+                r.tactics.push(t.into());
+            }
         }
     }
     r

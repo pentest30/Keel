@@ -2,9 +2,11 @@
 
 use keel::catalog::{self, broker_only_db_first_problem, db_first_problem, event_first_problem};
 use keel::engine::{Outcome, SynthesisReport, synthesize};
-use keel::spec::{Authority, Tri};
+use keel::protocol::Worker;
+use keel::spec::{Authority, Problem, Tri};
 use keel::synthesis::{candidate_id, enumerate, is_reduction};
 use keel::verify::{Verdict, verify};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 fn db_first() -> &'static SynthesisReport {
@@ -125,17 +127,45 @@ fn synthesis_has_no_name_based_rule() {
 /// full verification on its verdict.
 #[test]
 fn catalog_is_contained_in_the_search_space() {
-    let p = db_first_problem();
-    let space = enumerate(&p, &[Authority::Database, Authority::Broker], false);
+    let mut reports: HashMap<&str, (Problem, SynthesisReport)> = HashMap::new();
     for proto in catalog::all() {
+        // Each reference protocol is checked against the problem it was written for.
+        let after_projection = proto.has_worker(|w| {
+            matches!(
+                w,
+                Worker::JournalRelay {
+                    after_projection: true,
+                    ..
+                }
+            )
+        });
+        let scenario = if after_projection {
+            "journal-db-first"
+        } else if proto.authority == Authority::Journal {
+            "journal"
+        } else if proto.ordered_workers() {
+            "ordered-db-first"
+        } else {
+            "db-first"
+        };
+        let (p, report) = reports.entry(scenario).or_insert_with(|| {
+            let p = catalog::scenario(scenario).unwrap();
+            let r = synthesize(&p);
+            (p, r)
+        });
+        let space = enumerate(
+            p,
+            &[Authority::Database, Authority::Broker, Authority::Journal],
+            false,
+        );
         let id = candidate_id(proto.authority, &proto.steps, &proto.workers, proto.dedup);
-        let c = db_first().candidates.iter().find(|c| c.id == id);
+        let c = report.candidates.iter().find(|c| c.id == id);
         assert!(
             space.candidates.iter().any(|c| c.id == id),
             "{} ({id}) is outside the search space",
             proto.id
         );
-        let full = verify(&p, &proto).verdict;
+        let full = verify(p, &proto).verdict;
         assert_eq!(c.map(|c| c.verdict), Some(full), "{} ({id})", proto.id);
     }
 }

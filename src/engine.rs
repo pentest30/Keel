@@ -182,7 +182,7 @@ pub fn synthesize(p: &Problem) -> SynthesisReport {
 /// Synthesis with cancellation. A cancelled run reports the candidates verified so far
 /// (`search.cancelled`), and never claims "no valid solution".
 pub fn synthesize_ctl(p: &Problem, ctl: &Control) -> SynthesisReport {
-    let authorities: Vec<Authority> = [Authority::Database, Authority::Broker]
+    let authorities: Vec<Authority> = Authority::ALL
         .into_iter()
         .filter(|a| p.allowed_authorities.contains(a))
         .collect();
@@ -358,7 +358,7 @@ pub fn synthesize_ctl(p: &Problem, ctl: &Control) -> SynthesisReport {
 /// skipped (sound); the others are fully verified, smallest bound first, within a
 /// budget. Each reported relaxation is exact for its cited example.
 fn conflict_analysis(p: &Problem) -> (Vec<Relaxation>, bool) {
-    let en = enumerate(p, &[Authority::Database, Authority::Broker], false);
+    let en = enumerate(p, &Authority::ALL, false);
     let screened = verify_parallel(p, &en.candidates);
 
     let mut exact: Vec<(BTreeSet<String>, usize)> = Vec::new();
@@ -492,7 +492,7 @@ fn blocking(p: &Problem, r: &CandidateReport) -> BTreeSet<String> {
 
 /// Finds a synthesized candidate by id (ignoring problem restrictions), for inspection.
 pub fn find_candidate(p: &Problem, id: &str) -> Option<Protocol> {
-    enumerate(p, &[Authority::Database, Authority::Broker], false)
+    enumerate(p, &Authority::ALL, false)
         .candidates
         .into_iter()
         .find(|c| c.id == id)

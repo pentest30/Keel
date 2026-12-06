@@ -72,6 +72,9 @@ fn analytic_check(plan: &Plan, w: &Workload, run: &RunMetrics) -> Option<Analyti
     let Arrival::Constant { rate_per_s: lambda } = w.arrival else {
         return None;
     };
+    if !w.failures.journal_outages.is_empty() {
+        return None;
+    }
     let (resource, window) = match (
         w.failures.broker_outages.as_slice(),
         w.failures.db_outages.as_slice(),
@@ -84,6 +87,7 @@ fn analytic_check(plan: &Plan, w: &Workload, run: &RunMetrics) -> Option<Analyti
     // resource? Then requests are refused during the outage and no backlog builds.
     let uses = |s: &crate::protocol::Step| match s {
         crate::protocol::Step::ReadCheck | crate::protocol::Step::DbCommit { .. } => "database",
+        crate::protocol::Step::Journal { .. } => "journal",
         _ => "broker",
     };
     if plan.steps[..=plan.commit_ix]
@@ -94,9 +98,9 @@ fn analytic_check(plan: &Plan, w: &Workload, run: &RunMetrics) -> Option<Analyti
     }
     // Which recovery worker drains the backlog for this resource?
     let mu = match resource {
-        "broker" if plan.relay => w.relay.capacity_per_s,
+        "broker" if plan.relay || plan.journal_relay => w.relay.capacity_per_s,
         "broker" if plan.cdc => w.cdc.capacity_per_s,
-        "database" if plan.projector => w.projector.capacity_per_s,
+        "database" if plan.projector || plan.journal_projector => w.projector.capacity_per_s,
         _ => return None,
     };
     let d = window.end_s - window.start_s;

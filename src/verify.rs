@@ -54,6 +54,8 @@ pub enum PropId {
     Inv07,
     #[serde(rename = "INV-08")]
     Inv08,
+    #[serde(rename = "INV-09")]
+    Inv09,
     #[serde(rename = "LIV-01")]
     Liv01,
     #[serde(rename = "LIV-02")]
@@ -73,6 +75,7 @@ impl PropId {
             PropId::Inv06 => "INV-06",
             PropId::Inv07 => "INV-07",
             PropId::Inv08 => "INV-08",
+            PropId::Inv09 => "INV-09",
             PropId::Liv01 => "LIV-01",
             PropId::Liv02 => "LIV-02",
             PropId::Liv03 => "LIV-03",
@@ -87,7 +90,8 @@ impl PropId {
             PropId::Inv05 => "Database-first visibility",
             PropId::Inv06 => "Recoverable materialization gap",
             PropId::Inv07 => "Decisions are irrevocable",
-            PropId::Inv08 => "Domain capacity respected",
+            PropId::Inv08 => "Domain capacity respected (per aggregate)",
+            PropId::Inv09 => "Per-aggregate publication order",
             PropId::Liv01 => "Eventual visible publication",
             PropId::Liv02 => "Eventual database materialization",
             PropId::Liv03 => "Eventual consumer business effect",
@@ -102,7 +106,8 @@ impl PropId {
             PropId::Inv05 => "G(P(e) -> D(e))",
             PropId::Inv06 => "G((A(e) and not D(e)) -> R_D(e))",
             PropId::Inv07 => "G(not (A(e) and Abort(e)))",
-            PropId::Inv08 => "G(sum of authorized quantities <= stock)",
+            PropId::Inv08 => "G(for each aggregate k: sum of authorized quantities on k <= stock)",
+            PropId::Inv09 => "G((key(e) = key(f) and A(e) before A(f) and P(f)) -> P(e))",
             PropId::Liv01 => "G(A(e) -> F P(e))",
             PropId::Liv02 => "G(A(e) -> F D(e))",
             PropId::Liv03 => "G(A(e) -> F N(e) >= 1)",
@@ -112,6 +117,7 @@ impl PropId {
     pub fn origin(self) -> &'static str {
         match self {
             PropId::Inv06 | PropId::Inv07 | PropId::Inv08 | PropId::Liv03 => "proposed v0.2",
+            PropId::Inv09 => "proposed v0.2 (FR-01 ordering)",
             _ => "spec v0.1",
         }
     }
@@ -122,9 +128,45 @@ impl PropId {
     /// Safety: a description of the first violation in `s`, if any.
     fn violation(self, p: &Problem, s: &State) -> Option<String> {
         if self == PropId::Inv08 {
-            let total = s.authorized_total(p);
-            return (total > p.domain.stock as u16)
-                .then(|| format!("authorized {total} units but only {} exist", p.domain.stock));
+            for k in 0..=2u8 {
+                let total = s.authorized_total(p, k);
+                if total > p.domain.stock as u16 {
+                    let on = if p.domain.keys.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" on aggregate {k}")
+                    };
+                    return Some(format!(
+                        "authorized {total} units{on} but only {} exist",
+                        p.domain.stock
+                    ));
+                }
+            }
+            return None;
+        }
+        if self == PropId::Inv09 {
+            for (f, df) in s.durable.iter().enumerate() {
+                if df.p() && s.earlier_unpublished(p, f) {
+                    let e = s
+                        .durable
+                        .iter()
+                        .enumerate()
+                        .find(|(e, d)| {
+                            *e != f
+                                && p.domain.key(*e) == p.domain.key(f)
+                                && d.seq > 0
+                                && d.seq < df.seq
+                                && !d.p()
+                        })
+                        .map(|(e, _)| op_name(e))
+                        .unwrap_or_default();
+                    return Some(format!(
+                        "{} visible before {e}, which was authorized first on the same aggregate",
+                        op_name(f)
+                    ));
+                }
+            }
+            return None;
         }
         for (e, d) in s.durable.iter().enumerate() {
             let bad = match self {
@@ -182,6 +224,9 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     }
     v.push(PropId::Inv07);
     v.push(PropId::Inv08);
+    if r.per_key_order {
+        v.push(PropId::Inv09);
+    }
     if r.eventual_publication {
         v.push(PropId::Liv01);
     }
@@ -488,13 +533,28 @@ fn result(
 
 fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     let f = &p.failures;
-    let mut a = vec![
+    let scope = if p.domain.keys.is_empty() {
         format!(
             "Finite model: {} concurrent operation(s) on one aggregate, stock {}, quantities {:?}.",
             p.domain.quantities.len(),
             p.domain.stock,
             p.domain.quantities
-        ),
+        )
+    } else {
+        format!(
+            "Finite model: {} concurrent operation(s) on aggregates {:?}, stock {} per aggregate, quantities {:?}; capacity checks and guards apply per aggregate.",
+            p.domain.quantities.len(),
+            p.domain.keys,
+            p.domain.stock,
+            p.domain.quantities
+        )
+    };
+    let uses_journal = proto
+        .steps
+        .iter()
+        .any(|s| matches!(s, Step::Journal { .. }));
+    let mut a = vec![
+        scope,
         format!("At most {} application crash(es) per run; durable state survives a crash.", f.max_crashes),
         "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.".into(),
         "Client retries are possible but never relied upon for liveness.".into(),
@@ -510,6 +570,9 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     if f.broker_unavailable {
         failures.push("broker unavailable on the request path");
     }
+    if f.journal_unavailable && uses_journal {
+        failures.push("journal unavailable on the request path");
+    }
     if f.client_retries {
         failures.push("client retries with stable operation ids");
     }
@@ -519,8 +582,26 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     if proto.uses_append() {
         a.push("The broker deduplicates appends by operation id.".into());
     }
-    if proto.has_worker(|w| matches!(w, Worker::Projector)) {
+    if proto.has_worker(|w| matches!(w, Worker::Projector | Worker::JournalProjector)) {
         a.push("The projector applies the effect and its checkpoint atomically.".into());
+    }
+    if uses_journal {
+        a.push(
+            "The journal is durable, deduplicates appends by operation id and evaluates the expected-version guard per aggregate stream."
+                .into(),
+        );
+    }
+    if p.requirements.per_key_order {
+        a.push(
+            "INV-09 checks the order in which events become visible. Consumers are assumed to receive one aggregate's events in that order (a per-key FIFO partition); consumer-side reordering is not modeled."
+                .into(),
+        );
+        if proto.ordered_workers() {
+            a.push(
+                "Ordered workers send one aggregate's records in authorization order and wait on the oldest unpublished one (head-of-line)."
+                    .into(),
+            );
+        }
     }
     if proto
         .steps

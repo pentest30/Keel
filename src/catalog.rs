@@ -75,7 +75,7 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay,
+                Worker::OutboxRelay { ordered: false },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::Atomic,
@@ -88,7 +88,7 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay,
+                Worker::OutboxRelay { ordered: false },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::None,
@@ -101,7 +101,7 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay,
+                Worker::OutboxRelay { ordered: false },
                 Worker::OutboxCleanup {
                     require_sent: false,
                 },
@@ -124,7 +124,7 @@ pub fn all() -> Vec<Protocol> {
                 },
             ],
             vec![
-                Worker::OutboxRelay,
+                Worker::OutboxRelay { ordered: false },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::Atomic,
@@ -166,7 +166,10 @@ pub fn all() -> Vec<Protocol> {
             Some("Commit-Gated Messaging"),
             Database,
             vec![Step::Stage, COMMIT, Step::Release],
-            vec![Worker::Resolver { fence: true }],
+            vec![Worker::Resolver {
+                fence: true,
+                ordered: false,
+            }],
             Dedup::Atomic,
             "Stage invisibly, commit, release; a resolver releases on commit evidence or fences and discards.",
         ),
@@ -176,7 +179,10 @@ pub fn all() -> Vec<Protocol> {
             Some("Commit-Gated Messaging (unsafe expiry)"),
             Database,
             vec![Step::Stage, COMMIT, Step::Release],
-            vec![Worker::Resolver { fence: false }],
+            vec![Worker::Resolver {
+                fence: false,
+                ordered: false,
+            }],
             Dedup::Atomic,
             "The resolver discards a staged event when it sees no commit yet.",
         ),
@@ -192,7 +198,7 @@ pub fn all() -> Vec<Protocol> {
                 history: true,
             }],
             vec![
-                Worker::HistoryRelay,
+                Worker::HistoryRelay { ordered: false },
                 Worker::HistoryExpiry {
                     require_published: true,
                 },
@@ -212,13 +218,130 @@ pub fn all() -> Vec<Protocol> {
                 history: true,
             }],
             vec![
-                Worker::HistoryRelay,
+                Worker::HistoryRelay { ordered: false },
                 Worker::HistoryExpiry {
                     require_published: false,
                 },
             ],
             Dedup::Atomic,
             "Change history may expire before the event is published.",
+        ),
+        // ---------------------------------------------------- M3: ordering variants
+        proto(
+            "outbox-ordered",
+            "Transactional outbox with a per-aggregate ordered relay",
+            Some("Transactional Outbox"),
+            Database,
+            vec![COMMIT_OUTBOX],
+            vec![
+                Worker::OutboxRelay { ordered: true },
+                Worker::OutboxCleanup { require_sent: true },
+            ],
+            Dedup::Atomic,
+            "The relay sends one aggregate's rows in commit order and waits on the oldest.",
+        ),
+        proto(
+            "cdc-ordered",
+            "CDC relaying one aggregate's history in commit order",
+            Some("CDC + deterministic event reconstruction"),
+            Database,
+            vec![Step::DbCommit {
+                check: true,
+                effect: true,
+                outbox: false,
+                history: true,
+            }],
+            vec![
+                Worker::HistoryRelay { ordered: true },
+                Worker::HistoryExpiry {
+                    require_published: true,
+                },
+            ],
+            Dedup::Atomic,
+            "Change history is tailed in commit order, as a log-based CDC reader does.",
+        ),
+        proto(
+            "commit-gated-ordered",
+            "Commit-gated messaging released only by an ordered resolver",
+            Some("Commit-Gated Messaging"),
+            Database,
+            vec![Step::Stage, COMMIT],
+            vec![Worker::Resolver {
+                fence: true,
+                ordered: true,
+            }],
+            Dedup::Atomic,
+            "The request path never releases; the resolver releases in commit order.",
+        ),
+        // ---------------------------------------------- M3: independent journal authority
+        proto(
+            "event-sourcing-journal",
+            "Event sourcing on an independent journal, projected and published",
+            Some("Event sourcing + projection/publication"),
+            Journal,
+            vec![Step::Journal { guard: true }],
+            vec![
+                Worker::JournalProjector,
+                Worker::JournalRelay {
+                    ordered: false,
+                    after_projection: false,
+                },
+                Worker::JournalExpiry { require_done: true },
+            ],
+            Dedup::Atomic,
+            "The decision is a guarded journal append; a projector and a relay derive D and P.",
+        ),
+        proto(
+            "event-sourcing-journal-db-first",
+            "Event sourcing on a journal, publishing only after projection",
+            Some("Event sourcing + projection/publication"),
+            Journal,
+            vec![Step::Journal { guard: true }],
+            vec![
+                Worker::JournalProjector,
+                Worker::JournalRelay {
+                    ordered: false,
+                    after_projection: true,
+                },
+                Worker::JournalExpiry { require_done: true },
+            ],
+            Dedup::Atomic,
+            "The relay waits for the database effect, so the event is never ahead of the database.",
+        ),
+        proto(
+            "event-sourcing-journal-unguarded",
+            "Event sourcing on a journal without an expected-version guard",
+            Some("Event sourcing (unguarded append)"),
+            Journal,
+            vec![Step::ReadCheck, Step::Journal { guard: false }],
+            vec![
+                Worker::JournalProjector,
+                Worker::JournalRelay {
+                    ordered: false,
+                    after_projection: false,
+                },
+            ],
+            Dedup::Atomic,
+            "Availability is read, then appended to the journal without a guard.",
+        ),
+        proto(
+            "journal-unsafe-retention",
+            "Event sourcing on a journal with retention independent of progress",
+            Some("Event sourcing (unsafe retention)"),
+            Journal,
+            vec![Step::Journal { guard: true }],
+            vec![
+                Worker::JournalProjector,
+                Worker::JournalRelay {
+                    ordered: false,
+                    after_projection: false,
+                },
+                Worker::JournalExpiry {
+                    require_done: false,
+                },
+            ],
+            Dedup::Atomic,
+            "Journal entries may expire before they are projected or published.",
         ),
     ]
 }
@@ -254,10 +377,12 @@ pub fn db_first_problem() -> Problem {
             eventual_publication: true,
             eventual_materialization: true,
             eventual_consumer_effect: true,
+            per_key_order: false,
         },
         domain: Domain {
             stock: 100,
             quantities: vec![60, 60],
+            keys: vec![],
         },
         failures: FailureModel::default(),
         limits: Limits::default(),
@@ -277,11 +402,64 @@ pub fn scenario(name: &str) -> Option<Problem> {
         "db-first" => Some(db_first_problem()),
         "event-first" => Some(event_first_problem()),
         "broker-only-db-first" => Some(broker_only_db_first_problem()),
+        "ordered-db-first" => Some(ordered_db_first_problem()),
+        "journal" => Some(journal_problem()),
+        "journal-db-first" => Some(journal_db_first_problem()),
+        "two-aggregates" => Some(two_aggregates_problem()),
         _ => None,
     }
 }
 
-pub const SCENARIOS: [&str; 3] = ["db-first", "event-first", "broker-only-db-first"];
+pub const SCENARIOS: [&str; 7] = [
+    "db-first",
+    "event-first",
+    "broker-only-db-first",
+    "ordered-db-first",
+    "journal",
+    "journal-db-first",
+    "two-aggregates",
+];
+
+/// Database-first visibility plus per-aggregate event order. Both operations fit in
+/// stock, so both are authorized and their relative order matters.
+pub fn ordered_db_first_problem() -> Problem {
+    let mut p = db_first_problem();
+    p.name = "Order confirmation, database-first, events in order per aggregate".into();
+    p.requirements.per_key_order = true;
+    p.domain.quantities = vec![30, 30];
+    p
+}
+
+/// Only an independent journal may hold the decision; D and P are both derived.
+pub fn journal_problem() -> Problem {
+    let mut p = event_first_problem();
+    p.name = "Order confirmation, decision on an independent journal".into();
+    p.allowed_authorities = vec![Authority::Journal];
+    p.capabilities.insert(Capability::DurableJournal, Tri::Yes);
+    // The journal search space (about 32,600 candidates at 3 steps) exceeds the default
+    // cap; raise it so the search is complete rather than truncated.
+    p.limits.max_candidates = 50_000;
+    p
+}
+
+/// Journal authority with database-first visibility: publication must wait for D.
+pub fn journal_db_first_problem() -> Problem {
+    let mut p = journal_problem();
+    p.name = "Journal authority, database-first visibility".into();
+    p.requirements.db_first_visibility = true;
+    p
+}
+
+/// Two operations on different aggregates: no capacity contention between them.
+pub fn two_aggregates_problem() -> Problem {
+    let mut p = event_first_problem();
+    p.name = "Order confirmation, operations on two different aggregates".into();
+    p.domain.keys = vec![0, 1];
+    // Both operations are authorized in every run, so models are much larger than with
+    // one contended aggregate; two request-path steps keep synthesis interactive.
+    p.limits.max_steps = 2;
+    p
+}
 
 /// Contradictory on purpose (AC-12): only the broker may hold the decision, yet the
 /// database effect must become visible before the event.

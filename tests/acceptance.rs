@@ -226,7 +226,9 @@ fn ac16_liveness_depends_on_fair_recovery() {
     let p = db_first_problem();
     let mut no_relay = proto("outbox");
     no_relay.id = "outbox-without-relay".into();
-    no_relay.workers.retain(|w| *w != Worker::OutboxRelay);
+    no_relay
+        .workers
+        .retain(|w| !matches!(w, Worker::OutboxRelay { .. }));
     let r = verify(&p, &no_relay);
     assert_eq!(prop(&r, PropId::Inv03).verdict, Verdict::Verified);
     assert_eq!(prop(&r, PropId::Liv01).verdict, Verdict::Rejected);

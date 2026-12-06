@@ -56,6 +56,13 @@ pub struct Durable {
     pub effects: u8,
     /// Consumer dedup record for this operation id.
     pub dedup: bool,
+    /// Entry retained in the independent journal.
+    pub journal: bool,
+    /// The journal relay confirmed publication of this entry.
+    pub journal_ckpt: bool,
+    /// Authorization order (1 = first) when per-aggregate ordering is required; 0 when
+    /// not authorized or when ordering is not checked (keeps the state space unchanged).
+    pub seq: u8,
 }
 
 impl Durable {
@@ -70,11 +77,11 @@ impl Durable {
     }
     /// R(e): durable information sufficient to publish the event later.
     pub fn recoverable_publication(&self) -> bool {
-        self.outbox == Row::Pending || self.staged || self.history || self.log
+        self.outbox == Row::Pending || self.staged || self.history || self.log || self.journal
     }
     /// Durable information sufficient to materialize the database effect later.
     pub fn recoverable_materialization(&self) -> bool {
-        self.log
+        self.log || self.journal
     }
 }
 
@@ -114,13 +121,30 @@ impl State {
         }
     }
 
-    pub fn authorized_total(&self, p: &Problem) -> u16 {
+    /// Units authorized on aggregate `key`.
+    pub fn authorized_total(&self, p: &Problem, key: u8) -> u16 {
         self.durable
             .iter()
             .zip(&p.domain.quantities)
-            .filter(|(d, _)| d.authorized)
-            .map(|(_, &q)| q as u16)
+            .enumerate()
+            .filter(|(e, (d, _))| d.authorized && p.domain.key(*e) == key)
+            .map(|(_, (_, &q))| q as u16)
             .sum()
+    }
+
+    /// Units still available on the aggregate that operation `e` targets.
+    pub fn available_for(&self, p: &Problem, e: usize) -> i32 {
+        p.domain.stock as i32 - self.authorized_total(p, p.domain.key(e)) as i32
+    }
+
+    /// An operation of the same aggregate, authorized before `e`, is not yet visible.
+    /// Ordered workers wait on it (head-of-line).
+    pub fn earlier_unpublished(&self, p: &Problem, e: usize) -> bool {
+        let se = self.durable[e].seq;
+        se > 0
+            && self.durable.iter().enumerate().any(|(f, d)| {
+                f != e && p.domain.key(f) == p.domain.key(e) && d.seq > 0 && d.seq < se && !d.p()
+            })
     }
 
     pub fn describe(&self) -> String {
@@ -160,8 +184,21 @@ impl State {
                     .into(),
                 );
             }
+            if d.journal {
+                f.push(
+                    if d.journal_ckpt {
+                        "journal:published"
+                    } else {
+                        "journal"
+                    }
+                    .into(),
+                );
+            }
             if d.effects > 0 {
                 f.push(format!("N={}", count(d.effects)));
+            }
+            if d.seq > 0 {
+                f.push(format!("#{}", d.seq));
             }
             if f.is_empty() {
                 f.push("-".into());
@@ -195,6 +232,18 @@ pub struct Transition {
     pub label: String,
     pub fair: bool,
     pub next: State,
+}
+
+/// Records A(e) and, when ordering is checked, its position in the authorization order.
+fn authorize(p: &Problem, t: &mut State, e: usize) {
+    if t.durable[e].authorized {
+        return;
+    }
+    t.durable[e].authorized = true;
+    if p.requirements.per_key_order {
+        let n = t.durable.iter().filter(|d| d.seq > 0).count();
+        t.durable[e].seq = n as u8 + 1;
+    }
 }
 
 /// Ends the handler with a final status, canonicalizing volatile fields.
@@ -278,7 +327,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
     let len = proto.steps.len();
     let d = s.durable[e];
     let q = p.domain.quantities[e] as i32;
-    let avail = p.domain.stock as i32 - s.authorized_total(p) as i32;
+    let avail = s.available_for(p, e);
     let broker_down = p.failures.broker_unavailable;
 
     match proto.steps[v.pc as usize] {
@@ -337,13 +386,13 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 } else {
                     let mut t = s.clone();
                     let mut wrote = Vec::new();
+                    if proto.authority == Authority::Database {
+                        authorize(p, &mut t, e);
+                        wrote.push("A");
+                    }
                     {
                         let td = &mut t.durable[e];
                         td.db_txn = true;
-                        if proto.authority == Authority::Database {
-                            td.authorized = true;
-                            wrote.push("A");
-                        }
                         if effect {
                             td.db_effect = true;
                             wrote.push("D");
@@ -388,9 +437,9 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     let td = &mut t.durable[e];
                     td.log = true;
                     td.published = inc(td.published);
-                    if proto.authority == Authority::Broker {
-                        td.authorized = true;
-                    }
+                }
+                if proto.authority == Authority::Broker {
+                    authorize(p, &mut t, e);
                 }
                 advance(&mut t, e, len);
                 let a = if proto.authority == Authority::Broker {
@@ -404,6 +453,47 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
                 emit("APPEND fails: broker unavailable".into(), false, t);
+            }
+        }
+        Step::Journal { guard } => {
+            if d.journal || (d.authorized && proto.authority == Authority::Journal) {
+                let mut t = s.clone();
+                advance(&mut t, e, len);
+                emit(
+                    "JOURNAL append deduplicated by operation id".into(),
+                    true,
+                    t,
+                );
+            } else if guard && avail < q {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Rejected);
+                emit(
+                    format!(
+                        "JOURNAL append rejected: expected-version guard failed (available={avail} < {q})"
+                    ),
+                    true,
+                    t,
+                );
+            } else {
+                let mut t = s.clone();
+                t.durable[e].journal = true;
+                let a = if proto.authority == Authority::Journal {
+                    authorize(p, &mut t, e);
+                    "A, "
+                } else {
+                    ""
+                };
+                advance(&mut t, e, len);
+                emit(
+                    format!("JOURNAL append accepted [{a}journal entry]"),
+                    true,
+                    t,
+                );
+            }
+            if p.failures.journal_unavailable && !d.journal {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit("JOURNAL append fails: journal unavailable".into(), false, t);
             }
         }
         Step::Publish => {
@@ -472,6 +562,9 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
 
 fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>) {
     let d = s.durable[e];
+    if w.is_ordered() && s.earlier_unpublished(p, e) {
+        return; // head-of-line: an earlier event of this aggregate goes first
+    }
     let name = op_name(e);
     let mut emit = |label: String, fair: bool, f: &dyn Fn(&mut Durable)| {
         let mut t = s.clone();
@@ -483,7 +576,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
         });
     };
     match w {
-        Worker::OutboxRelay => {
+        Worker::OutboxRelay { .. } => {
             if d.outbox == Row::Pending {
                 emit(
                     "RELAY outbox row -> broker, ACK received [P]".into(),
@@ -537,7 +630,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                 emit(format!("EXPIRE {what} log entry"), true, &|d| d.log = false);
             }
         }
-        Worker::HistoryRelay => {
+        Worker::HistoryRelay { .. } => {
             if d.history && !d.history_ckpt {
                 emit(
                     "RECONSTRUCT from history + RELAY, ACK received [P]".into(),
@@ -570,7 +663,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                 });
             }
         }
-        Worker::Resolver { fence } => {
+        Worker::Resolver { fence, .. } => {
             if d.staged {
                 if d.authorized {
                     emit(
@@ -606,6 +699,49 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         },
                     );
                 }
+            }
+        }
+        Worker::JournalProjector => {
+            if d.journal && !d.db_effect {
+                emit(
+                    "PROJECT journal entry -> database [D] + checkpoint".into(),
+                    true,
+                    &|d| d.db_effect = true,
+                );
+            }
+        }
+        Worker::JournalRelay {
+            after_projection, ..
+        } => {
+            if d.journal && !d.journal_ckpt && (d.db_effect || !after_projection) {
+                emit(
+                    "RELAY journal entry -> broker, ACK received [P]".into(),
+                    true,
+                    &|d| {
+                        d.published = inc(d.published);
+                        d.journal_ckpt = true;
+                    },
+                );
+                if p.failures.lost_acks {
+                    emit(
+                        "RELAY journal entry -> broker, ACK lost (no checkpoint)".into(),
+                        false,
+                        &|d| d.published = inc(d.published),
+                    );
+                }
+            }
+        }
+        Worker::JournalExpiry { require_done } => {
+            let done = d.db_effect && d.journal_ckpt;
+            if d.journal && (done || !require_done) {
+                let what = if done {
+                    "projected and published"
+                } else {
+                    "UNFINISHED"
+                };
+                emit(format!("EXPIRE {what} journal entry"), true, &|d| {
+                    d.journal = false
+                });
             }
         }
     }

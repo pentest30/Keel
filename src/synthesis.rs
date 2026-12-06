@@ -31,46 +31,111 @@ pub fn step_vocabulary() -> Vec<Step> {
     v.push(Step::Publish);
     v.push(Step::Stage);
     v.push(Step::Release);
+    v.push(Step::Journal { guard: false });
+    v.push(Step::Journal { guard: true });
     v
 }
 
-/// Worker kinds; a candidate holds at most one variant of each kind.
-fn worker_kinds() -> Vec<Vec<Option<Worker>>> {
+/// Worker kinds; a candidate holds at most one variant of each kind. Each kind is
+/// paired with the durable record it reads (its input).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Input {
+    Outbox,
+    Log,
+    History,
+    Staged,
+    Journal,
+}
+
+fn worker_kinds() -> Vec<(Input, Vec<Worker>)> {
+    let b = [false, true];
     vec![
-        vec![None, Some(Worker::OutboxRelay)],
-        vec![
-            None,
-            Some(Worker::OutboxCleanup { require_sent: true }),
-            Some(Worker::OutboxCleanup {
-                require_sent: false,
-            }),
-        ],
-        vec![None, Some(Worker::Projector)],
-        vec![
-            None,
-            Some(Worker::LogExpiry {
-                require_projected: true,
-            }),
-            Some(Worker::LogExpiry {
-                require_projected: false,
-            }),
-        ],
-        vec![None, Some(Worker::HistoryRelay)],
-        vec![
-            None,
-            Some(Worker::HistoryExpiry {
-                require_published: true,
-            }),
-            Some(Worker::HistoryExpiry {
-                require_published: false,
-            }),
-        ],
-        vec![
-            None,
-            Some(Worker::Resolver { fence: true }),
-            Some(Worker::Resolver { fence: false }),
-        ],
+        (
+            Input::Outbox,
+            b.iter()
+                .map(|&o| Worker::OutboxRelay { ordered: o })
+                .collect(),
+        ),
+        (
+            Input::Outbox,
+            vec![
+                Worker::OutboxCleanup { require_sent: true },
+                Worker::OutboxCleanup {
+                    require_sent: false,
+                },
+            ],
+        ),
+        (Input::Log, vec![Worker::Projector]),
+        (
+            Input::Log,
+            vec![
+                Worker::LogExpiry {
+                    require_projected: true,
+                },
+                Worker::LogExpiry {
+                    require_projected: false,
+                },
+            ],
+        ),
+        (
+            Input::History,
+            b.iter()
+                .map(|&o| Worker::HistoryRelay { ordered: o })
+                .collect(),
+        ),
+        (
+            Input::History,
+            vec![
+                Worker::HistoryExpiry {
+                    require_published: true,
+                },
+                Worker::HistoryExpiry {
+                    require_published: false,
+                },
+            ],
+        ),
+        (
+            Input::Staged,
+            [true, false]
+                .iter()
+                .flat_map(|&fence| {
+                    b.iter()
+                        .map(move |&o| Worker::Resolver { fence, ordered: o })
+                })
+                .collect(),
+        ),
+        (Input::Journal, vec![Worker::JournalProjector]),
+        (
+            Input::Journal,
+            b.iter()
+                .flat_map(|&o| {
+                    b.iter().map(move |&a| Worker::JournalRelay {
+                        ordered: o,
+                        after_projection: a,
+                    })
+                })
+                .collect(),
+        ),
+        (
+            Input::Journal,
+            vec![
+                Worker::JournalExpiry { require_done: true },
+                Worker::JournalExpiry {
+                    require_done: false,
+                },
+            ],
+        ),
     ]
+}
+
+fn writes_input(steps: &[Step], i: Input) -> bool {
+    steps.iter().any(|s| match i {
+        Input::Outbox => matches!(s, Step::DbCommit { outbox: true, .. }),
+        Input::History => matches!(s, Step::DbCommit { history: true, .. }),
+        Input::Log => matches!(s, Step::Append { .. }),
+        Input::Staged => matches!(s, Step::Stage),
+        Input::Journal => matches!(s, Step::Journal { .. }),
+    })
 }
 
 pub fn step_code(s: &Step) -> String {
@@ -94,12 +159,15 @@ pub fn step_code(s: &Step) -> String {
         Step::Publish => "P".into(),
         Step::Stage => "S".into(),
         Step::Release => "L".into(),
+        Step::Journal { guard } => if guard { "Jg" } else { "J" }.into(),
     }
 }
 
+/// Short code of a worker; `#` marks an ordered (head-of-line) variant.
 pub fn worker_code(w: &Worker) -> &'static str {
     match *w {
-        Worker::OutboxRelay => "orelay",
+        Worker::OutboxRelay { ordered: false } => "orelay",
+        Worker::OutboxRelay { ordered: true } => "orelay#",
         Worker::OutboxCleanup { require_sent: true } => "oexp+",
         Worker::OutboxCleanup {
             require_sent: false,
@@ -111,15 +179,59 @@ pub fn worker_code(w: &Worker) -> &'static str {
         Worker::LogExpiry {
             require_projected: false,
         } => "lexp!",
-        Worker::HistoryRelay => "hrelay",
+        Worker::HistoryRelay { ordered: false } => "hrelay",
+        Worker::HistoryRelay { ordered: true } => "hrelay#",
         Worker::HistoryExpiry {
             require_published: true,
         } => "hexp+",
         Worker::HistoryExpiry {
             require_published: false,
         } => "hexp!",
-        Worker::Resolver { fence: true } => "res+",
-        Worker::Resolver { fence: false } => "res!",
+        Worker::Resolver {
+            fence: true,
+            ordered: false,
+        } => "res+",
+        Worker::Resolver {
+            fence: true,
+            ordered: true,
+        } => "res+#",
+        Worker::Resolver {
+            fence: false,
+            ordered: false,
+        } => "res!",
+        Worker::Resolver {
+            fence: false,
+            ordered: true,
+        } => "res!#",
+        Worker::JournalProjector => "jproj",
+        Worker::JournalRelay {
+            ordered: false,
+            after_projection: false,
+        } => "jrelay",
+        Worker::JournalRelay {
+            ordered: true,
+            after_projection: false,
+        } => "jrelay#",
+        Worker::JournalRelay {
+            ordered: false,
+            after_projection: true,
+        } => "jrelay.d",
+        Worker::JournalRelay {
+            ordered: true,
+            after_projection: true,
+        } => "jrelay#.d",
+        Worker::JournalExpiry { require_done: true } => "jexp+",
+        Worker::JournalExpiry {
+            require_done: false,
+        } => "jexp!",
+    }
+}
+
+fn authority_code(a: Authority) -> &'static str {
+    match a {
+        Authority::Database => "db",
+        Authority::Broker => "br",
+        Authority::Journal => "jr",
     }
 }
 
@@ -130,10 +242,7 @@ pub fn candidate_id(
     workers: &[Worker],
     dedup: Dedup,
 ) -> String {
-    let a = match authority {
-        Authority::Database => "db",
-        Authority::Broker => "br",
-    };
+    let a = authority_code(authority);
     let s: Vec<String> = steps.iter().map(step_code).collect();
     let w: Vec<&str> = workers.iter().map(worker_code).collect();
     let d = match dedup {
@@ -160,7 +269,9 @@ pub fn commit_point(authority: Authority, steps: &[Step]) -> Option<usize> {
     steps.iter().position(|s| {
         matches!(
             (authority, s),
-            (Authority::Database, Step::DbCommit { .. }) | (Authority::Broker, Step::Append { .. })
+            (Authority::Database, Step::DbCommit { .. })
+                | (Authority::Broker, Step::Append { .. })
+                | (Authority::Journal, Step::Journal { .. })
         )
     })
 }
@@ -200,6 +311,9 @@ pub fn check_steps(authority: Authority, steps: &[Step]) -> Result<(), Prune> {
                 Authority::Broker => {
                     "broker authority needs an APPEND to make the decision durable"
                 }
+                Authority::Journal => {
+                    "journal authority needs a JOURNAL append to make the decision durable"
+                }
             },
         );
     };
@@ -209,6 +323,18 @@ pub fn check_steps(authority: Authority, steps: &[Step]) -> Result<(), Prune> {
                 return prune(
                     "S03 append-without-broker-authority",
                     "APPEND records an authoritative decision; with database authority it adds nothing beyond PUBLISH",
+                );
+            }
+            (Authority::Journal, Step::Append { .. }) => {
+                return prune(
+                    "S03 append-without-broker-authority",
+                    "APPEND records an authoritative decision; with journal authority the journal relay already publishes",
+                );
+            }
+            (Authority::Database | Authority::Broker, Step::Journal { .. }) => {
+                return prune(
+                    "S11 journal-without-journal-authority",
+                    "a journal append records an authoritative decision; under another authority it is a second, competing record",
                 );
             }
             (
@@ -222,7 +348,7 @@ pub fn check_steps(authority: Authority, steps: &[Step]) -> Result<(), Prune> {
             ) => {
                 return prune("S04 empty-transaction", "DB_COMMIT writes nothing");
             }
-            (Authority::Broker, Step::DbCommit { check: true, .. }) => {
+            (Authority::Broker | Authority::Journal, Step::DbCommit { check: true, .. }) => {
                 return prune(
                     "S05 check-outside-authority",
                     "an invariant check only constrains the decision at the authoritative commit point",
@@ -254,7 +380,7 @@ pub fn check_steps(authority: Authority, steps: &[Step]) -> Result<(), Prune> {
                 }
                 let rechecks = match steps[cp] {
                     Step::DbCommit { check, .. } => check,
-                    Step::Append { guard } => guard,
+                    Step::Append { guard } | Step::Journal { guard } => guard,
                     _ => false,
                 };
                 if rechecks {
@@ -285,24 +411,27 @@ pub fn check_steps(authority: Authority, steps: &[Step]) -> Result<(), Prune> {
     Ok(())
 }
 
-/// Data-flow rules on workers: a worker needs its input to exist, and durable recovery
-/// data needs a reader.
-pub fn check_workers(steps: &[Step], workers: &[Worker]) -> Result<(), Prune> {
+/// Data-flow rules on workers: a worker needs its input to exist, durable recovery data
+/// needs a reader, and ordered variants only matter when ordering is required.
+pub fn check_workers(steps: &[Step], workers: &[Worker], ordering: bool) -> Result<(), Prune> {
     let writes = |f: fn(&Step) -> bool| steps.iter().any(f);
-    let outbox = writes(|s| matches!(s, Step::DbCommit { outbox: true, .. }));
-    let history = writes(|s| matches!(s, Step::DbCommit { history: true, .. }));
-    let log = writes(|s| matches!(s, Step::Append { .. }));
-    let staged = writes(|s| matches!(s, Step::Stage));
+    let outbox = writes_input(steps, Input::Outbox);
+    let history = writes_input(steps, Input::History);
+    let journal = writes_input(steps, Input::Journal);
+    let staged = writes_input(steps, Input::Staged);
     let released_in_path = writes(|s| matches!(s, Step::Release));
     let sync_effect = writes(|s| matches!(s, Step::DbCommit { effect: true, .. }));
     let has = |pred: fn(&Worker) -> bool| workers.iter().any(pred);
 
     for w in workers {
         let input = match w {
-            Worker::OutboxRelay | Worker::OutboxCleanup { .. } => outbox,
-            Worker::Projector | Worker::LogExpiry { .. } => log,
-            Worker::HistoryRelay | Worker::HistoryExpiry { .. } => history,
+            Worker::OutboxRelay { .. } | Worker::OutboxCleanup { .. } => outbox,
+            Worker::Projector | Worker::LogExpiry { .. } => writes_input(steps, Input::Log),
+            Worker::HistoryRelay { .. } | Worker::HistoryExpiry { .. } => history,
             Worker::Resolver { .. } => staged,
+            Worker::JournalProjector
+            | Worker::JournalRelay { .. }
+            | Worker::JournalExpiry { .. } => journal,
         };
         if !input {
             return prune(
@@ -311,16 +440,28 @@ pub fn check_workers(steps: &[Step], workers: &[Worker]) -> Result<(), Prune> {
             );
         }
     }
-    if outbox && !has(|w| matches!(w, Worker::OutboxRelay)) {
+    if !ordering && workers.iter().any(Worker::is_ordered) {
+        return prune(
+            "W5 ordering-not-required",
+            "an ordered (head-of-line) worker only matters when per-aggregate ordering is required",
+        );
+    }
+    if outbox && !has(|w| matches!(w, Worker::OutboxRelay { .. })) {
         return prune(
             "W2 unread-record",
             "a durable event record is written but nothing ever reads it",
         );
     }
-    if history && !has(|w| matches!(w, Worker::HistoryRelay)) {
+    if history && !has(|w| matches!(w, Worker::HistoryRelay { .. })) {
         return prune(
             "W2 unread-record",
             "change history is retained but nothing ever reads it",
+        );
+    }
+    if journal && !has(|w| matches!(w, Worker::JournalProjector | Worker::JournalRelay { .. })) {
+        return prune(
+            "W2 unread-record",
+            "journal entries are written but nothing ever reads them",
         );
     }
     if has(|w| {
@@ -336,6 +477,31 @@ pub fn check_workers(steps: &[Step], workers: &[Worker]) -> Result<(), Prune> {
         return prune(
             "W3 expiry-never-fires",
             "log expiry waits for a projection that nothing performs",
+        );
+    }
+    if has(|w| matches!(w, Worker::JournalExpiry { require_done: true }))
+        && (!has(|w| matches!(w, Worker::JournalRelay { .. }))
+            || (!has(|w| matches!(w, Worker::JournalProjector)) && !sync_effect))
+    {
+        return prune(
+            "W3 expiry-never-fires",
+            "journal expiry waits for a projection and a publication checkpoint that nothing records",
+        );
+    }
+    if has(|w| {
+        matches!(
+            w,
+            Worker::JournalRelay {
+                after_projection: true,
+                ..
+            }
+        )
+    }) && !has(|w| matches!(w, Worker::JournalProjector))
+        && !sync_effect
+    {
+        return prune(
+            "W6 relay-waits-forever",
+            "the journal relay waits for a database effect that nothing writes",
         );
     }
     if staged && !released_in_path && !has(|w| matches!(w, Worker::Resolver { .. })) {
@@ -413,39 +579,68 @@ pub fn enumerate(p: &Problem, authorities: &[Authority], respect_problem: bool) 
     let mut truncated = false;
 
     let kinds = worker_kinds();
-    let mut worker_sets: Vec<Vec<Worker>> = vec![Vec::new()];
-    for kind in &kinds {
-        let mut next = Vec::new();
-        for set in &worker_sets {
-            for opt in kind {
-                let mut n = set.clone();
-                if let Some(w) = opt {
-                    n.push(*w);
-                }
-                next.push(n);
-            }
-        }
-        worker_sets = next;
-    }
+    // Every worker set has at most one variant per kind (or none of that kind).
+    let all_sets: usize = kinds.iter().map(|(_, v)| v.len() + 1).product();
+    let ordering = p.requirements.per_key_order;
 
     'outer: for &authority in authorities {
         for steps in &sequences {
             sequences_considered += 1;
             if let Err(pr) = check_steps(authority, steps) {
                 sequences_pruned += 1;
-                let a = match authority {
-                    Authority::Database => "db",
-                    Authority::Broker => "br",
-                };
                 let code: Vec<String> = steps.iter().map(step_code).collect();
-                add_stat(&mut stats, pr, format!("{a}:{}", code.join(">")), 1);
+                add_stat(
+                    &mut stats,
+                    pr,
+                    format!("{}:{}", authority_code(authority), code.join(">")),
+                    1,
+                );
                 continue;
+            }
+            // Sets drawn only from kinds whose input this path writes are built; every
+            // other set contains a worker without input (W1) and is counted, not built.
+            let relevant: Vec<&Vec<Worker>> = kinds
+                .iter()
+                .filter(|(i, _)| writes_input(steps, *i))
+                .map(|(_, v)| v)
+                .collect();
+            let mut worker_sets: Vec<Vec<Worker>> = vec![Vec::new()];
+            for kind in &relevant {
+                let mut next = Vec::new();
+                for set in &worker_sets {
+                    next.push(set.clone());
+                    for w in kind.iter() {
+                        let mut n = set.clone();
+                        n.push(*w);
+                        next.push(n);
+                    }
+                }
+                worker_sets = next;
+            }
+            let without_input = all_sets - worker_sets.len();
+            if without_input > 0 {
+                combinations_considered += 2 * without_input;
+                let (_, first) = kinds
+                    .iter()
+                    .find(|(i, _)| !writes_input(steps, *i))
+                    .expect("some kind lacks input");
+                add_stat(
+                    &mut stats,
+                    Prune {
+                        rule: "W1 worker-without-input",
+                        reason:
+                            "a worker has nothing to process: no request-path step writes its input"
+                                .into(),
+                    },
+                    candidate_id(authority, steps, &[first[0]], Dedup::None),
+                    2 * without_input,
+                );
             }
             for workers in &worker_sets {
                 for dedup in [Dedup::None, Dedup::Atomic] {
                     combinations_considered += 1;
                     let id = candidate_id(authority, steps, workers, dedup);
-                    if let Err(pr) = check_workers(steps, workers) {
+                    if let Err(pr) = check_workers(steps, workers, ordering) {
                         add_stat(&mut stats, pr, id, 1);
                         continue;
                     }
@@ -537,7 +732,11 @@ pub fn is_reduction(a: &Protocol, b: &Protocol) -> bool {
     if a.dedup == Dedup::Atomic && b.dedup == Dedup::None {
         return false;
     }
-    if !a.workers.iter().all(|w| b.workers.contains(w)) {
+    if !a
+        .workers
+        .iter()
+        .all(|w| b.workers.iter().any(|x| worker_le(w, x)))
+    {
         return false;
     }
     let mut j = 0;
@@ -569,7 +768,38 @@ fn step_le(a: &Step, b: &Step) -> bool {
                 history: h2,
             },
         ) => (!c1 || c2) && (!e1 || e2) && (!o1 || o2) && (!h1 || h2),
-        (Step::Append { guard: g1 }, Step::Append { guard: g2 }) => !g1 || g2,
+        (Step::Append { guard: g1 }, Step::Append { guard: g2 })
+        | (Step::Journal { guard: g1 }, Step::Journal { guard: g2 }) => !g1 || g2,
+        (x, y) => x == y,
+    }
+}
+
+/// `a` is `b` or a weaker variant of it (unordered vs ordered, publishing before vs
+/// after projection).
+fn worker_le(a: &Worker, b: &Worker) -> bool {
+    match (*a, *b) {
+        (Worker::OutboxRelay { ordered: o1 }, Worker::OutboxRelay { ordered: o2 })
+        | (Worker::HistoryRelay { ordered: o1 }, Worker::HistoryRelay { ordered: o2 }) => !o1 || o2,
+        (
+            Worker::Resolver {
+                fence: f1,
+                ordered: o1,
+            },
+            Worker::Resolver {
+                fence: f2,
+                ordered: o2,
+            },
+        ) => f1 == f2 && (!o1 || o2),
+        (
+            Worker::JournalRelay {
+                ordered: o1,
+                after_projection: a1,
+            },
+            Worker::JournalRelay {
+                ordered: o2,
+                after_projection: a2,
+            },
+        ) => (!o1 || o2) && (!a1 || a2),
         (x, y) => x == y,
     }
 }
@@ -577,12 +807,15 @@ fn step_le(a: &Step, b: &Step) -> bool {
 /// Canonical position of a worker kind (the order used in candidate ids).
 pub fn worker_rank(w: &Worker) -> usize {
     match w {
-        Worker::OutboxRelay => 0,
+        Worker::OutboxRelay { .. } => 0,
         Worker::OutboxCleanup { .. } => 1,
         Worker::Projector => 2,
         Worker::LogExpiry { .. } => 3,
-        Worker::HistoryRelay => 4,
+        Worker::HistoryRelay { .. } => 4,
         Worker::HistoryExpiry { .. } => 5,
         Worker::Resolver { .. } => 6,
+        Worker::JournalProjector => 7,
+        Worker::JournalRelay { .. } => 8,
+        Worker::JournalExpiry { .. } => 9,
     }
 }

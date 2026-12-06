@@ -58,6 +58,13 @@ pub struct Plan {
     pub log_expiry: bool,
     pub resolver: bool,
     pub dedup: bool,
+    pub journal_projector: bool,
+    pub journal_relay: bool,
+    pub journal_relay_after_projection: bool,
+    pub journal_expiry: bool,
+    /// Some worker keeps per-aggregate order (head-of-line). The simulator has no keys, so
+    /// it treats all operations as one aggregate: a conservative bound on ordering delay.
+    pub ordered: bool,
 }
 
 impl Plan {
@@ -76,12 +83,17 @@ impl Plan {
             log_expiry: false,
             resolver: false,
             dedup: p.dedup == Dedup::Atomic,
+            journal_projector: false,
+            journal_relay: false,
+            journal_relay_after_projection: false,
+            journal_expiry: false,
+            ordered: p.workers.iter().any(|w| w.is_ordered()),
         };
         for w in &p.workers {
             match *w {
-                Worker::OutboxRelay => plan.relay = true,
+                Worker::OutboxRelay { .. } => plan.relay = true,
                 Worker::OutboxCleanup { require_sent: true } => plan.outbox_cleanup = true,
-                Worker::HistoryRelay => plan.cdc = true,
+                Worker::HistoryRelay { .. } => plan.cdc = true,
                 Worker::HistoryExpiry {
                     require_published: true,
                 } => plan.history_expiry = true,
@@ -89,7 +101,15 @@ impl Plan {
                 Worker::LogExpiry {
                     require_projected: true,
                 } => plan.log_expiry = true,
-                Worker::Resolver { fence: true } => plan.resolver = true,
+                Worker::Resolver { fence: true, .. } => plan.resolver = true,
+                Worker::JournalProjector => plan.journal_projector = true,
+                Worker::JournalRelay {
+                    after_projection, ..
+                } => {
+                    plan.journal_relay = true;
+                    plan.journal_relay_after_projection = after_projection;
+                }
+                Worker::JournalExpiry { require_done: true } => plan.journal_expiry = true,
                 other => {
                     return Err(format!(
                         "{}: {} is unsafe and is not simulated (it is rejected by verification)",
@@ -109,9 +129,11 @@ const RELAY: usize = 2;
 const CDC: usize = 3;
 const PROJ: usize = 4;
 const CONS: usize = 5;
-const SERVERS: usize = 6;
+const JOURNAL: usize = 6;
+const SERVERS: usize = 7;
 const DEP_DB: usize = 0;
 const DEP_BROKER: usize = 1;
+const DEP_JOURNAL: usize = 2;
 /// Which infrastructure each station needs to make progress.
 const SERVER_DEP: [Option<usize>; SERVERS] = [
     Some(DEP_DB),
@@ -120,6 +142,7 @@ const SERVER_DEP: [Option<usize>; SERVERS] = [
     Some(DEP_BROKER),
     Some(DEP_DB),
     None,
+    Some(DEP_JOURNAL),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -128,6 +151,8 @@ enum Kind {
     Relay,
     Cdc,
     Project,
+    JProject,
+    JRelay,
     Release,
     Consume,
 }
@@ -171,6 +196,9 @@ struct OpRec {
     committed: bool,
     staged: bool,
     releasing: bool,
+    jstored: bool,
+    jproj: bool,
+    jpub: bool,
 }
 
 struct Server {
@@ -212,7 +240,7 @@ struct Sim<'a> {
     next_arrival_k: u64,
     next_arrival_t: f64,
     servers: Vec<Server>,
-    dep_up: [bool; 2],
+    dep_up: [bool; 3],
     ops: Vec<OpRec>,
     staged_list: Vec<u32>,
     event_bytes: u64,
@@ -268,8 +296,9 @@ pub fn simulate(plan: &Plan, w: &Workload, seed: u64) -> RunMetrics {
             station(&w.cdc),
             station(&w.projector),
             station(&w.consumer),
+            station(&w.journal),
         ],
-        dep_up: [true, true],
+        dep_up: [true, true, true],
         ops: Vec::new(),
         staged_list: Vec::new(),
         event_bytes: w.sizes.payload_bytes + w.sizes.metadata_bytes,
@@ -311,6 +340,10 @@ impl Sim<'_> {
         for w in &self.w.failures.db_outages {
             self.schedule(us(w.start_s), Ev::Dep(DEP_DB as u8, false));
             self.schedule(us(w.end_s), Ev::Dep(DEP_DB as u8, true));
+        }
+        for w in &self.w.failures.journal_outages {
+            self.schedule(us(w.start_s), Ev::Dep(DEP_JOURNAL as u8, false));
+            self.schedule(us(w.end_s), Ev::Dep(DEP_JOURNAL as u8, true));
         }
         self.schedule(0, Ev::Sample);
         if self.plan.resolver {
@@ -372,6 +405,9 @@ impl Sim<'_> {
             committed: false,
             staged: false,
             releasing: false,
+            jstored: false,
+            jproj: false,
+            jpub: false,
         });
         let first = self.server_of(0);
         self.enqueue(
@@ -401,6 +437,7 @@ impl Sim<'_> {
     fn server_of(&self, i: usize) -> usize {
         match self.plan.steps[i] {
             Step::ReadCheck | Step::DbCommit { .. } => DB,
+            Step::Journal { .. } => JOURNAL,
             _ => BROKER,
         }
     }
@@ -426,7 +463,7 @@ impl Sim<'_> {
             Step::DbCommit {
                 outbox, history, ..
             } => b * (outbox as u64 + history as u64),
-            Step::Append { .. } | Step::Stage => b,
+            Step::Append { .. } | Step::Stage | Step::Journal { .. } => b,
             _ => 0,
         }
     }
@@ -571,6 +608,15 @@ impl Sim<'_> {
 
     fn retry_later(&mut self, srv: usize, job: Job) -> bool {
         if (job.attempt as u32) < self.w.retry.max_retries {
+            if self.plan.ordered && srv != CONS {
+                // Head-of-line: an ordered worker resends before anything behind it.
+                self.servers[srv].queue.push_front(Job {
+                    attempt: job.attempt + 1,
+                    ..job
+                });
+                self.try_start(srv);
+                return true;
+            }
             let t = self.now + us(self.w.retry.backoff_ms / 1000.0);
             self.schedule(
                 t,
@@ -673,6 +719,38 @@ impl Sim<'_> {
                         self.staged_list.push(op);
                     }
                     Step::Release => self.release(op),
+                    Step::Journal { .. } => {
+                        if !self.ops[op as usize].jstored {
+                            self.ops[op as usize].jstored = true;
+                            self.change(op, |o, t| {
+                                if is_commit {
+                                    o.accepted = Some(t);
+                                }
+                            });
+                            self.storage_add(b);
+                            if self.plan.journal_projector {
+                                self.enqueue(
+                                    PROJ,
+                                    Job {
+                                        op,
+                                        kind: Kind::JProject,
+                                        attempt: 0,
+                                    },
+                                );
+                            }
+                            if self.plan.journal_relay && !self.plan.journal_relay_after_projection
+                            {
+                                self.enqueue(
+                                    RELAY,
+                                    Job {
+                                        op,
+                                        kind: Kind::JRelay,
+                                        attempt: 0,
+                                    },
+                                );
+                            }
+                        }
+                    }
                 }
                 if i + 1 < self.plan.steps.len() {
                     let next = self.server_of(i + 1);
@@ -714,6 +792,39 @@ impl Sim<'_> {
                     self.storage_sub(b);
                 }
             }
+            Kind::JProject => {
+                self.ops[op as usize].jproj = true;
+                self.change(op, |o, t| {
+                    o.d.get_or_insert(t);
+                });
+                if self.plan.journal_relay && self.plan.journal_relay_after_projection {
+                    self.enqueue(
+                        RELAY,
+                        Job {
+                            op,
+                            kind: Kind::JRelay,
+                            attempt: 0,
+                        },
+                    );
+                }
+                self.maybe_expire_journal(op);
+            }
+            Kind::JRelay => {
+                self.change(op, |o, t| {
+                    o.p.get_or_insert(t);
+                });
+                self.deliver(op);
+                if self.ack_lost(self.w.failures.relay_ack_loss_probability) {
+                    if self.retry_later(RELAY, job) {
+                        self.retries += 1;
+                    } else {
+                        self.stuck += 1;
+                    }
+                } else {
+                    self.ops[op as usize].jpub = true;
+                    self.maybe_expire_journal(op);
+                }
+            }
             Kind::Release => self.release(op),
             Kind::Consume => {
                 let dedup = self.plan.dedup;
@@ -732,6 +843,15 @@ impl Sim<'_> {
         }
     }
 
+    /// Expiry removes a journal entry only once it is both projected and published.
+    fn maybe_expire_journal(&mut self, op: u32) {
+        let o = &self.ops[op as usize];
+        if self.plan.journal_expiry && o.jstored && o.jproj && o.jpub {
+            self.ops[op as usize].jstored = false;
+            self.storage_sub(self.event_bytes);
+        }
+    }
+
     fn release(&mut self, op: u32) {
         if !self.ops[op as usize].staged {
             return;
@@ -746,9 +866,15 @@ impl Sim<'_> {
 
     fn on_resolver_tick(&mut self) {
         let list = std::mem::take(&mut self.staged_list);
+        let mut blocked = false;
         for op in list {
             let o = &self.ops[op as usize];
             if !o.staged || o.releasing {
+                continue;
+            }
+            if blocked {
+                // Ordered resolver: nothing passes an earlier undecided operation.
+                self.staged_list.push(op);
                 continue;
             }
             if o.committed {
@@ -767,6 +893,7 @@ impl Sim<'_> {
                 self.storage_sub(self.event_bytes);
             } else {
                 self.staged_list.push(op);
+                blocked = self.plan.ordered;
             }
         }
         let next = self.now + us(self.w.resolver_interval_ms / 1000.0);
@@ -894,6 +1021,7 @@ impl Sim<'_> {
             + c.per_broker_op * (served(BROKER) + served(RELAY) + served(CDC))
             + c.per_worker_op * (served(RELAY) + served(CDC) + served(PROJ))
             + c.per_consumer_op * served(CONS)
+            + c.per_journal_op * served(JOURNAL)
             + c.per_gb_hour_storage * self.storage_integral / 1e9 / 3.6e9;
         let end_us = self.end.max(1) as f64;
         let recoveries = self
@@ -906,10 +1034,10 @@ impl Sim<'_> {
                     None => RecoveryStatus::NotRecovered,
                 };
                 Recovery {
-                    resource: if o.resource == DEP_DB {
-                        "database"
-                    } else {
-                        "broker"
+                    resource: match o.resource {
+                        DEP_DB => "database",
+                        DEP_BROKER => "broker",
+                        _ => "journal",
                     }
                     .into(),
                     start_s: o.start as f64 / 1e6,

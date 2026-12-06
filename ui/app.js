@@ -118,6 +118,7 @@ const CAPABILITIES = {
   durable_staging: "Durable staging area for invisible events",
   committed_change_history: "Committed change history (CDC)",
   atomic_deduplication: "Atomic consumer deduplication",
+  durable_journal: "Independent durable journal (event store)",
 };
 const REQUIREMENTS = {
   db_first_visibility: "Database updated before the event is visible",
@@ -125,13 +126,21 @@ const REQUIREMENTS = {
   eventual_publication: "Every accepted operation is eventually published",
   eventual_materialization: "Every accepted operation is eventually materialized",
   eventual_consumer_effect: "Every published operation is eventually consumed",
+  per_key_order: "Events of one aggregate are published in decision order",
 };
 const FAILURES = {
   client_retries: "Client retries (same operation id)",
   lost_acks: "Lost acknowledgements",
   db_rollback: "Database rollback",
   broker_unavailable: "Broker unavailable on the request path",
+  journal_unavailable: "Journal unavailable on the request path",
 };
+const AUTHORITIES = {
+  database: "Database decides (state-first)",
+  broker: "Broker log decides (event-first)",
+  journal: "Independent journal decides (event sourcing)",
+};
+const AUTHORITY_ORDER = Object.keys(AUTHORITIES);
 
 // ------------------------------------------------------------------ routing
 
@@ -305,6 +314,10 @@ function render() {
   v.replaceChildren();
   if (!state.meta) return;
   if (state.runId && !state.run) { v.append(h("div", { class: "empty" }, "Loading…")); return; }
+  if (state.view !== "problem" && !state.run) {
+    v.append(h("div", { class: "empty" }, "No run selected. Pick a run from the list, or start one from the Problem view."));
+    return;
+  }
   const views = { problem: viewProblem, candidates: viewCandidates, simulation: viewSimulation, decision: viewDecision };
   v.append(views[state.view]());
 }
@@ -352,12 +365,12 @@ function viewProblem() {
     h("input", { type: "text", value: p.name, oninput: e => { p.name = e.target.value; } })));
 
   left.append(h("fieldset", {}, h("legend", {}, "Allowed source of truth"),
-    ["database", "broker"].map(a => h("label", { class: "check" },
+    Object.entries(AUTHORITIES).map(([a, label]) => h("label", { class: "check" },
       h("input", { type: "checkbox", checked: p.allowed_authorities.includes(a), onchange: e => {
         p.allowed_authorities = p.allowed_authorities.filter(x => x !== a);
         if (e.target.checked) p.allowed_authorities.push(a);
-        p.allowed_authorities.sort((x, y) => x === "database" ? -1 : y === "database" ? 1 : 0);
-      } }), a === "database" ? "Database decides (state-first)" : "Broker log decides (event-first)"))));
+        p.allowed_authorities.sort((x, y) => AUTHORITY_ORDER.indexOf(x) - AUTHORITY_ORDER.indexOf(y));
+      } }), label))));
 
   left.append(h("fieldset", {}, h("legend", {}, "Requirements"),
     Object.entries(REQUIREMENTS).map(([k, label]) => h("label", { class: "check" },
@@ -385,7 +398,12 @@ function viewProblem() {
       h("label", { class: "field" }, "Operation quantities",
         h("input", { type: "text", value: p.domain.quantities.join(", "), oninput: e => {
           p.domain.quantities = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number);
-        } }), h("span", { class: "hint" }, "1–3 concurrent operations")))));
+        } }), h("span", { class: "hint" }, "1–3 concurrent operations")),
+      h("label", { class: "field" }, "Aggregate keys",
+        h("input", { type: "text", value: (p.domain.keys || []).join(", "), oninput: e => {
+          const keys = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number);
+          if (keys.length) p.domain.keys = keys; else delete p.domain.keys;
+        } }), h("span", { class: "hint" }, "one per operation (0–2); empty = one aggregate")))));
 
   left.append(h("fieldset", {}, h("legend", {}, "Failure model"),
     numField("Max crashes per run", p.failures, "max_crashes", null, { min: 0, max: 3 }),
@@ -455,7 +473,10 @@ function workloadCard(d) {
         oninput: e => { w.failures.broker_outages = parseWindows(e.target.value); d.workloadPreset = ""; sync(); } })),
     h("label", { class: "field" }, "Database outages (s)",
       h("input", { type: "text", value: windows(w.failures.db_outages), placeholder: "none",
-        oninput: e => { w.failures.db_outages = parseWindows(e.target.value); d.workloadPreset = ""; sync(); } }))));
+        oninput: e => { w.failures.db_outages = parseWindows(e.target.value); d.workloadPreset = ""; sync(); } })),
+    h("label", { class: "field" }, "Journal outages (s)",
+      h("input", { type: "text", value: windows(w.failures.journal_outages || []), placeholder: "none",
+        oninput: e => { w.failures.journal_outages = parseWindows(e.target.value); d.workloadPreset = ""; sync(); } }))));
   sync();
   json.addEventListener("change", () => {
     try {
@@ -554,16 +575,22 @@ function stepLabel(st) {
     return ["DB_COMMIT", parts.join(" + ") || "commit"];
   }
   if (st.primitive === "append") return ["APPEND", st.guard ? "expected-version guard" : "unguarded"];
+  if (st.primitive === "journal") return ["JOURNAL", st.guard ? "expected-version guard" : "unguarded"];
   return PRIMITIVE_LABELS[st.primitive] || [st.primitive.toUpperCase(), ""];
 }
+const ord = w => (w.ordered ? ", ordered" : "");
 const WORKER_LABELS = {
-  outbox_relay: () => "outbox relay",
+  outbox_relay: w => "outbox relay" + (w.ordered ? " (ordered)" : ""),
   outbox_cleanup: w => "outbox cleanup" + (w.require_sent ? " (after send)" : " (unsafe)"),
   projector: () => "projector",
   log_expiry: w => "log expiry" + (w.require_projected ? " (after projection)" : " (unsafe)"),
-  history_relay: () => "history relay (CDC)",
+  history_relay: w => "history relay (CDC" + ord(w) + ")",
   history_expiry: w => "history expiry" + (w.require_published ? " (after publish)" : " (unsafe)"),
-  resolver: w => "resolver" + (w.fence ? " (fenced)" : ""),
+  resolver: w => "resolver" + (w.fence || w.ordered ? " (" + [w.fence && "fenced", w.ordered && "ordered"].filter(Boolean).join(", ") + ")" : ""),
+  journal_projector: () => "journal projector",
+  journal_relay: w => "journal relay" + (w.after_projection || w.ordered
+    ? " (" + [w.after_projection && "after projection", w.ordered && "ordered"].filter(Boolean).join(", ") + ")" : ""),
+  journal_expiry: w => "journal expiry" + (w.require_done ? " (after projection + publish)" : " (unsafe)"),
 };
 
 function protocolDiagram(proto) {
@@ -584,7 +611,8 @@ function protocolDiagram(proto) {
   const authority = proto.authority;
   steps.forEach((st, i) => {
     const [title, sub] = stepLabel(st);
-    const commit = (authority === "database" && st.primitive === "db_commit") || (authority === "broker" && st.primitive === "append");
+    const commit = (authority === "database" && st.primitive === "db_commit") || (authority === "broker" && st.primitive === "append")
+      || (authority === "journal" && st.primitive === "journal");
     svg.append(s("rect", { x, y: 6, width: bw, height: bh, rx: 6, class: "box" + (commit ? " commit" : "") }));
     svg.append(s("text", { x: x + 10, y: 25 }, title + (commit ? " ◆" : "")));
     svg.append(s("text", { x: x + 10, y: 41, class: "sub" }, sub.length > 26 ? sub.slice(0, 25) + "…" : sub));
@@ -881,7 +909,8 @@ function viewSimulation() {
     h("p", { class: "muted" }, `${w.arrival.kind} arrivals at ${w.arrival.rate_per_s}/s for ${w.duration_s} s (warm-up ${w.warmup_s} s, drain ${w.drain_s} s); `,
       `seed ${w.seed}, ${w.repetitions} repetition(s) with common random numbers. `,
       w.failures.broker_outages.length ? `Broker outages: ${w.failures.broker_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : "",
-      w.failures.db_outages.length ? `Database outages: ${w.failures.db_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : ""),
+      w.failures.db_outages.length ? `Database outages: ${w.failures.db_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : "",
+      (w.failures.journal_outages || []).length ? `Journal outages: ${w.failures.journal_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : ""),
     h("p", { class: "small muted" }, "Only VERIFIED designs are simulated. Differences within twice the combined standard error count as ties.")));
 
   // metrics table
@@ -912,7 +941,8 @@ function viewSimulation() {
       cmp.pareto.not_applicable.map(([m, why]) => `${m} (${why})`).join("; ")) : null));
 
   // charts (first repetition)
-  const outages = [...w.failures.broker_outages.map(o => ({ ...o, label: "broker outage" })), ...w.failures.db_outages.map(o => ({ ...o, label: "database outage" }))];
+  const outages = [...w.failures.broker_outages.map(o => ({ ...o, label: "broker outage" })), ...w.failures.db_outages.map(o => ({ ...o, label: "database outage" })),
+    ...(w.failures.journal_outages || []).map(o => ({ ...o, label: "journal outage" }))];
   const mk = (field) => designs.map(d => ({
     key: d.id, name: d.label + (d.role.includes("retention") ? " + retention" : ""), short: shortName(d), color: colorOf[d.id],
     points: (d.simulation.runs[0].series || []).map(p => [p.t_s, p[field]]),

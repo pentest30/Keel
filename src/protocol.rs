@@ -32,6 +32,9 @@ pub enum Step {
     Stage,
     /// RELEASE: make a staged event visible, only with commit evidence.
     Release,
+    /// APPEND the decision to an independent durable journal (not visible to consumers).
+    /// `guard` = expected-version append on the aggregate's journal stream.
+    Journal { guard: bool },
 }
 
 impl Step {
@@ -69,6 +72,13 @@ impl Step {
             Step::Publish => "PUBLISH(direct)".into(),
             Step::Stage => "STAGE".into(),
             Step::Release => "RELEASE".into(),
+            Step::Journal { guard } => {
+                if guard {
+                    "JOURNAL[expected-version]".into()
+                } else {
+                    "JOURNAL[unguarded]".into()
+                }
+            }
         }
     }
 }
@@ -77,8 +87,12 @@ impl Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "worker", rename_all = "snake_case")]
 pub enum Worker {
-    /// RELAY: publish pending outbox records, mark them sent on ACK.
-    OutboxRelay,
+    /// RELAY: publish pending outbox records, mark them sent on ACK. `ordered` = rows of
+    /// one aggregate are relayed in commit order (head-of-line).
+    OutboxRelay {
+        #[serde(default)]
+        ordered: bool,
+    },
     /// EXPIRE outbox records; `require_sent` = only after a confirmed send.
     OutboxCleanup { require_sent: bool },
     /// PROJECT authoritative log entries into the database (effect + checkpoint atomic).
@@ -86,19 +100,50 @@ pub enum Worker {
     /// EXPIRE broker log entries; `require_projected` = only after projection.
     LogExpiry { require_projected: bool },
     /// RECONSTRUCT the event from retained change history and RELAY it; checkpoint on ACK.
-    HistoryRelay,
+    /// `ordered` = history of one aggregate is relayed in commit order.
+    HistoryRelay {
+        #[serde(default)]
+        ordered: bool,
+    },
     /// EXPIRE change history; `require_published` = only after the publication checkpoint.
     HistoryExpiry { require_published: bool },
     /// Resolve staged events. With commit evidence: RELEASE. With a recorded abort: DISCARD.
     /// Otherwise `fence` records an ABORT in the database atomically (so a late commit is
-    /// refused); without `fence` it discards on timeout.
-    Resolver { fence: bool },
+    /// refused); without `fence` it discards on timeout. `ordered` = releases of one
+    /// aggregate follow commit order.
+    Resolver {
+        fence: bool,
+        #[serde(default)]
+        ordered: bool,
+    },
+    /// PROJECT journal entries into the database (effect + checkpoint atomic).
+    JournalProjector,
+    /// RELAY journal entries to the broker; checkpoint on ACK. `ordered` = per aggregate in
+    /// journal order; `after_projection` = only once the database effect exists.
+    JournalRelay {
+        ordered: bool,
+        after_projection: bool,
+    },
+    /// EXPIRE journal entries; `require_done` = only after projection and publication.
+    JournalExpiry { require_done: bool },
 }
 
 impl Worker {
+    pub fn is_ordered(&self) -> bool {
+        matches!(
+            self,
+            Worker::OutboxRelay { ordered: true }
+                | Worker::HistoryRelay { ordered: true }
+                | Worker::Resolver { ordered: true, .. }
+                | Worker::JournalRelay { ordered: true, .. }
+        )
+    }
+
     pub fn describe(&self) -> String {
         match *self {
-            Worker::OutboxRelay => "RELAY(outbox)".into(),
+            Worker::OutboxRelay { ordered } => {
+                format!("RELAY(outbox{})", if ordered { ", ordered" } else { "" })
+            }
             Worker::OutboxCleanup { require_sent } => {
                 format!(
                     "EXPIRE(outbox, {})",
@@ -118,7 +163,10 @@ impl Worker {
                     "any time"
                 }
             ),
-            Worker::HistoryRelay => "RECONSTRUCT+RELAY(history)".into(),
+            Worker::HistoryRelay { ordered } => format!(
+                "RECONSTRUCT+RELAY(history{})",
+                if ordered { ", ordered" } else { "" }
+            ),
             Worker::HistoryExpiry { require_published } => format!(
                 "EXPIRE(history, {})",
                 if require_published {
@@ -127,12 +175,39 @@ impl Worker {
                     "any time"
                 }
             ),
-            Worker::Resolver { fence } => format!(
-                "RESOLVE(staged, {})",
+            Worker::Resolver { fence, ordered } => format!(
+                "RESOLVE(staged, {}{})",
                 if fence {
                     "evidence + ABORT fence"
                 } else {
                     "discard on timeout"
+                },
+                if ordered { ", ordered" } else { "" }
+            ),
+            Worker::JournalProjector => "PROJECT(journal -> db)".into(),
+            Worker::JournalRelay {
+                ordered,
+                after_projection,
+            } => {
+                let mut f = Vec::new();
+                if ordered {
+                    f.push("ordered");
+                }
+                if after_projection {
+                    f.push("after projection");
+                }
+                if f.is_empty() {
+                    "RELAY(journal)".into()
+                } else {
+                    format!("RELAY(journal, {})", f.join(", "))
+                }
+            }
+            Worker::JournalExpiry { require_done } => format!(
+                "EXPIRE(journal, {})",
+                if require_done {
+                    "after projection and publication"
+                } else {
+                    "any time"
                 }
             ),
         }
@@ -201,6 +276,7 @@ impl Protocol {
                     }
                 }
                 Step::Stage | Step::Release => need(Capability::DurableStaging, step.describe()),
+                Step::Journal { .. } => need(Capability::DurableJournal, step.describe()),
                 Step::ReadCheck | Step::Publish => {}
             }
         }
@@ -209,14 +285,17 @@ impl Protocol {
                 Worker::Projector | Worker::LogExpiry { .. } => {
                     need(Capability::DurableBrokerLog, w.describe())
                 }
-                Worker::HistoryRelay | Worker::HistoryExpiry { .. } => {
+                Worker::HistoryRelay { .. } | Worker::HistoryExpiry { .. } => {
                     need(Capability::CommittedChangeHistory, w.describe())
                 }
-                Worker::Resolver { fence: true } => {
+                Worker::Resolver { fence: true, .. } => {
                     need(Capability::AtomicLocalTransaction, w.describe())
                 }
-                Worker::Resolver { fence: false }
-                | Worker::OutboxRelay
+                Worker::JournalProjector
+                | Worker::JournalRelay { .. }
+                | Worker::JournalExpiry { .. } => need(Capability::DurableJournal, w.describe()),
+                Worker::Resolver { fence: false, .. }
+                | Worker::OutboxRelay { .. }
                 | Worker::OutboxCleanup { .. } => {}
             }
         }
@@ -228,6 +307,11 @@ impl Protocol {
 
     pub fn uses_append(&self) -> bool {
         self.steps.iter().any(|s| matches!(s, Step::Append { .. }))
+    }
+
+    /// True if any worker preserves per-aggregate order.
+    pub fn ordered_workers(&self) -> bool {
+        self.workers.iter().any(Worker::is_ordered)
     }
 
     pub fn has_worker(&self, pred: impl Fn(&Worker) -> bool) -> bool {

@@ -1,6 +1,6 @@
-# Keel — Architecture Synthesis & Trade-off Engine (M1, M2, M4, M5)
+# Keel — Architecture Synthesis & Trade-off Engine (M1–M5)
 
-A Rust implementation of milestones **M1**, **M2**, **M4** and **M5** from `MVP_REQUIREMENTS.md`:
+A Rust implementation of milestones **M1** to **M5** from `MVP_REQUIREMENTS.md`:
 
 - **M1:** state and transition types, the primitive library, an explicit-state checker
   for safety and fairness-aware liveness, the reference catalog and the verification
@@ -8,6 +8,11 @@ A Rust implementation of milestones **M1**, **M2**, **M4** and **M5** from `MVP_
 - **M2:** bounded synthesis from the primitives, pruning rules that each give a
   reason, merging of behaviourally identical candidates, minimal admissible designs,
   structural pattern recognition, and a conflict analysis when no valid solution exists.
+
+- **M3:** extended ordering and authority models. An independent durable journal is a
+  third authority, from which both the database effect and the visible event are
+  derived. Per-aggregate publication order is a new requirement (INV-09), and aggregate
+  keys make each aggregate its own concurrency scope.
 
 - **M4:** a seeded discrete-event simulator, independent of the checker, that runs each
   admissible design's own protocol stages under a common workload. It provides the
@@ -20,8 +25,6 @@ A Rust implementation of milestones **M1**, **M2**, **M4** and **M5** from `MVP_
   and immutable, while decisions are appended. Exports are a Markdown ADR and a JSON
   bundle; re-importing the bundle into the same engine reproduces the run exactly. The
   whole decision workflow runs locally, with no AI service.
-
-M3 extensions (message ordering, an independent journal authority) are not built yet.
 
 ## The decision workflow (M5)
 
@@ -165,6 +168,18 @@ cargo run --release -- synthesize --scenario db-first --max-steps 4 --all --json
 ```
 
 ```bash
+cargo run --release -- synthesize --scenario journal              # M3: event sourcing on a journal
+```
+
+```bash
+cargo run --release -- synthesize --scenario ordered-db-first     # M3: INV-09 per-aggregate order
+```
+
+```bash
+cargo run --release -- synthesize --scenario two-aggregates       # M3: keys as concurrency scope
+```
+
+```bash
 cargo run --release -- show 'db:S>C.ce>L|-|dedup'                   # full evidence for one candidate
 ```
 
@@ -217,7 +232,7 @@ NFR-03 targets 10,000 states within 5 s per case.
 **Search.** For each allowed authority, the engine considers:
 
 - every request-path sequence of up to `limits.max_steps` steps (default 3) drawn from
-  22 step variants
+  24 step variants
 - crossed with every combination of background workers, at most one variant per kind
 - crossed with both consumer dedup tactics
 
@@ -227,9 +242,9 @@ of the catalog's pattern labels and never calls the recognizer.
 **Pruning, with reasons.** Two groups of rules remove impossible, dead or redundant
 structures:
 
-- request-path rules S01–S10, such as a repeated primitive, no commit point, an empty
+- request-path rules S01–S11, such as a repeated primitive, no commit point, an empty
   transaction, RELEASE without STAGE, or a redundant pre-check
-- data-flow rules W1–W4, such as a worker with no input, a durable record nothing reads,
+- data-flow rules W1–W6, such as a worker with no input, a durable record nothing reads,
   or a staged event that is never released
 
 Unsafe designs are *not* pruned. They go to the verifier, so their counterexamples stay
@@ -370,15 +385,96 @@ Other results on this workload:
   for the resolver scan interval.
 - Designs that retain durable records forever are dominated on storage.
 
+## Ordering and authority extensions (M3)
+
+**Independent journal authority.** `allowed_authorities` may now include `journal`
+(capability `durable_journal`). The request-path step `JOURNAL[expected-version |
+unguarded]` records the decision in a durable journal that consumers cannot see. Three
+workers derive everything else from it:
+
+- `PROJECT(journal -> db)` writes the database effect D.
+- `RELAY(journal)` publishes P and records a checkpoint once the broker acknowledges.
+  `RELAY(journal, after projection)` publishes only entries whose effect is already in
+  the database, which is how a journal meets database-first visibility.
+- `EXPIRE(journal)` deletes an entry, either only after projection and the publication
+  checkpoint (safe) or at any time (unsafe).
+
+The journal can be unavailable on the request path (`failures.journal_unavailable`).
+Because the journal is independent of both stores, the gap between D and P can open in
+either direction, and both INV-03 and INV-06 count the journal entry as the record that
+makes the gap recoverable.
+
+**Per-aggregate ordering (INV-09).** With `requirements.per_key_order`, the checker adds
+`G((key(e) = key(f) ∧ A(e) before A(f) ∧ P(f)) → P(e))`: an event is never visible while
+an earlier-authorized event of the same aggregate is not. The model records the order of
+authorization only when this requirement is set, so other problems keep their state
+spaces. Relays, CDC relays, journal relays and resolvers gain an `ordered` variant with
+head-of-line semantics: a worker waits while an earlier operation on the same key is
+unpublished. The consumer is assumed to process one aggregate's events in FIFO order,
+and the report lists this assumption.
+
+**Aggregate keys.** `domain.keys` assigns each operation an aggregate (0–2, one key per
+quantity; empty means one shared aggregate). Capacity (INV-08) is checked per key, and
+guards and checks apply only within a key. Operations on different aggregates never
+contend, so an unguarded append is safe there, while it is rejected on one aggregate.
+
+**Synthesis.** The vocabulary grows to 24 step variants (`J`, `Jg`). Worker sets are now
+generated per request-path sequence, only from worker kinds whose input the sequence
+writes. Sets containing a worker without input are counted, not built, under W1. New and
+extended rules:
+
+| Rule | Prunes |
+|---|---|
+| S03 | APPEND under journal authority (the journal relay already publishes) |
+| S05 | a database check outside the database authority, now including the journal |
+| S11 | JOURNAL under database or broker authority (a second, competing record) |
+| W2 | journal entries that no projector or relay reads |
+| W3 | journal expiry that waits for a projection or checkpoint nothing records |
+| W5 | an ordered worker when per-aggregate order is not required |
+| W6 | a relay after projection when nothing writes the database effect |
+
+**Results.**
+
+| Scenario | Candidates | Time | Minimal verified designs |
+|---|---|---|---|
+| journal | 32,556 (788 verified) | ~16 s | `JOURNAL[guard]` + projector + relay (before or after projection) |
+| journal-db-first | 32,556 (98 verified) | ~3 s | `JOURNAL[guard]` + projector + relay after projection |
+| ordered-db-first | 19,696 (101 verified, 8 inconclusive) | ~33 s | ordered outbox, ordered CDC, `STAGE -> DB_COMMIT` + ordered fenced resolver |
+| two-aggregates, ≤2 steps | 1,008 (82 verified) | ~14 s | outbox, CDC, commit-gated, and an *unguarded* `APPEND` + projector |
+
+Times are wall clock on 4 vCPUs. Notes:
+
+- Under `ordered-db-first`, the plain outbox, CDC and commit-gated designs are rejected
+  by INV-09: an unordered relay or resolver may pick a later operation first, and a
+  request-path RELEASE publishes in handler order rather than authorization order.
+  A dual write is rejected by INV-09 as well as INV-03.
+- The 8 inconclusive candidates under `ordered-db-first` are redundant three-publisher
+  designs that exceed the 500,000-state budget. None of them is smaller than the minimal
+  designs, so the minimal set is unaffected.
+- Two operations on separate aggregates are both authorized in every run, so models are
+  much larger. The `two-aggregates` scenario therefore searches two request-path steps.
+- The journal scenarios raise `limits.max_candidates` to 50,000, so their search is
+  complete rather than truncated.
+
+**Simulation.** A `journal` station (`workload.journal`, cost `per_journal_op`) serves
+JOURNAL steps, and `failures.journal_outages` refuses requests while it is down. The
+journal projector shares the projector station and the journal relay shares the relay
+station. An ordered worker resends at the head of its queue after a lost ACK, and an
+ordered resolver releases nothing past an undecided operation. The simulator has no
+keys, so it treats all operations as one aggregate: this is a conservative bound on
+ordering delay. The analytical outage benchmark also applies to the journal relay.
+
 ## How the model works
 
 **Protocol = data.** A protocol is built from the following parts. `src/model.rs` gives the semantics of each primitive.
 
-- **Authority:** where the decision is committed, either the database or the broker.
+- **Authority:** where the decision is committed: the database, the broker, or an
+  independent journal (M3).
 - **Request-path steps:** each step is one atomic boundary:
   - `AUTHORIZE` (an unlocked read)
   - `DB_COMMIT[check|effect|outbox|history]`
   - `APPEND[guarded]`
+  - `JOURNAL[guarded]`
   - `PUBLISH`
   - `STAGE`
   - `RELEASE`
@@ -387,7 +483,10 @@ Other results on this workload:
   - `PROJECT`
   - `RECONSTRUCT+RELAY`
   - `RESOLVE`
-  - `EXPIRE` of outbox rows, log entries and change history, each in a safe or unsafe form
+  - journal `PROJECT` and `RELAY`
+  - `EXPIRE` of outbox rows, log entries, change history and journal entries, each in a
+    safe or unsafe form
+  - relays and resolvers in an unordered or ordered (head-of-line) form
 - **Consumer deduplication tactic:** none or atomic.
 
 Catalog entries carry a pattern name only as a label; the verifier never reads it.
@@ -399,7 +498,8 @@ Catalog entries carry a pattern name only as a label; the verifier never reads i
 - **Volatile handler state:** the program counter, the handler status and the verdict of
   an unlocked read. `CRASH` erases only this part.
 
-Two concurrent operations share one aggregate, and each has a stable operation ID.
+Concurrent operations share one aggregate unless `domain.keys` separates them, and
+each has a stable operation ID.
 
 **Failure model.** The checker covers these failures:
 
@@ -442,6 +542,7 @@ repeating cycle (a lasso), or a "stops here" marker.
 | INV-07 | `G(¬(A ∧ Abort))` | Decisions must be irrevocable. This is what makes the commit-gated fence safe. |
 | INV-08 | `G(Σ authorized qty ≤ stock)` | Gives AC-07 a concrete domain invariant to check. |
 | LIV-03 | `G(A → F N ≥ 1)` | The consumer side of "effectively once" (AC-06). |
+| INV-09 | `G((key(e) = key(f) ∧ A(e) before A(f) ∧ P(f)) → P(e))` | Per-aggregate order (FR-01), checked only when `per_key_order` is set. |
 
 **INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
 rejected right after its commit, before any crash happens. The liveness lasso shows the
@@ -453,9 +554,11 @@ crash that turns this gap into a lost event.
   at 2. Results are not a proof about an unbounded system or about deployed code.
 - Fairness is an assumption about the deployment: recovery is eventual, retries are
   fair, and no poison message blocks a worker forever.
-- Message ordering, an independent journal authority and the partial-state CDC
-  reconstruction check are not modeled. The reconstruction ambiguity check (§4.4, AC-08)
-  runs on a separately declared finite domain (`src/reconstruction.rs`).
+- Ordering is checked per aggregate under a FIFO consumer, with at most 3 aggregates.
+  Cross-aggregate ordering is not modeled.
+- The partial-state CDC reconstruction check is not modeled. The reconstruction
+  ambiguity check (§4.4, AC-08) runs on a separately declared finite domain
+  (`src/reconstruction.rs`).
 - Liveness is only checked when exploration is complete.
 
 ## Layout
@@ -474,6 +577,7 @@ src/engine.rs          Synthesis run: parallel screening, duplicates, minimal de
 src/recognize.rs       Structural pattern signatures (labels only, applied after verification)
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
+tests/m3.rs            M3: journal authority, INV-09 ordering, aggregate keys, journal simulation
 src/sim/config.rs      Workload inputs (units in names), validation, presets
 src/sim/engine.rs      Discrete-event simulator interpreting each design's stages
 src/sim/stats.rs       Metrics, percentiles, missing/infinite observations, repetition stats
@@ -527,5 +631,7 @@ tests/server.rs        M5: API workflow, persistence, cancellation, decisions, e
 
 ## Next
 
-- **M3 extensions:** message ordering, an independent journal authority, and keys per
-  aggregate.
+- Partial-order reduction for independent aggregates, so that multi-aggregate problems
+  can be searched at three or more request-path steps.
+- Keys in the simulator, so that ordering delay is measured per aggregate rather than
+  bounded across all operations.

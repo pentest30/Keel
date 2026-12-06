@@ -72,6 +72,9 @@ pub struct Window {
 pub struct SimFailures {
     pub broker_outages: Vec<Window>,
     pub db_outages: Vec<Window>,
+    /// Outages of an independent journal (only designs that use one are affected).
+    #[serde(default)]
+    pub journal_outages: Vec<Window>,
     /// Probability that a relay publish is accepted but its ACK is lost (retry + duplicate).
     pub relay_ack_loss_probability: f64,
     /// Probability that a consumer ACK is lost (redelivery).
@@ -102,6 +105,17 @@ pub struct Costs {
     pub per_worker_op: f64,
     pub per_consumer_op: f64,
     pub per_gb_hour_storage: f64,
+    /// Per append to an independent journal.
+    #[serde(default = "default_journal_op_cost")]
+    pub per_journal_op: f64,
+}
+
+fn default_journal_op_cost() -> f64 {
+    1e-6
+}
+
+fn default_journal_station() -> Station {
+    Station::new(Some(2000.0), 2.0)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,8 +140,11 @@ pub struct Workload {
     pub relay: Station,
     /// CDC reader + reconstruction (latency = log-tailing lag).
     pub cdc: Station,
-    /// Projector from the broker log into the database.
+    /// Projector into the database (from the broker log or from a journal).
     pub projector: Station,
+    /// Request-path independent journal (append).
+    #[serde(default = "default_journal_station")]
+    pub journal: Station,
     /// Resolver scan period for staged events.
     pub resolver_interval_ms: f64,
     pub consumer: Station,
@@ -176,6 +193,7 @@ impl Workload {
             ("relay", &self.relay),
             ("cdc", &self.cdc),
             ("projector", &self.projector),
+            ("journal", &self.journal),
             ("consumer", &self.consumer),
         ] {
             if let Some(c) = s.capacity_per_s {
@@ -207,6 +225,7 @@ impl Workload {
             self.costs.per_worker_op,
             self.costs.per_consumer_op,
             self.costs.per_gb_hour_storage,
+            self.costs.per_journal_op,
         ] {
             num("costs.*", c, false);
         }
@@ -217,6 +236,7 @@ impl Workload {
         for (kind, ws) in [
             ("broker", &self.failures.broker_outages),
             ("db", &self.failures.db_outages),
+            ("journal", &self.failures.journal_outages),
         ] {
             let mut last_end = f64::NEG_INFINITY;
             for w in ws {
@@ -256,6 +276,7 @@ fn default_costs() -> Costs {
         per_worker_op: 0.5e-6,
         per_consumer_op: 1.0e-6,
         per_gb_hour_storage: 0.01,
+        per_journal_op: 1.0e-6,
     }
 }
 
@@ -275,6 +296,7 @@ pub fn outage_benchmark() -> Workload {
         relay: Station::new(Some(800.0), 0.0),
         cdc: Station::new(Some(800.0), 0.0),
         projector: Station::new(Some(800.0), 0.0),
+        journal: Station::new(None, 0.0),
         resolver_interval_ms: 100.0,
         consumer: Station::new(None, 0.0),
         request_timeout_ms: None,
@@ -284,6 +306,7 @@ pub fn outage_benchmark() -> Workload {
                 end_s: 120.0,
             }],
             db_outages: vec![],
+            journal_outages: vec![],
             relay_ack_loss_probability: 0.0,
             consumer_ack_loss_probability: 0.0,
         },
@@ -326,6 +349,7 @@ pub fn order_confirmation() -> Workload {
         relay: Station::new(Some(1000.0), 50.0),
         cdc: Station::new(Some(1000.0), 200.0),
         projector: Station::new(Some(1000.0), 5.0),
+        journal: Station::new(Some(2000.0), 2.0),
         resolver_interval_ms: 500.0,
         consumer: Station::new(Some(1000.0), 2.0),
         request_timeout_ms: Some(2000.0),
@@ -335,6 +359,7 @@ pub fn order_confirmation() -> Workload {
                 end_s: 55.0,
             }],
             db_outages: vec![],
+            journal_outages: vec![],
             relay_ack_loss_probability: 0.01,
             consumer_ack_loss_probability: 0.01,
         },
