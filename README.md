@@ -131,6 +131,9 @@ You need Rust 1.85 or later (edition 2024). There are no external services.
 cargo test --release
 ```
 
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy -D warnings` and
+`cargo test --release` on every push to `main` and on pull requests.
+
 ```bash
 cargo run --release -- verify                         # db-first scenario, every catalog protocol, with traces
 ```
@@ -413,6 +416,29 @@ head-of-line semantics: a worker waits while an earlier operation on the same ke
 unpublished. The consumer is assumed to process one aggregate's events in FIFO order,
 and the report lists this assumption.
 
+**Delivery order of every copy (INV-10).** INV-09 looks only at the first visible copy.
+A relay that loses an ACK sends the same event again, and that copy can land behind a
+later event of the same aggregate. INV-10 checks every physical copy: a copy of `e`
+published after a later-authorized `f` is visible must be discarded by consumer dedup.
+The model tags each publication and marks such a copy as stale. Like INV-09, it is
+checked only when `per_key_order` is set.
+
+The `ordered-idempotent` scenario drops the at-most-once requirement. It models a
+consumer whose effect is idempotent but order-sensitive, such as "set the stock level to
+x", where a duplicate is harmless and a stale copy is not. The catalog entry
+`outbox-ordered-no-dedup` keeps first publications in order (INV-09 holds) and is
+rejected by INV-10. Its counterexample is a lost ACK, the next event going out, then the
+re-sent copy. Synthesis finds three minimal designs:
+
+- ordered outbox with atomic dedup
+- ordered CDC with atomic dedup
+- `STAGE -> DB_COMMIT` with an ordered fenced resolver, *without* dedup
+
+The last design keeps delivery order without dedup because a staged event becomes
+visible exactly once. This rests on RELEASE consuming the staged record atomically, so
+that a retried release is a no-op. Reports for designs with STAGE now state this
+assumption.
+
 **Aggregate keys.** `domain.keys` assigns each operation an aggregate (0–2, one key per
 quantity; empty means one shared aggregate). Capacity (INV-08) is checked per key, and
 guards and checks apply only within a key. Operations on different aggregates never
@@ -440,6 +466,7 @@ extended rules:
 | journal | 32,556 (788 verified) | ~16 s | `JOURNAL[guard]` + projector + relay (before or after projection) |
 | journal-db-first | 32,556 (98 verified) | ~3 s | `JOURNAL[guard]` + projector + relay after projection |
 | ordered-db-first | 19,696 (101 verified, 8 inconclusive) | ~33 s | ordered outbox, ordered CDC, `STAGE -> DB_COMMIT` + ordered fenced resolver |
+| ordered-idempotent | 19,696 (103 verified, 8 inconclusive) | ~31 s | ordered outbox + dedup, ordered CDC + dedup, `STAGE -> DB_COMMIT` + ordered fenced resolver without dedup |
 | two-aggregates, ≤2 steps | 1,008 (82 verified) | ~14 s | outbox, CDC, commit-gated, and an *unguarded* `APPEND` + projector |
 
 Times are wall clock on 4 vCPUs. Notes:
@@ -543,6 +570,7 @@ repeating cycle (a lasso), or a "stops here" marker.
 | INV-08 | `G(Σ authorized qty ≤ stock)` | Gives AC-07 a concrete domain invariant to check. |
 | LIV-03 | `G(A → F N ≥ 1)` | The consumer side of "effectively once" (AC-06). |
 | INV-09 | `G((key(e) = key(f) ∧ A(e) before A(f) ∧ P(f)) → P(e))` | Per-aggregate order (FR-01), checked only when `per_key_order` is set. |
+| INV-10 | `G((key(e) = key(f) ∧ A(e) before A(f) ∧ copy(e) published after P(f)) → copy discarded)` | INV-09 for every physical copy, including copies re-sent after a lost ACK. |
 
 **INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
 rejected right after its commit, before any crash happens. The liveness lasso shows the
@@ -554,7 +582,8 @@ crash that turns this gap into a lost event.
   at 2. Results are not a proof about an unbounded system or about deployed code.
 - Fairness is an assumption about the deployment: recovery is eventual, retries are
   fair, and no poison message blocks a worker forever.
-- Ordering is checked per aggregate under a FIFO consumer, with at most 3 aggregates.
+- Ordering is checked per aggregate under a FIFO consumer that redelivers an
+  unacknowledged copy before the next one, with at most 3 aggregates.
   Cross-aggregate ordering is not modeled.
 - The partial-state CDC reconstruction check is not modeled. The reconstruction
   ambiguity check (§4.4, AC-08) runs on a separately declared finite domain
@@ -577,7 +606,8 @@ src/engine.rs          Synthesis run: parallel screening, duplicates, minimal de
 src/recognize.rs       Structural pattern signatures (labels only, applied after verification)
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
-tests/m3.rs            M3: journal authority, INV-09 ordering, aggregate keys, journal simulation
+tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
+.github/workflows/     CI: rustfmt, clippy (warnings are errors) and the full test suite
 src/sim/config.rs      Workload inputs (units in names), validation, presets
 src/sim/engine.rs      Discrete-event simulator interpreting each design's stages
 src/sim/stats.rs       Metrics, percentiles, missing/infinite observations, repetition stats

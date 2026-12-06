@@ -63,9 +63,21 @@ pub struct Durable {
     /// Authorization order (1 = first) when per-aggregate ordering is required; 0 when
     /// not authorized or when ordering is not checked (keeps the state space unchanged).
     pub seq: u8,
+    /// A copy of this event was published after an event of the same aggregate that was
+    /// authorized later had become visible, and the consumer will apply it (no dedup).
+    /// Recorded only when per-aggregate ordering is required.
+    pub stale_delivery: bool,
+    /// Set by `publish` within one transition and cleared before the state is stored.
+    pub just_published: bool,
 }
 
 impl Durable {
+    /// One more visible copy accepted by the broker.
+    pub fn publish(&mut self) {
+        self.published = inc(self.published);
+        self.just_published = true;
+    }
+
     pub fn a(&self) -> bool {
         self.authorized
     }
@@ -200,6 +212,9 @@ impl State {
             if d.seq > 0 {
                 f.push(format!("#{}", d.seq));
             }
+            if d.stale_delivery {
+                f.push("STALE-COPY".into());
+            }
             if f.is_empty() {
                 f.push("-".into());
             }
@@ -298,7 +313,34 @@ pub fn successors(p: &Problem, proto: &Protocol, s: &State) -> Vec<Transition> {
     for e in 0..s.durable.len() {
         consumer(p, proto.dedup, s, e, &mut out);
     }
+    for t in &mut out {
+        mark_stale_deliveries(p, proto.dedup, s, &mut t.next);
+    }
     out
+}
+
+/// Per-aggregate delivery order (INV-10). A consumer reads one aggregate's events in log
+/// order, so a copy of `e` published while a later-authorized `f` of the same aggregate
+/// is already visible reaches the consumer after `f`. Atomic dedup discards it (an
+/// earlier copy of `e` was consumed first); without dedup it is applied out of order.
+fn mark_stale_deliveries(p: &Problem, dedup: Dedup, before: &State, next: &mut State) {
+    for e in 0..next.durable.len() {
+        if !std::mem::take(&mut next.durable[e].just_published) {
+            continue;
+        }
+        let se = next.durable[e].seq;
+        if !p.requirements.per_key_order || dedup == Dedup::Atomic || se == 0 {
+            continue;
+        }
+        let overtaken = before
+            .durable
+            .iter()
+            .enumerate()
+            .any(|(f, d)| f != e && p.domain.key(f) == p.domain.key(e) && d.seq > se && d.p());
+        if overtaken {
+            next.durable[e].stale_delivery = true;
+        }
+    }
 }
 
 fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Transition>) {
@@ -436,7 +478,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 {
                     let td = &mut t.durable[e];
                     td.log = true;
-                    td.published = inc(td.published);
+                    td.publish();
                 }
                 if proto.authority == Authority::Broker {
                     authorize(p, &mut t, e);
@@ -498,7 +540,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
         }
         Step::Publish => {
             let mut t = s.clone();
-            t.durable[e].published = inc(d.published);
+            t.durable[e].publish();
             advance(&mut t, e, len);
             emit("PUBLISH accepted [P]".into(), true, t);
             if broker_down {
@@ -543,7 +585,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
             } else {
                 let mut t = s.clone();
                 t.durable[e].staged = false;
-                t.durable[e].published = inc(d.published);
+                t.durable[e].publish();
                 advance(&mut t, e, len);
                 emit("RELEASE staged event [P]".into(), true, t);
                 if broker_down {
@@ -582,7 +624,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     "RELAY outbox row -> broker, ACK received [P]".into(),
                     true,
                     &|d| {
-                        d.published = inc(d.published);
+                        d.publish();
                         d.outbox = Row::Sent;
                     },
                 );
@@ -591,7 +633,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         "RELAY outbox row -> broker, ACK lost (row stays pending)".into(),
                         false,
                         &|d| {
-                            d.published = inc(d.published);
+                            d.publish();
                         },
                     );
                 }
@@ -636,7 +678,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     "RECONSTRUCT from history + RELAY, ACK received [P]".into(),
                     true,
                     &|d| {
-                        d.published = inc(d.published);
+                        d.publish();
                         d.history_ckpt = true;
                     },
                 );
@@ -645,7 +687,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         "RECONSTRUCT from history + RELAY, ACK lost".into(),
                         false,
                         &|d| {
-                            d.published = inc(d.published);
+                            d.publish();
                         },
                     );
                 }
@@ -671,7 +713,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         true,
                         &|d| {
                             d.staged = false;
-                            d.published = inc(d.published);
+                            d.publish();
                         },
                     );
                 } else if d.aborted {
@@ -718,7 +760,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     "RELAY journal entry -> broker, ACK received [P]".into(),
                     true,
                     &|d| {
-                        d.published = inc(d.published);
+                        d.publish();
                         d.journal_ckpt = true;
                     },
                 );
@@ -726,7 +768,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     emit(
                         "RELAY journal entry -> broker, ACK lost (no checkpoint)".into(),
                         false,
-                        &|d| d.published = inc(d.published),
+                        &|d| d.publish(),
                     );
                 }
             }

@@ -30,7 +30,7 @@ USAGE:
 
 Exit code: 0 if at least one candidate is verified, 2 if none is, 1 on input errors.
 Scenarios: db-first, event-first, broker-only-db-first (no valid solution), ordered-db-first,
-           journal, journal-db-first, two-aggregates.
+           ordered-idempotent, journal, journal-db-first, two-aggregates.
 Workload presets: outage-benchmark, saturated, order-confirmation.";
 
 fn main() -> ExitCode {

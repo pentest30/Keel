@@ -241,6 +241,19 @@ pub fn all() -> Vec<Protocol> {
             "The relay sends one aggregate's rows in commit order and waits on the oldest.",
         ),
         proto(
+            "outbox-ordered-no-dedup",
+            "Ordered outbox relay feeding a consumer without dedup",
+            Some("Transactional Outbox"),
+            Database,
+            vec![COMMIT_OUTBOX],
+            vec![
+                Worker::OutboxRelay { ordered: true },
+                Worker::OutboxCleanup { require_sent: true },
+            ],
+            Dedup::None,
+            "Events become visible in order, but a copy re-sent after a lost ACK lands behind a later event.",
+        ),
+        proto(
             "cdc-ordered",
             "CDC relaying one aggregate's history in commit order",
             Some("CDC + deterministic event reconstruction"),
@@ -406,11 +419,12 @@ pub fn scenario(name: &str) -> Option<Problem> {
         "journal" => Some(journal_problem()),
         "journal-db-first" => Some(journal_db_first_problem()),
         "two-aggregates" => Some(two_aggregates_problem()),
+        "ordered-idempotent" => Some(ordered_idempotent_problem()),
         _ => None,
     }
 }
 
-pub const SCENARIOS: [&str; 7] = [
+pub const SCENARIOS: [&str; 8] = [
     "db-first",
     "event-first",
     "broker-only-db-first",
@@ -418,6 +432,7 @@ pub const SCENARIOS: [&str; 7] = [
     "journal",
     "journal-db-first",
     "two-aggregates",
+    "ordered-idempotent",
 ];
 
 /// Database-first visibility plus per-aggregate event order. Both operations fit in
@@ -439,6 +454,15 @@ pub fn journal_problem() -> Problem {
     // The journal search space (about 32,600 candidates at 3 steps) exceeds the default
     // cap; raise it so the search is complete rather than truncated.
     p.limits.max_candidates = 50_000;
+    p
+}
+
+/// Per-aggregate order for a consumer whose effect is idempotent but order-sensitive
+/// (for example "set the stock level to x"): duplicates are harmless, stale copies are not.
+pub fn ordered_idempotent_problem() -> Problem {
+    let mut p = ordered_db_first_problem();
+    p.name = "Ordered events for an idempotent, order-sensitive consumer".into();
+    p.requirements.at_most_once_effect = false;
     p
 }
 

@@ -88,7 +88,8 @@ pub struct Requirements {
     /// LIV-03: G(A(e) -> F N(e) >= 1).
     pub eventual_consumer_effect: bool,
     /// INV-09: events of one aggregate become visible in the order their decisions were
-    /// authorized.
+    /// authorized. INV-10: no physical copy is applied after a later event of the same
+    /// aggregate (re-sent copies included).
     #[serde(default)]
     pub per_key_order: bool,
 }

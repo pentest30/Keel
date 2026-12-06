@@ -9,7 +9,7 @@ use keel::sim::engine::Plan;
 use keel::sim::simulate_design;
 use keel::spec::Problem;
 use keel::synthesis::candidate_id;
-use keel::verify::{PropId, Verdict, verify};
+use keel::verify::{Counterexample, PropId, Verdict, verify};
 use std::sync::OnceLock;
 
 fn report(name: &'static str) -> &'static SynthesisReport {
@@ -264,4 +264,64 @@ fn m3_searches_are_complete() {
     ] {
         assert!(!report(name).search.truncated, "{name} truncated");
     }
+}
+
+/// INV-10: every physical copy, not just the first, must respect per-aggregate order.
+/// An ordered relay keeps first publications in order, but a copy re-sent after a lost
+/// ACK lands behind a later event; only consumer dedup discards it.
+#[test]
+fn resent_copies_must_not_overtake_later_events() {
+    let p = scenario("ordered-idempotent").unwrap();
+    assert!(!p.requirements.at_most_once_effect);
+    let r = verify(&p, &proto("outbox-ordered-no-dedup"));
+    assert_eq!(r.verdict, Verdict::Rejected);
+    let inv10 = r.properties.iter().find(|x| x.id == PropId::Inv10).unwrap();
+    assert_eq!(inv10.verdict, Verdict::Rejected);
+    // First publications stay in order: INV-09 alone would have accepted this design.
+    let inv09 = r.properties.iter().find(|x| x.id == PropId::Inv09).unwrap();
+    assert_ne!(inv09.verdict, Verdict::Rejected);
+    let Some(Counterexample::Safety { trace, .. }) = &inv10.counterexample else {
+        panic!("INV-10 should have a safety counterexample");
+    };
+    assert!(
+        trace.iter().any(|s| s.action.contains("ACK lost")),
+        "the counterexample re-sends a copy after a lost ACK"
+    );
+
+    for id in ["outbox-ordered", "cdc-ordered", "commit-gated-ordered"] {
+        assert_eq!(verify(&p, &proto(id)).verdict, Verdict::Verified, "{id}");
+    }
+    // Without the ordering requirement neither property is checked.
+    let unordered = scenario("db-first").unwrap();
+    let r = verify(&unordered, &proto("outbox-ordered-no-dedup"));
+    assert!(r.properties.iter().all(|x| x.id != PropId::Inv10));
+}
+
+/// Synthesis under an order-sensitive consumer without at-most-once: the ordered outbox
+/// and CDC need dedup to discard re-sent copies, while commit-gated release (one visible
+/// copy per staged event) keeps delivery order without it. The report states the
+/// release assumption this depends on.
+#[test]
+fn ordered_idempotent_synthesis() {
+    let r = synthesize(&scenario("ordered-idempotent").unwrap());
+    assert_eq!(
+        minimal_ids(&r),
+        [
+            "db:C.eh|hrelay#|dedup",
+            "db:C.eo|orelay#|dedup",
+            "db:S>C.e|res+#|nodedup"
+        ]
+    );
+    let gated = r
+        .minimal_verified
+        .iter()
+        .find(|d| d.report.protocol.dedup == keel::protocol::Dedup::None)
+        .unwrap();
+    assert!(
+        gated
+            .report
+            .assumptions
+            .iter()
+            .any(|a| a.starts_with("RELEASE consumes the staged event atomically"))
+    );
 }

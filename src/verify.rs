@@ -56,6 +56,8 @@ pub enum PropId {
     Inv08,
     #[serde(rename = "INV-09")]
     Inv09,
+    #[serde(rename = "INV-10")]
+    Inv10,
     #[serde(rename = "LIV-01")]
     Liv01,
     #[serde(rename = "LIV-02")]
@@ -76,6 +78,7 @@ impl PropId {
             PropId::Inv07 => "INV-07",
             PropId::Inv08 => "INV-08",
             PropId::Inv09 => "INV-09",
+            PropId::Inv10 => "INV-10",
             PropId::Liv01 => "LIV-01",
             PropId::Liv02 => "LIV-02",
             PropId::Liv03 => "LIV-03",
@@ -92,6 +95,7 @@ impl PropId {
             PropId::Inv07 => "Decisions are irrevocable",
             PropId::Inv08 => "Domain capacity respected (per aggregate)",
             PropId::Inv09 => "Per-aggregate publication order",
+            PropId::Inv10 => "Per-aggregate delivery order (every physical copy)",
             PropId::Liv01 => "Eventual visible publication",
             PropId::Liv02 => "Eventual database materialization",
             PropId::Liv03 => "Eventual consumer business effect",
@@ -108,6 +112,9 @@ impl PropId {
             PropId::Inv07 => "G(not (A(e) and Abort(e)))",
             PropId::Inv08 => "G(for each aggregate k: sum of authorized quantities on k <= stock)",
             PropId::Inv09 => "G((key(e) = key(f) and A(e) before A(f) and P(f)) -> P(e))",
+            PropId::Inv10 => {
+                "G((key(e) = key(f) and A(e) before A(f) and copy(e) published after P(f)) -> copy discarded by dedup)"
+            }
             PropId::Liv01 => "G(A(e) -> F P(e))",
             PropId::Liv02 => "G(A(e) -> F D(e))",
             PropId::Liv03 => "G(A(e) -> F N(e) >= 1)",
@@ -118,6 +125,7 @@ impl PropId {
         match self {
             PropId::Inv06 | PropId::Inv07 | PropId::Inv08 | PropId::Liv03 => "proposed v0.2",
             PropId::Inv09 => "proposed v0.2 (FR-01 ordering)",
+            PropId::Inv10 => "proposed v0.2 (FR-01 ordering, physical deliveries)",
             _ => "spec v0.1",
         }
     }
@@ -191,6 +199,9 @@ impl PropId {
                 PropId::Inv07 => {
                     (d.authorized && d.aborted).then_some("operation both authorized and aborted")
                 }
+                PropId::Inv10 => d.stale_delivery.then_some(
+                    "a copy was published after a later event of the same aggregate and will be applied out of order",
+                ),
                 _ => None,
             };
             if let Some(msg) = bad {
@@ -226,6 +237,7 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     v.push(PropId::Inv08);
     if r.per_key_order {
         v.push(PropId::Inv09);
+        v.push(PropId::Inv10);
     }
     if r.eventual_publication {
         v.push(PropId::Liv01);
@@ -593,7 +605,7 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     }
     if p.requirements.per_key_order {
         a.push(
-            "INV-09 checks the order in which events become visible. Consumers are assumed to receive one aggregate's events in that order (a per-key FIFO partition); consumer-side reordering is not modeled."
+            "INV-09 checks the order in which events become visible; INV-10 checks every physical copy, including copies re-sent after a lost acknowledgement. Consumers are assumed to read one aggregate's copies in log order (a per-key FIFO partition) and to redeliver an unacknowledged copy before the next one; consumer-side reordering is not modeled."
                 .into(),
         );
         if proto.ordered_workers() {
@@ -602,6 +614,12 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
                     .into(),
             );
         }
+    }
+    if proto.steps.iter().any(|s| matches!(s, Step::Stage)) {
+        a.push(
+            "RELEASE consumes the staged event atomically: it becomes visible exactly once, and a retried release (after a lost acknowledgement or a crash) is a no-op."
+                .into(),
+        );
     }
     if proto
         .steps
