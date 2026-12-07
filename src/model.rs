@@ -289,7 +289,12 @@ fn authorize(p: &Problem, t: &mut State, e: usize) {
     }
     t.durable[e].authorized = true;
     if p.requirements.tracks_order() {
-        let n = t.durable.iter().filter(|d| d.seq > 0).count();
+        // Positions are only compared within one aggregate, so they are counted per key:
+        // authorizations on different aggregates then commute.
+        let k = p.domain.key(e);
+        let n = (0..t.durable.len())
+            .filter(|&f| t.durable[f].seq > 0 && p.domain.key(f) == k)
+            .count();
         t.durable[e].seq = n as u8 + 1;
     }
 }
@@ -349,19 +354,33 @@ fn advance(t: &mut State, e: usize, len: usize) {
 
 /// All transitions enabled in `s`, in a deterministic order.
 pub fn successors(p: &Problem, proto: &Protocol, s: &State) -> Vec<Transition> {
+    successors_of(p, proto, s, None)
+}
+
+/// Successors with only the operations in `active` taking steps (all when `None`). The
+/// others stay in their initial state; a crash affects only active handlers. Used to
+/// explore one aggregate group on its own (see `verify::aggregate_groups`).
+pub fn successors_of(
+    p: &Problem,
+    proto: &Protocol,
+    s: &State,
+    active: Option<&[bool]>,
+) -> Vec<Transition> {
+    let on = |e: usize| active.is_none_or(|a| a[e]);
     let mut out = Vec::new();
-    for e in 0..s.durable.len() {
+    for e in (0..s.durable.len()).filter(|&e| on(e)) {
         handler(p, proto, s, e, &mut out);
     }
     if s.crashes < p.failures.max_crashes
         && s.volatile
             .iter()
-            .any(|v| v.status == HandlerStatus::Running)
+            .enumerate()
+            .any(|(e, v)| on(e) && v.status == HandlerStatus::Running)
     {
         let mut t = s.clone();
         t.crashes += 1;
-        for v in &mut t.volatile {
-            if v.status == HandlerStatus::Running {
+        for (e, v) in t.volatile.iter_mut().enumerate() {
+            if on(e) && v.status == HandlerStatus::Running {
                 *v = Volatile {
                     pc: 0,
                     status: HandlerStatus::Crashed,
@@ -376,11 +395,11 @@ pub fn successors(p: &Problem, proto: &Protocol, s: &State) -> Vec<Transition> {
         });
     }
     for w in &proto.workers {
-        for e in 0..s.durable.len() {
+        for e in (0..s.durable.len()).filter(|&e| on(e)) {
             worker(p, *w, s, e, &mut out);
         }
     }
-    for e in 0..s.durable.len() {
+    for e in (0..s.durable.len()).filter(|&e| on(e)) {
         consumer(p, proto.dedup, s, e, &mut out);
         let d = s.durable[e];
         if p.failures.append_dedup_window

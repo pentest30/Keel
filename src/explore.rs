@@ -2,7 +2,7 @@
 //! predecessor links (FR-05). States are stored in BFS discovery order, so the first
 //! violating state index always yields a shortest counterexample.
 
-use crate::model::{State, successors};
+use crate::model::{State, successors_of};
 use crate::protocol::Protocol;
 use crate::spec::Problem;
 use serde::Serialize;
@@ -43,6 +43,17 @@ pub fn explore_until(
     max_states: usize,
     stop: &dyn Fn(&State) -> bool,
 ) -> Graph {
+    explore_scoped(p, proto, max_states, stop, None)
+}
+
+/// `explore_until` with only the operations in `active` taking steps.
+pub fn explore_scoped(
+    p: &Problem,
+    proto: &Protocol,
+    max_states: usize,
+    stop: &dyn Fn(&State) -> bool,
+    active: Option<&[bool]>,
+) -> Graph {
     let init = State::initial(p);
     let init_stops = stop(&init);
     let mut index: HashMap<State, u32> = HashMap::new();
@@ -65,7 +76,7 @@ pub fn explore_until(
 
     let mut head = 0usize;
     while head < g.states.len() {
-        let succ = successors(p, proto, &g.states[head]);
+        let succ = successors_of(p, proto, &g.states[head], active);
         let mut es = Vec::with_capacity(succ.len());
         for tr in succ {
             let lid = match label_ix.get(&tr.label) {

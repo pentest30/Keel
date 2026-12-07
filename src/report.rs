@@ -64,7 +64,7 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
     let x = &c.exploration;
     let _ = writeln!(
         out,
-        "Explored      : {} states, {} transitions, {} (budget {}), {} ops, ≤{} crash(es)",
+        "Explored      : {} states, {} transitions, {} (budget {}{}), {} ops, ≤{} crash(es){}",
         x.states,
         x.transitions,
         if x.complete {
@@ -73,8 +73,17 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
             "BUDGET REACHED"
         },
         x.max_states,
+        if x.groups > 1 { " per group" } else { "" },
         x.operations,
-        x.max_crashes
+        x.max_crashes,
+        if x.groups > 1 {
+            format!(
+                ", {} independent aggregate groups explored separately",
+                x.groups
+            )
+        } else {
+            String::new()
+        }
     );
     for r in &c.reasons {
         let _ = writeln!(out, "  - {r}");

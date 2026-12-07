@@ -13,7 +13,7 @@ use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::Authority;
 use crate::synthesis::commit_point;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 /// SplitMix64: small, fast, and stable across platforms and toolchains.
 #[derive(Clone)]
@@ -62,8 +62,9 @@ pub struct Plan {
     pub journal_relay: bool,
     pub journal_relay_after_projection: bool,
     pub journal_expiry: bool,
-    /// Some worker keeps per-aggregate order (head-of-line). The simulator has no keys, so
-    /// it treats all operations as one aggregate: a conservative bound on ordering delay.
+    /// Some worker keeps per-aggregate order (head-of-line): after a lost ACK it holds
+    /// back later operations on the same aggregate (`Workload::aggregates`) until the
+    /// retried one is confirmed.
     pub ordered: bool,
 }
 
@@ -199,6 +200,8 @@ struct OpRec {
     jstored: bool,
     jproj: bool,
     jpub: bool,
+    /// Aggregate this operation targets.
+    key: u32,
 }
 
 struct Server {
@@ -207,6 +210,10 @@ struct Server {
     queue: VecDeque<Job>,
     busy: bool,
     served: u64,
+    /// Ordered workers: aggregate -> operation whose retry holds it back.
+    blocked: HashMap<u32, u32>,
+    /// Ordered workers: jobs held back behind a retry, in queue order.
+    held: HashMap<u32, VecDeque<Job>>,
 }
 
 struct Outage {
@@ -237,6 +244,7 @@ struct Sim<'a> {
     rng_arrival: Rng,
     rng_service: Rng,
     rng_ack: Rng,
+    rng_key: Rng,
     next_arrival_k: u64,
     next_arrival_t: f64,
     servers: Vec<Server>,
@@ -274,6 +282,8 @@ pub fn simulate(plan: &Plan, w: &Workload, seed: u64) -> RunMetrics {
         queue: VecDeque::new(),
         busy: false,
         served: 0,
+        blocked: HashMap::new(),
+        held: HashMap::new(),
     };
     let sim = Sim {
         w,
@@ -287,6 +297,7 @@ pub fn simulate(plan: &Plan, w: &Workload, seed: u64) -> RunMetrics {
         rng_arrival: Rng::new(stream_seed(seed, 1)),
         rng_service: Rng::new(stream_seed(seed, 2)),
         rng_ack: Rng::new(stream_seed(seed, 3)),
+        rng_key: Rng::new(stream_seed(seed, 4)),
         next_arrival_k: 0,
         next_arrival_t: 0.0,
         servers: vec![
@@ -408,6 +419,11 @@ impl Sim<'_> {
             jstored: false,
             jproj: false,
             jpub: false,
+            key: if self.w.aggregates > 1 {
+                (self.rng_key.next_u64() % self.w.aggregates as u64) as u32
+            } else {
+                0
+            },
         });
         let first = self.server_of(0);
         self.enqueue(
@@ -505,6 +521,22 @@ impl Sim<'_> {
                 }
             } else if !self.dep_ok(srv) {
                 return; // worker paused until its dependency recovers
+            } else {
+                let key = self.ops[job.op as usize].key;
+                if self.servers[srv]
+                    .blocked
+                    .get(&key)
+                    .is_some_and(|&o| o != job.op)
+                {
+                    // Head-of-line: wait behind the retry of an earlier operation.
+                    self.servers[srv].queue.pop_front();
+                    self.servers[srv]
+                        .held
+                        .entry(key)
+                        .or_default()
+                        .push_back(job);
+                    continue;
+                }
             }
             self.servers[srv].queue.pop_front();
             let mean = self.servers[srv].mean_us;
@@ -609,13 +641,9 @@ impl Sim<'_> {
     fn retry_later(&mut self, srv: usize, job: Job) -> bool {
         if (job.attempt as u32) < self.w.retry.max_retries {
             if self.plan.ordered && srv != CONS {
-                // Head-of-line: an ordered worker resends before anything behind it.
-                self.servers[srv].queue.push_front(Job {
-                    attempt: job.attempt + 1,
-                    ..job
-                });
-                self.try_start(srv);
-                return true;
+                // Head-of-line: nothing on the same aggregate passes the retried job.
+                let key = self.ops[job.op as usize].key;
+                self.servers[srv].blocked.insert(key, job.op);
             }
             let t = self.now + us(self.w.retry.backoff_ms / 1000.0);
             self.schedule(
@@ -632,6 +660,22 @@ impl Sim<'_> {
         } else {
             false
         }
+    }
+
+    /// The retry of `op` is confirmed (or abandoned): jobs held behind it on its
+    /// aggregate go back to the head of the queue, in their original order.
+    fn unblock(&mut self, srv: usize, op: u32) {
+        let key = self.ops[op as usize].key;
+        if self.servers[srv].blocked.get(&key) != Some(&op) {
+            return;
+        }
+        self.servers[srv].blocked.remove(&key);
+        if let Some(held) = self.servers[srv].held.remove(&key) {
+            for job in held.into_iter().rev() {
+                self.servers[srv].queue.push_front(job);
+            }
+        }
+        self.try_start(srv);
     }
 
     // ------------------------------------------------------------------ completions
@@ -779,9 +823,13 @@ impl Sim<'_> {
                         self.retries += 1;
                     } else {
                         self.stuck += 1;
+                        self.unblock(srv, op);
                     }
-                } else if expire {
-                    self.storage_sub(b);
+                } else {
+                    self.unblock(srv, op);
+                    if expire {
+                        self.storage_sub(b);
+                    }
                 }
             }
             Kind::Project => {
@@ -819,8 +867,10 @@ impl Sim<'_> {
                         self.retries += 1;
                     } else {
                         self.stuck += 1;
+                        self.unblock(RELAY, op);
                     }
                 } else {
+                    self.unblock(RELAY, op);
                     self.ops[op as usize].jpub = true;
                     self.maybe_expire_journal(op);
                 }
@@ -866,14 +916,15 @@ impl Sim<'_> {
 
     fn on_resolver_tick(&mut self) {
         let list = std::mem::take(&mut self.staged_list);
-        let mut blocked = false;
+        // Ordered resolver: aggregates with an earlier undecided operation.
+        let mut blocked = std::collections::HashSet::new();
         for op in list {
             let o = &self.ops[op as usize];
             if !o.staged || o.releasing {
                 continue;
             }
-            if blocked {
-                // Ordered resolver: nothing passes an earlier undecided operation.
+            if blocked.contains(&o.key) {
+                // Nothing passes an earlier undecided operation on the same aggregate.
                 self.staged_list.push(op);
                 continue;
             }
@@ -893,7 +944,9 @@ impl Sim<'_> {
                 self.storage_sub(self.event_bytes);
             } else {
                 self.staged_list.push(op);
-                blocked = self.plan.ordered;
+                if self.plan.ordered {
+                    blocked.insert(self.ops[op as usize].key);
+                }
             }
         }
         let next = self.now + us(self.w.resolver_interval_ms / 1000.0);

@@ -176,6 +176,11 @@ pub struct Limits {
     pub max_steps: usize,
     /// Maximum candidates verified per synthesis run; beyond it the run is incomplete.
     pub max_candidates: usize,
+    /// Explore all operations together even when they fall into independent aggregate
+    /// groups. By default each group is explored on its own and the results combined,
+    /// which is exact for this model (see `verify::aggregate_groups`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub explore_product: bool,
 }
 
 impl Default for Limits {
@@ -184,6 +189,7 @@ impl Default for Limits {
             max_states: 500_000,
             max_steps: 3,
             max_candidates: 20_000,
+            explore_product: false,
         }
     }
 }

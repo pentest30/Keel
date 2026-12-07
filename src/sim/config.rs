@@ -110,6 +110,14 @@ pub struct Costs {
     pub per_journal_op: f64,
 }
 
+fn one() -> u32 {
+    1
+}
+
+fn is_one(n: &u32) -> bool {
+    *n == 1
+}
+
 fn default_journal_op_cost() -> f64 {
     1e-6
 }
@@ -155,6 +163,11 @@ pub struct Workload {
     pub sizes: Sizes,
     /// Total durable bytes (outbox, history, staging, log) before requests are refused.
     pub storage_capacity_bytes: Option<u64>,
+    /// Number of aggregates the operations are spread over, uniformly at random. Ordered
+    /// workers and resolvers only hold back operations on the same aggregate; 1 treats
+    /// all operations as one aggregate (the most conservative ordering delay).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub aggregates: u32,
     pub costs: Costs,
     pub seed: u64,
     pub repetitions: u32,
@@ -255,6 +268,12 @@ impl Workload {
                 last_end = w.end_s;
             }
         }
+        if !(1..=1_000_000).contains(&self.aggregates) {
+            e.push(format!(
+                "aggregates must be between 1 and 1000000 (got {})",
+                self.aggregates
+            ));
+        }
         if !(1..=100).contains(&self.repetitions) {
             e.push("repetitions must be between 1 and 100".into());
         }
@@ -319,6 +338,7 @@ pub fn outage_benchmark() -> Workload {
             metadata_bytes: 128,
         },
         storage_capacity_bytes: None,
+        aggregates: 1,
         costs: default_costs(),
         seed: 1,
         repetitions: 1,
@@ -372,6 +392,7 @@ pub fn order_confirmation() -> Workload {
             metadata_bytes: 256,
         },
         storage_capacity_bytes: Some(1_000_000_000),
+        aggregates: 1000,
         costs: default_costs(),
         seed: 42,
         repetitions: 5,

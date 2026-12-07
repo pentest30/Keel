@@ -524,7 +524,7 @@ extended rules:
 | ordered-db-first | 19,696 (101 verified, 8 inconclusive) | ~33 s | ordered outbox, ordered CDC, `STAGE -> DB_COMMIT` + ordered fenced resolver |
 | ordered-idempotent | 19,696 (103 verified, 8 inconclusive) | ~31 s | ordered outbox + dedup, ordered CDC + dedup, `STAGE -> DB_COMMIT` + ordered fenced resolver without dedup |
 | converging-idempotent, 1 step | 816 (48 verified) | ~11 s | ordered outbox + dedup, ordered CDC + dedup, positional outbox or CDC relay without dedup |
-| two-aggregates, ≤2 steps | 1,008 (82 verified) | ~14 s | outbox, CDC, commit-gated, and an *unguarded* `APPEND` + projector |
+| two-aggregates | 3,636 (252 verified) | ~0.5 s | outbox, CDC, commit-gated, and an *unguarded* `APPEND` + projector |
 
 Times are wall clock on 4 vCPUs. Notes:
 
@@ -535,18 +535,40 @@ Times are wall clock on 4 vCPUs. Notes:
 - The 8 inconclusive candidates under `ordered-db-first` are redundant three-publisher
   designs that exceed the 500,000-state budget. None of them is smaller than the minimal
   designs, so the minimal set is unaffected.
-- Two operations on separate aggregates are both authorized in every run, so models are
-  much larger. The `two-aggregates` scenario therefore searches two request-path steps.
+- Two operations on separate aggregates are both authorized in every run. Explored
+  together, their models are the product of two one-operation models, and two
+  request-path steps took about 14 s. Each aggregate is now explored on its own (see
+  *Independent aggregates* below), so three steps take half a second.
 - The journal scenarios raise `limits.max_candidates` to 50,000, so their search is
   complete rather than truncated.
 
 **Simulation.** A `journal` station (`workload.journal`, cost `per_journal_op`) serves
 JOURNAL steps, and `failures.journal_outages` refuses requests while it is down. The
 journal projector shares the projector station and the journal relay shares the relay
-station. An ordered worker resends at the head of its queue after a lost ACK, and an
-ordered resolver releases nothing past an undecided operation. The simulator has no
-keys, so it treats all operations as one aggregate: this is a conservative bound on
-ordering delay. The analytical outage benchmark also applies to the journal relay.
+station. The analytical outage benchmark also applies to the journal relay.
+
+**Ordering delay per aggregate.** `workload.aggregates` spreads operations uniformly
+over that many aggregates, drawn from their own random stream so every design sees the
+same arrivals. After a lost ACK, an ordered relay retries after the backoff and holds
+back later operations *on the same aggregate* until the retry is confirmed. Operations
+on other aggregates pass. An ordered resolver likewise releases nothing past an
+undecided operation on the same aggregate. One aggregate, the default, holds back
+everything and gives the most conservative delay. The `order-confirmation` preset uses
+1,000.
+
+Without the broker outage, `order-confirmation` gives these p99 publication lags (ms):
+
+| Aggregates | Ordered outbox | Ordered CDC | Ordered commit-gated |
+|---|---|---|---|
+| 1 | 410 | 751 | 498 |
+| 10 | 257 | 560 | 498 |
+| 1,000 | 56 | 206 | 498 |
+
+With one aggregate, every lost ACK stalls the relay for the 200 ms backoff. With 1,000
+aggregates, a stall delays only its own aggregate, and the ordered outbox's lag
+approaches its 50 ms polling lag. The commit-gated design releases on the request path,
+so its lag is set by the resolver period, not by the aggregate count. An unordered
+relay's results do not depend on the aggregate count.
 
 ## How the model works
 
@@ -584,6 +606,33 @@ Catalog entries carry a pattern name only as a label; the verifier never reads i
 
 Concurrent operations share one aggregate unless `domain.keys` separates them, and
 each has a stable operation ID.
+
+**Independent aggregates.** Operations on different aggregates share only the crash
+budget. Every transition of an operation reads and writes that operation's state and
+the state of operations on the same aggregate, and every property is stated per
+operation or per aggregate. Authorization order (`seq`) is counted per aggregate for
+the same reason. The checker therefore explores each aggregate group on its own, with
+the other operations idle, and combines the results. A property is violated when it
+is violated in some group, and the first such group's counterexample is reported.
+
+- **Why splitting is exact.** A run of the whole model projects onto a run of each
+  group: a crash that hits no running handler of the group is dropped, which only
+  leaves budget unused. The projection of a fair run is fair, because fairness is per
+  transition and every fair transition belongs to one operation. Conversely, a run of
+  one group with the others idle is a run of the whole model.
+- **Effect.** The state count is the sum over groups instead of their product.
+  `two-aggregates` is now searched at three request-path steps in half a second, where
+  two steps took 14 s.
+- **Budget and the cross-check.** `limits.max_states` applies to each group.
+  `limits.explore_product` turns splitting off. `tests/aggregates.rs` compares both
+  ways on every catalog protocol, on two aggregates and on a contended pair plus an
+  independent operation. The verdicts agree on every property where exploring the
+  whole model reaches a definite verdict. Exploring the whole model ran out of budget
+  on 169 property verdicts that the split runs settle.
+
+This is stronger than a generic partial-order reduction, because no interleaving of
+independent groups is explored at all. It applies only to independent aggregate
+groups: operations on the same aggregate are still interleaved in full.
 
 **Failure model.** The checker covers these failures:
 
@@ -671,6 +720,7 @@ src/recognize.rs       Structural pattern signatures (labels only, applied after
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
 tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
+tests/aggregates.rs    Aggregate groups explored separately agree with the whole model
 validation/            Cases checked against vendor documentation (cases.json, README.md)
 tests/validation.rs    Re-verifies every validation case
 .github/workflows/     CI: rustfmt, clippy (warnings are errors) and the full test suite
@@ -703,6 +753,8 @@ tests/server.rs        M5: API workflow, persistence, cancellation, decisions, e
 
 ## Known limits of the simulation
 
+- **Aggregates are drawn uniformly.** There are no hot keys, so the per-aggregate
+  ordering delay is optimistic for skewed workloads.
 - **Stations are single FIFO servers with fixed latency.** The relay, CDC reader,
   projector and consumer do not contend for database or broker capacity. Batching and
   worker counts are expressed only through `capacity_per_s`.
@@ -727,7 +779,6 @@ tests/server.rs        M5: API workflow, persistence, cancellation, decisions, e
 
 ## Next
 
-- Partial-order reduction for independent aggregates, so that multi-aggregate problems
-  can be searched at three or more request-path steps.
-- Keys in the simulator, so that ordering delay is measured per aggregate rather than
-  bounded across all operations.
+- Validation against systems Keel's catalog was not written around (for example Marten
+  or Axon), to test whether Keel finds failures no one wrote down.
+- Calibrating the simulator's stations and costs against measurements.

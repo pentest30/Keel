@@ -1,12 +1,13 @@
 //! Verification of one candidate protocol against a problem (FR-05), with
 //! admissibility checks on authority and capabilities.
 
-use crate::explore::{Graph, TraceStep, explore, explore_until};
+use crate::explore::{Fnv, Graph, TraceStep, explore, explore_scoped, explore_until};
 use crate::liveness::find_fair_lasso;
 use crate::model::{State, op_name};
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Capability, Problem, Tri};
 use serde::Serialize;
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -329,6 +330,7 @@ pub struct CapabilityFinding {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Exploration {
+    /// Total over the aggregate groups explored separately (one group when not split).
     pub states: usize,
     pub transitions: usize,
     pub complete: bool,
@@ -336,6 +338,13 @@ pub struct Exploration {
     pub max_states: usize,
     pub operations: usize,
     pub max_crashes: u8,
+    /// Independent aggregate groups explored separately; 1 when explored as one model.
+    #[serde(skip_serializing_if = "is_one")]
+    pub groups: usize,
+}
+
+fn is_one(n: &usize) -> bool {
+    *n == 1
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -351,8 +360,113 @@ pub struct CandidateReport {
 }
 
 pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
-    let g = explore(p, proto, p.limits.max_states);
-    verify_graph(p, proto, &g)
+    let Some(groups) = aggregate_groups(p) else {
+        let g = explore(p, proto, p.limits.max_states);
+        return verify_graph(p, proto, &g);
+    };
+    let parts: Vec<GroupResult> = groups
+        .iter()
+        .map(|grp| {
+            let g = explore_scoped(
+                p,
+                proto,
+                p.limits.max_states,
+                &|_| false,
+                Some(&mask(p, grp)),
+            );
+            group_result(p, &g)
+        })
+        .collect();
+    combine(p, proto, &parts, groups.len())
+}
+
+/// Operations grouped by aggregate key, when there is more than one group.
+///
+/// Operations on different aggregates interact in the model only through the crash
+/// budget: every transition of an operation reads and writes that operation's state and
+/// the state of operations on the same aggregate, and every property is stated per
+/// operation or per aggregate. A run of the whole model therefore projects onto a run of
+/// each group (a crash that hits no running handler of the group is dropped, which only
+/// leaves budget unused), and the projection of a fair run is fair because fairness is
+/// per transition and every fair transition belongs to one operation. Conversely, a run
+/// of one group, with the other operations idle, is a run of the whole model. Each
+/// property is therefore violated in the whole model exactly when it is violated in some
+/// group, and the groups are explored separately: the state count is their sum rather
+/// than their product. `limits.explore_product` turns this off.
+pub fn aggregate_groups(p: &Problem) -> Option<Vec<Vec<usize>>> {
+    if p.limits.explore_product || p.domain.keys.is_empty() {
+        return None;
+    }
+    let mut keys = p.domain.keys.clone();
+    keys.sort_unstable();
+    keys.dedup();
+    if keys.len() < 2 {
+        return None;
+    }
+    let n = p.domain.quantities.len();
+    Some(
+        keys.iter()
+            .map(|&k| (0..n).filter(|&e| p.domain.key(e) == k).collect())
+            .collect(),
+    )
+}
+
+fn mask(p: &Problem, group: &[usize]) -> Vec<bool> {
+    let mut m = vec![false; p.domain.quantities.len()];
+    for &e in group {
+        m[e] = true;
+    }
+    m
+}
+
+struct GroupResult {
+    properties: Vec<PropertyResult>,
+    states: usize,
+    transitions: usize,
+    complete: bool,
+    stopped_at_violation: bool,
+    fingerprint: Option<u64>,
+}
+
+fn group_result(p: &Problem, g: &Graph) -> GroupResult {
+    GroupResult {
+        properties: check_properties(p, g),
+        states: g.states.len(),
+        transitions: g.transitions,
+        complete: g.complete,
+        stopped_at_violation: g.stopped_at_violation,
+        fingerprint: g.complete.then(|| g.fingerprint()),
+    }
+}
+
+/// Per property: rejected if any group rejects it (the first such group's evidence),
+/// otherwise inconclusive, then not evaluated, then verified.
+fn combine(p: &Problem, proto: &Protocol, parts: &[GroupResult], groups: usize) -> CandidateReport {
+    let rank = |v: Verdict| match v {
+        Verdict::Rejected => 3,
+        Verdict::Inconclusive => 2,
+        Verdict::NotEvaluated => 1,
+        _ => 0,
+    };
+    let mut properties = parts[0].properties.clone();
+    for part in &parts[1..] {
+        for (mine, theirs) in properties.iter_mut().zip(&part.properties) {
+            if rank(theirs.verdict) > rank(mine.verdict) {
+                *mine = theirs.clone();
+            }
+        }
+    }
+    let exploration = Exploration {
+        states: parts.iter().map(|x| x.states).sum(),
+        transitions: parts.iter().map(|x| x.transitions).sum(),
+        complete: parts.len() == groups && parts.iter().all(|x| x.complete),
+        stopped_at_violation: parts.iter().any(|x| x.stopped_at_violation),
+        max_states: p.limits.max_states,
+        operations: p.domain.quantities.len(),
+        max_crashes: p.failures.max_crashes,
+        groups,
+    };
+    report(p, proto, properties, exploration)
 }
 
 /// Screening verification for synthesis: exploration stops at the first violation of a
@@ -365,21 +479,68 @@ pub fn verify_screening(p: &Problem, proto: &Protocol) -> (CandidateReport, Opti
         .filter(|x| !x.is_liveness())
         .collect();
     let stop = |s: &State| safety.iter().any(|id| id.violation(p, s).is_some());
-    let g = explore_until(p, proto, p.limits.max_states, &stop);
-    let fp = g.complete.then(|| g.fingerprint());
-    (verify_graph(p, proto, &g), fp)
+    let Some(groups) = aggregate_groups(p) else {
+        let g = explore_until(p, proto, p.limits.max_states, &stop);
+        let fp = g.complete.then(|| g.fingerprint());
+        return (verify_graph(p, proto, &g), fp);
+    };
+    // Once one group violates a safety property the candidate is rejected, so the
+    // remaining groups are not explored.
+    let mut parts = Vec::new();
+    for grp in &groups {
+        let g = explore_scoped(p, proto, p.limits.max_states, &stop, Some(&mask(p, grp)));
+        let part = group_result(p, &g);
+        let stopped = part.stopped_at_violation;
+        parts.push(part);
+        if stopped {
+            break;
+        }
+    }
+    let fp = if parts.len() == groups.len() && parts.iter().all(|x| x.complete) {
+        let mut h = Fnv::default();
+        for x in &parts {
+            x.fingerprint.hash(&mut h);
+        }
+        Some(h.finish())
+    } else {
+        None
+    };
+    (combine(p, proto, &parts, groups.len()), fp)
+}
+
+fn check_properties(p: &Problem, g: &Graph) -> Vec<PropertyResult> {
+    properties_for(p)
+        .into_iter()
+        .map(|id| {
+            if id.is_liveness() {
+                check_liveness(p, g, id)
+            } else {
+                check_safety(p, g, id)
+            }
+        })
+        .collect()
 }
 
 pub fn verify_graph(p: &Problem, proto: &Protocol, g: &Graph) -> CandidateReport {
-    let mut properties = Vec::new();
-    for id in properties_for(p) {
-        properties.push(if id.is_liveness() {
-            check_liveness(p, g, id)
-        } else {
-            check_safety(p, g, id)
-        });
-    }
+    let exploration = Exploration {
+        states: g.states.len(),
+        transitions: g.transitions,
+        complete: g.complete,
+        stopped_at_violation: g.stopped_at_violation,
+        max_states: p.limits.max_states,
+        operations: p.domain.quantities.len(),
+        max_crashes: p.failures.max_crashes,
+        groups: 1,
+    };
+    report(p, proto, check_properties(p, g), exploration)
+}
 
+fn report(
+    p: &Problem,
+    proto: &Protocol,
+    properties: Vec<PropertyResult>,
+    exploration: Exploration,
+) -> CandidateReport {
     let capabilities: Vec<CapabilityFinding> = proto
         .required_capabilities()
         .into_iter()
@@ -461,15 +622,7 @@ pub fn verify_graph(p: &Problem, proto: &Protocol, g: &Graph) -> CandidateReport
         verdict,
         reasons,
         capabilities,
-        exploration: Exploration {
-            states: g.states.len(),
-            transitions: g.transitions,
-            complete: g.complete,
-            stopped_at_violation: g.stopped_at_violation,
-            max_states: p.limits.max_states,
-            operations: p.domain.quantities.len(),
-            max_crashes: p.failures.max_crashes,
-        },
+        exploration,
         properties,
         assumptions: assumptions(p, proto),
     }

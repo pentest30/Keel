@@ -240,8 +240,8 @@ fn journal_relay_matches_the_analytical_benchmark() {
     assert!((exp - got).abs() / exp < 0.02, "{exp} vs {got}");
 }
 
-/// An ordered relay retries at the head of its queue: with lost acks it delivers the
-/// same events but never lets a later event overtake an earlier one.
+/// An ordered relay retries at the head of its aggregate's queue: with lost acks it
+/// delivers the same events but never lets a later event overtake an earlier one.
 #[test]
 fn ordered_relay_retries_head_of_line() {
     let mut w = order_confirmation();
@@ -251,6 +251,40 @@ fn ordered_relay_retries_head_of_line() {
     assert!(plain.runs[0].retries > 0 && ordered.runs[0].retries > 0);
     assert_eq!(ordered.runs[0].unfinished.unpublished, 0);
     assert_eq!(ordered.runs[0].duplicate_effects, 0);
+}
+
+/// An ordered relay holds back only operations on the retried operation's aggregate, so
+/// its ordering delay shrinks as operations spread over more aggregates. An unordered
+/// relay does not depend on how many aggregates there are.
+#[test]
+fn ordering_delay_is_per_aggregate() {
+    let lag = |id: &str, aggregates: u32| {
+        let mut w = order_confirmation();
+        w.failures.broker_outages.clear();
+        w.repetitions = 2;
+        w.aggregates = aggregates;
+        let d = simulate_design(&proto(id), &w).unwrap();
+        assert_eq!(d.runs[0].unfinished.unpublished, 0);
+        d.runs[0].publication_lag_ms.p99.unwrap()
+    };
+    let (one, many) = (lag("outbox-ordered", 1), lag("outbox-ordered", 1000));
+    assert!(
+        one > 3.0 * many,
+        "one aggregate {one} ms, 1000 aggregates {many} ms"
+    );
+    assert_eq!(lag("outbox", 1), lag("outbox", 1000));
+}
+
+#[test]
+fn aggregates_are_validated() {
+    let mut w = order_confirmation();
+    w.aggregates = 0;
+    assert!(w.validate().is_err());
+    w.aggregates = 1;
+    assert!(w.validate().is_ok());
+    // One aggregate is the default and is left out of the serialized workload.
+    let json = serde_json::to_value(&w).unwrap();
+    assert!(json.get("aggregates").is_none());
 }
 
 /// Every M3 scenario is searched completely (no candidate cap reached).

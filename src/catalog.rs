@@ -540,9 +540,8 @@ pub fn two_aggregates_problem() -> Problem {
     let mut p = event_first_problem();
     p.name = "Order confirmation, operations on two different aggregates".into();
     p.domain.keys = vec![0, 1];
-    // Both operations are authorized in every run, so models are much larger than with
-    // one contended aggregate; two request-path steps keep synthesis interactive.
-    p.limits.max_steps = 2;
+    // The two aggregates are independent, so each is explored on its own
+    // (`verify::aggregate_groups`) and the default three request-path steps stay fast.
     p
 }
 

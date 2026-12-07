@@ -463,6 +463,8 @@ function workloadCard(d) {
         ["constant", "poisson"].map(k => h("option", { value: k, selected: w.arrival.kind === k }, k)))),
     num("Rate (ops/s)", () => w.arrival.rate_per_s, v => { w.arrival.rate_per_s = v; }),
     num("Duration (s)", () => w.duration_s, v => { w.duration_s = v; }),
+    num("Aggregates", () => w.aggregates ?? 1, v => { w.aggregates = v; },
+      "ordered workers hold back only the same aggregate"),
     num("Seed", () => w.seed, v => { w.seed = v; }),
     num("Repetitions", () => w.repetitions, v => { w.repetitions = v; })));
   const windows = list => list.map(o => `${o.start_s}-${o.end_s}`).join(", ");
@@ -910,7 +912,7 @@ function viewSimulation() {
 
   root.append(h("div", { class: "card" }, h("h2", {}, "Workload: " + w.name),
     h("p", { class: "muted" }, `${w.arrival.kind} arrivals at ${w.arrival.rate_per_s}/s for ${w.duration_s} s (warm-up ${w.warmup_s} s, drain ${w.drain_s} s); `,
-      `seed ${w.seed}, ${w.repetitions} repetition(s) with common random numbers. `,
+      `${w.aggregates ?? 1} aggregate(s); seed ${w.seed}, ${w.repetitions} repetition(s) with common random numbers. `,
       w.failures.broker_outages.length ? `Broker outages: ${w.failures.broker_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : "",
       w.failures.db_outages.length ? `Database outages: ${w.failures.db_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : "",
       (w.failures.journal_outages || []).length ? `Journal outages: ${w.failures.journal_outages.map(o => o.start_s + "–" + o.end_s + " s").join(", ")}. ` : ""),
