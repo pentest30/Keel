@@ -88,10 +88,15 @@ impl Step {
 #[serde(tag = "worker", rename_all = "snake_case")]
 pub enum Worker {
     /// RELAY: publish pending outbox records, mark them sent on ACK. `ordered` = rows of
-    /// one aggregate are relayed in commit order (head-of-line).
+    /// one aggregate are relayed in commit order (head-of-line). `positional` (implies
+    /// `ordered`) = progress is one recorded position per aggregate: a row is confirmed
+    /// only once every earlier row is, and after a lost ACK everything from the recorded
+    /// position is sent again, in order (log-tailing connectors such as CDC).
     OutboxRelay {
         #[serde(default)]
         ordered: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        positional: bool,
     },
     /// EXPIRE outbox records; `require_sent` = only after a confirmed send.
     OutboxCleanup { require_sent: bool },
@@ -100,10 +105,13 @@ pub enum Worker {
     /// EXPIRE broker log entries; `require_projected` = only after projection.
     LogExpiry { require_projected: bool },
     /// RECONSTRUCT the event from retained change history and RELAY it; checkpoint on ACK.
-    /// `ordered` = history of one aggregate is relayed in commit order.
+    /// `ordered` = history of one aggregate is relayed in commit order; `positional` as
+    /// for the outbox relay.
     HistoryRelay {
         #[serde(default)]
         ordered: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        positional: bool,
     },
     /// EXPIRE change history; `require_published` = only after the publication checkpoint.
     HistoryExpiry { require_published: bool },
@@ -128,12 +136,34 @@ pub enum Worker {
     JournalExpiry { require_done: bool },
 }
 
+fn relay_mode(ordered: bool, positional: bool) -> &'static str {
+    match (ordered, positional) {
+        (_, true) => ", ordered, replay from position",
+        (true, false) => ", ordered",
+        (false, false) => "",
+    }
+}
+
 impl Worker {
+    /// A relay that keeps one recorded position per aggregate (see `OutboxRelay`).
+    pub fn is_positional(&self) -> bool {
+        matches!(
+            self,
+            Worker::OutboxRelay {
+                positional: true,
+                ..
+            } | Worker::HistoryRelay {
+                positional: true,
+                ..
+            }
+        )
+    }
+
     pub fn is_ordered(&self) -> bool {
         matches!(
             self,
-            Worker::OutboxRelay { ordered: true }
-                | Worker::HistoryRelay { ordered: true }
+            Worker::OutboxRelay { ordered: true, .. }
+                | Worker::HistoryRelay { ordered: true, .. }
                 | Worker::Resolver { ordered: true, .. }
                 | Worker::JournalRelay { ordered: true, .. }
         )
@@ -141,9 +171,10 @@ impl Worker {
 
     pub fn describe(&self) -> String {
         match *self {
-            Worker::OutboxRelay { ordered } => {
-                format!("RELAY(outbox{})", if ordered { ", ordered" } else { "" })
-            }
+            Worker::OutboxRelay {
+                ordered,
+                positional,
+            } => format!("RELAY(outbox{})", relay_mode(ordered, positional)),
             Worker::OutboxCleanup { require_sent } => {
                 format!(
                     "EXPIRE(outbox, {})",
@@ -163,9 +194,12 @@ impl Worker {
                     "any time"
                 }
             ),
-            Worker::HistoryRelay { ordered } => format!(
+            Worker::HistoryRelay {
+                ordered,
+                positional,
+            } => format!(
                 "RECONSTRUCT+RELAY(history{})",
-                if ordered { ", ordered" } else { "" }
+                relay_mode(ordered, positional)
             ),
             Worker::HistoryExpiry { require_published } => format!(
                 "EXPIRE(history, {})",
@@ -243,6 +277,15 @@ impl Protocol {
         }
         if self.steps.len() > 8 {
             return Err(format!("protocol {} exceeds 8 request-path steps", self.id));
+        }
+        for w in &self.workers {
+            if w.is_positional() && !w.is_ordered() {
+                return Err(format!(
+                    "protocol {}: {} replays from a position, which requires ordered = true",
+                    self.id,
+                    w.describe()
+                ));
+            }
         }
         Ok(())
     }

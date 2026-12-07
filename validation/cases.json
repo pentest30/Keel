@@ -1,0 +1,348 @@
+{
+  "about": "Keel verdicts checked against behaviour documented by real implementations. Each case quotes the vendor's own documentation or source code (retrieved 2026-12-06 and 2026-12-07), encodes the steps the vendor describes as a Keel protocol, and records the verdict the vendor's text implies next to the verdict Keel reaches. tests/validation.rs re-checks every case.",
+  "cases": [
+    {
+      "id": "nsb-zombie-record",
+      "system": "NServiceBus",
+      "source": {
+        "url": "https://docs.particular.net/nservicebus/outbox/",
+        "section": "The consistency problem"
+      },
+      "quote": "Zombie record: The message handler creates the User in the database first, then publishes the UserCreated event. If a failure occurs between these two operations: The User is created in the database, but the UserCreated event is not published.",
+      "encoding": "Handler commits the database change, then publishes directly: DB_COMMIT[check+effect] -> PUBLISH.",
+      "scenario": "db-first",
+      "protocol": "dual-write-db-first",
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "event lost after the database commit"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-03"
+        ]
+      },
+      "agreement": "agrees",
+      "notes": "The page also describes a duplicate User on retry. Keel assumes the local transaction is keyed by operation id (a retried commit is a no-op), so it does not reproduce that second symptom; the report lists this assumption."
+    },
+    {
+      "id": "nsb-ghost-message",
+      "system": "NServiceBus",
+      "source": {
+        "url": "https://docs.particular.net/nservicebus/outbox/",
+        "section": "The consistency problem"
+      },
+      "quote": "Ghost message: The message handler publishes the UserCreated event first, then creates the User in the database. If a failure occurs between these two operations: The UserCreated event is published, but the User is not created in the database.",
+      "encoding": "PUBLISH -> DB_COMMIT[check+effect].",
+      "scenario": "db-first",
+      "protocol": "dual-write-publish-first",
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "event published for a change that never committed"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-01"
+        ]
+      },
+      "agreement": "agrees",
+      "notes": ""
+    },
+    {
+      "id": "nsb-outbox",
+      "system": "NServiceBus",
+      "source": {
+        "url": "https://docs.particular.net/nservicebus/outbox/",
+        "section": "How it works"
+      },
+      "quote": "This occurs in a single transaction (phase 1, steps 3 to 6), which also includes changes to business data made by message handlers. This guarantees that changes to business data are not made without capturing outgoing messages, and vice versa. [...] Due to possible failures, a given message may be sent multiple times. [...] As long as the receiving endpoints use the Outbox feature, these duplicates will be handled by deduplication (phase 1, step 2).",
+      "encoding": "Business data and outgoing messages in one transaction: DB_COMMIT[check+effect+outbox]; dispatch re-reads unsent messages: RELAY(outbox); the receiver deduplicates by MessageId in its own transaction: atomic dedup.",
+      "scenario": "db-first",
+      "protocol": "outbox",
+      "documented": {
+        "verdict": "VERIFIED",
+        "failure": ""
+      },
+      "keel": {
+        "verdict": "VERIFIED",
+        "violates": []
+      },
+      "agreement": "agrees",
+      "notes": "Holds under Keel's assumption that dedup records are never removed; see nsb-dedup-retention."
+    },
+    {
+      "id": "nsb-receiver-without-dedup",
+      "system": "NServiceBus",
+      "source": {
+        "url": "https://docs.particular.net/nservicebus/outbox/",
+        "section": "Converting from DTC to Outbox"
+      },
+      "quote": "Because the Outbox feature uses an \"at least once\" consistency guarantee at the transport level, endpoints that enable the Outbox may occasionally send duplicate messages. These duplicate messages will be properly handled by deduplication in other Outbox-enabled endpoints, but will be processed more than once by endpoints that still use the DTC.",
+      "encoding": "The same outbox sender, received by an endpoint without deduplication: dedup = none.",
+      "scenario": "db-first",
+      "protocol": "outbox-no-dedup",
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "duplicate processed more than once"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-04"
+        ]
+      },
+      "agreement": "agrees",
+      "notes": ""
+    },
+    {
+      "id": "nsb-dedup-retention",
+      "system": "NServiceBus",
+      "source": {
+        "url": "https://docs.particular.net/nservicebus/outbox/",
+        "section": "Outbox expiration duration"
+      },
+      "quote": "After the Outbox data retention period has lapsed, a retried message will be seen as the first of its kind and will be reprocessed. Therefore, it is important to ensure that the retention period of Outbox data is longer than the maximum time the message can be retried, including delayed retries and manual retries via ServicePulse.",
+      "encoding": "Outbox with atomic dedup, plus the failure that a dedup record expires while redeliveries are still possible (failures.dedup_expiry).",
+      "scenario": "db-first",
+      "failures": {
+        "dedup_expiry": true
+      },
+      "protocol": "outbox",
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "message reprocessed after its dedup record expired"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-04"
+        ]
+      },
+      "agreement": "agrees after a model extension",
+      "notes": "Before this case Keel kept dedup records forever and could not express the failure. The dedup_expiry failure was added because of it. Keel has no clock, so it cannot express NServiceBus's mitigation (retention longer than the longest retry); with the failure enabled every design that relies on dedup is rejected, and with it disabled the report states the retention assumption."
+    },
+    {
+      "id": "spring-kafka-db-first-sync",
+      "system": "Spring for Apache Kafka",
+      "source": {
+        "url": "https://docs.spring.io/spring-kafka/reference/kafka/transactions.html",
+        "section": "Transaction Synchronization"
+      },
+      "quote": "When the method exits, the database transaction will commit followed by the Kafka transaction. [...] Starting with versions 2.5.17, 2.6.12, 2.7.9 and 2.8.0, if the commit fails on the synchronized transaction (after the primary transaction has committed), the exception will be thrown to the caller. Previously, this was silently ignored (logged at debug level). Applications should take remedial action, if necessary, to compensate for the committed primary transaction.",
+      "encoding": "Sends inside an open Kafka transaction are invisible to read-committed consumers: STAGE; then the database commit: DB_COMMIT[check+effect]; then the Kafka commit: RELEASE. The framework provides no recovery after the database commit: no workers.",
+      "scenario": "db-first",
+      "protocol": {
+        "id": "spring-kafka-db-first-sync",
+        "name": "Kafka send synchronized with a database transaction (database commits first)",
+        "pattern": null,
+        "authority": "database",
+        "steps": [
+          {
+            "primitive": "stage"
+          },
+          {
+            "primitive": "db_commit",
+            "check": true,
+            "effect": true,
+            "outbox": false,
+            "history": false
+          },
+          {
+            "primitive": "release"
+          }
+        ],
+        "workers": [],
+        "dedup": "atomic",
+        "description": "Spring synchronizes a Kafka producer transaction with a DataSource transaction."
+      },
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "database committed but the event is not published; the application must compensate"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "LIV-01"
+        ]
+      },
+      "agreement": "agrees",
+      "notes": "Keel's smallest repair is a resolver that releases a staged event on commit evidence (commit-gated messaging). A Kafka transaction cannot be committed by another process after the producer fails, so this repair needs a staging capability Kafka transactions do not offer; Spring's documented answer is application-level compensation."
+    },
+    {
+      "id": "debezium-duplicates",
+      "system": "Debezium",
+      "source": {
+        "url": "https://debezium.io/documentation/faq/",
+        "section": "What happens when Debezium stops or crashes?"
+      },
+      "quote": "However, when those connectors are restarted, they will begin recording events from the database starting at the position/offset last recorded by the connector before it crashed. This means the newly-restarted connectors may likely record some of the same events it previously recorded prior to the crash, and these duplicates will always be visible to downstream consuming applications.",
+      "encoding": "Outbox rows committed with the business change: DB_COMMIT[check+effect+outbox]; the connector reads them and may re-send after a crash: RELAY(outbox) with lost acknowledgements; consumer without dedup.",
+      "scenario": "db-first",
+      "protocol": "outbox-no-dedup",
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "duplicates visible to consumers"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-04"
+        ]
+      },
+      "agreement": "agrees",
+      "notes": "The outbox event router page adds: 'You can use this ID, for example, to remove duplicate messages.' With atomic dedup on that id Keel verifies the design (catalog entry outbox)."
+    },
+    {
+      "id": "debezium-order-after-replay",
+      "system": "Debezium",
+      "source": {
+        "url": "https://debezium.io/documentation/faq/",
+        "section": "How are events for a database organized?"
+      },
+      "quote": "Additionally, all events within a topic are totally-ordered, meaning that the order of all of those events will be maintained. (Even if events are duplicated during failures, the end result after applying all of the events will remain the same.)",
+      "encoding": "Per-aggregate order with the aggregate id as the message key (outbox event router: 'This is important for maintaining correct order in Kafka partitions'): RELAY(outbox, ordered); an order-sensitive, idempotent consumer without dedup.",
+      "scenario": "ordered-idempotent",
+      "protocol": "outbox-ordered-no-dedup",
+      "documented": {
+        "verdict": "VERIFIED",
+        "failure": ""
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-10"
+        ]
+      },
+      "agreement": "differs",
+      "notes": "Keel's verdict here is about INV-10, which forbids applying an older event after a newer one at any time; a consumer with side effects or concurrent readers observes that transient regression. Debezium's claim is about the end result, which Keel now checks separately as LIV-04 and confirms (case debezium-convergence-after-replay). The two documents describe different properties of the same behaviour."
+    },
+    {
+      "id": "debezium-convergence-after-replay",
+      "system": "Debezium",
+      "source": {
+        "url": "https://debezium.io/documentation/faq/",
+        "section": "How are events for a database organized?"
+      },
+      "quote": "Additionally, all events within a topic are totally-ordered, meaning that the order of all of those events will be maintained. (Even if events are duplicated during failures, the end result after applying all of the events will remain the same.)",
+      "encoding": "A log-tailing relay that keeps one recorded position per aggregate: after a lost ACK it re-sends everything from that position, in order (RELAY(outbox, ordered, replay from position)); an idempotent, order-sensitive consumer without dedup; requirement LIV-04 (the newest event of each aggregate is applied last).",
+      "scenario": "converging-idempotent",
+      "protocol": "outbox-positional-no-dedup",
+      "documented": {
+        "verdict": "VERIFIED",
+        "failure": ""
+      },
+      "keel": {
+        "verdict": "VERIFIED",
+        "violates": []
+      },
+      "agreement": "agrees after a model extension",
+      "notes": "Before this case Keel's relays re-sent only the unacknowledged record, and Keel had no property for the end result. Replay from a recorded position and LIV-04 were added because of it. A relay that re-sends a single record (outbox-ordered-no-dedup) does not converge: the stale copy is applied last."
+    },
+    {
+      "id": "kurrent-optimistic-concurrency",
+      "system": "KurrentDB (EventStoreDB)",
+      "source": {
+        "url": "https://docs.kurrent.io/clients/dotnet/v1.0/appending-events.html",
+        "section": "Handling concurrency"
+      },
+      "quote": "This check can be used to implement optimistic concurrency. When retrieving a stream from KurrentDB, note the current version number. When you save it back, you can determine if somebody else has modified the record in the meantime.",
+      "encoding": "Read the stream, decide, then append with StreamState.Any (no expected revision): AUTHORIZE(read, unlocked) -> JOURNAL[unguarded], journal authority.",
+      "scenario": "journal",
+      "protocol": "event-sourcing-journal-unguarded",
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "a concurrent modification goes undetected"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-08"
+        ]
+      },
+      "agreement": "agrees",
+      "notes": "With an expected revision (JOURNAL[expected-version]) Keel verifies the design (catalog entry event-sourcing-journal)."
+    },
+    {
+      "id": "kurrent-weak-idempotency",
+      "system": "KurrentDB (EventStoreDB)",
+      "source": {
+        "url": "https://github.com/EventStore/EventStore/blob/826d55ff630e9915f086a47ee7c673eadda4fd33/src/KurrentDB.Core/Services/Storage/ReaderIndex/IndexWriter.cs",
+        "section": "IndexWriter.CheckCommit (lines 198-200)"
+      },
+      "quote": "// weak idempotency checks: if the request doesn't specify what the event numbers must be, so we don't know where in the stream to look for them. check recently written events only.",
+      "encoding": "Append with StreamState.Any (no expected revision) to the journal, with a projector and a relay: jr:J|jproj,jrelay. The response to the client can be lost and the client retries with the same event id after the recent-events cache no longer holds it (failures.append_dedup_window). Two operations on different aggregates, so capacity is not contended.",
+      "scenario": "journal",
+      "domain": {
+        "keys": [
+          0,
+          1
+        ]
+      },
+      "failures": {
+        "append_dedup_window": true
+      },
+      "protocol": {
+        "id": "kurrent-append-any",
+        "name": "Append with StreamState.Any, projected and relayed",
+        "pattern": null,
+        "authority": "journal",
+        "steps": [
+          {
+            "primitive": "journal",
+            "guard": false
+          }
+        ],
+        "workers": [
+          {
+            "worker": "journal_projector"
+          },
+          {
+            "worker": "journal_relay",
+            "ordered": false,
+            "after_projection": false
+          }
+        ],
+        "dedup": "atomic",
+        "description": "Event-sourced append without an expected revision."
+      },
+      "documented": {
+        "verdict": "REJECTED",
+        "failure": "a retry that is no longer among recently written events is appended again"
+      },
+      "keel": {
+        "verdict": "REJECTED",
+        "violates": [
+          "INV-11"
+        ]
+      },
+      "agreement": "agrees after a model extension",
+      "notes": "The client documentation says duplicates are dropped when appended 'in quick succession' (Appending events, EventId). Before this case Keel assumed deduplication by operation id without a window and verified this design. The append_dedup_window failure, a lost response on appends, and INV-11 (at most one authoritative record per decision) were added because of it."
+    },
+    {
+      "id": "kurrent-strong-idempotency",
+      "system": "KurrentDB (EventStoreDB)",
+      "source": {
+        "url": "https://github.com/EventStore/EventStore/blob/826d55ff630e9915f086a47ee7c673eadda4fd33/src/KurrentDB.Core/Services/Storage/ReaderIndex/IndexWriter.cs",
+        "section": "IndexWriter.CheckCommit (lines 256-259)"
+      },
+      "quote": "// strong idempotency checks. the request specifies specific event numbers",
+      "encoding": "Append with an expected revision: JOURNAL[expected-version], with a projector, a relay and safe expiry (catalog entry event-sourcing-journal), under the same late-retry failure.",
+      "scenario": "journal",
+      "failures": {
+        "append_dedup_window": true
+      },
+      "protocol": "event-sourcing-journal",
+      "documented": {
+        "verdict": "VERIFIED",
+        "failure": ""
+      },
+      "keel": {
+        "verdict": "VERIFIED",
+        "violates": []
+      },
+      "agreement": "agrees after a model extension",
+      "notes": "With an expected revision the server reads the stream at that position and, finding the same event id, reports the retry as idempotent, however late it arrives. A first version of the extension modelled the late guarded retry as rejected (the stream had moved past the expected version); reading the commit check showed that encoding was wrong, and it was corrected before recording this case."
+    }
+  ]
+}

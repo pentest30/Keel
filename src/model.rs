@@ -69,6 +69,14 @@ pub struct Durable {
     pub stale_delivery: bool,
     /// Set by `publish` within one transition and cleared before the state is stored.
     pub just_published: bool,
+    /// This operation's copy is the last one in its aggregate's log that the consumer
+    /// will apply (with a per-key FIFO consumer, the event applied last). Recorded only
+    /// when per-aggregate convergence is required.
+    pub last_applied: bool,
+    /// The append-deduplication window for this operation id has lapsed.
+    pub window_lapsed: bool,
+    /// A second authoritative record (log or journal entry) of the same decision exists.
+    pub dup_entry: bool,
 }
 
 impl Durable {
@@ -159,6 +167,25 @@ impl State {
             })
     }
 
+    /// An operation of the same aggregate, authorized before `e`, whose record the relay
+    /// has not confirmed yet (`confirmed` says what counts as confirmed).
+    pub fn earlier_unconfirmed(
+        &self,
+        p: &Problem,
+        e: usize,
+        confirmed: impl Fn(&Durable) -> bool,
+    ) -> bool {
+        let se = self.durable[e].seq;
+        se > 0
+            && self.durable.iter().enumerate().any(|(f, d)| {
+                f != e
+                    && p.domain.key(f) == p.domain.key(e)
+                    && d.seq > 0
+                    && d.seq < se
+                    && !confirmed(d)
+            })
+    }
+
     pub fn describe(&self) -> String {
         let mut parts = Vec::new();
         for (e, (d, v)) in self.durable.iter().zip(&self.volatile).enumerate() {
@@ -215,6 +242,12 @@ impl State {
             if d.stale_delivery {
                 f.push("STALE-COPY".into());
             }
+            if d.last_applied {
+                f.push("last-applied".into());
+            }
+            if d.dup_entry {
+                f.push("DUPLICATE-RECORD".into());
+            }
             if f.is_empty() {
                 f.push("-".into());
             }
@@ -255,7 +288,7 @@ fn authorize(p: &Problem, t: &mut State, e: usize) {
         return;
     }
     t.durable[e].authorized = true;
-    if p.requirements.per_key_order {
+    if p.requirements.tracks_order() {
         let n = t.durable.iter().filter(|d| d.seq > 0).count();
         t.durable[e].seq = n as u8 + 1;
     }
@@ -268,6 +301,43 @@ fn finish(t: &mut State, e: usize, status: HandlerStatus) {
         status,
         read_ok: false,
     };
+}
+
+/// A client retry of an append that already succeeded, arriving after the store's
+/// deduplication window. A guarded append names the stream position it must occupy, so
+/// the store finds the same event id there and treats the retry as idempotent ("strong"
+/// idempotency in KurrentDB's commit check). An unguarded append can only be matched
+/// against recently written events ("weak" idempotency), so after the window it is
+/// written again: a second record.
+fn late_retry(
+    emit: &mut impl FnMut(String, bool, State),
+    s: &State,
+    e: usize,
+    len: usize,
+    guard: bool,
+    what: &str,
+    extra: impl Fn(&mut Durable),
+) {
+    let mut t = s.clone();
+    if guard {
+        advance(&mut t, e, len);
+        emit(
+            format!(
+                "{what} retry after the dedup window: same event id at the expected position -> idempotent"
+            ),
+            true,
+            t,
+        );
+    } else {
+        t.durable[e].dup_entry = true;
+        extra(&mut t.durable[e]);
+        advance(&mut t, e, len);
+        emit(
+            format!("{what} retry after the dedup window: appended again [second record]"),
+            true,
+            t,
+        );
+    }
 }
 
 fn advance(t: &mut State, e: usize, len: usize) {
@@ -312,11 +382,64 @@ pub fn successors(p: &Problem, proto: &Protocol, s: &State) -> Vec<Transition> {
     }
     for e in 0..s.durable.len() {
         consumer(p, proto.dedup, s, e, &mut out);
+        let d = s.durable[e];
+        if p.failures.append_dedup_window
+            && (d.log || d.journal)
+            && !d.window_lapsed
+            && s.volatile[e].status != HandlerStatus::Completed
+        {
+            let mut t = s.clone();
+            t.durable[e].window_lapsed = true;
+            out.push(Transition {
+                label: format!("{}: append dedup window lapses", op_name(e)),
+                fair: false,
+                next: t,
+            });
+        }
+        if p.failures.dedup_expiry && s.durable[e].dedup {
+            let mut t = s.clone();
+            t.durable[e].dedup = false;
+            out.push(Transition {
+                label: format!(
+                    "{}: consumer dedup record expires (retention lapsed)",
+                    op_name(e)
+                ),
+                fair: false,
+                next: t,
+            });
+        }
     }
     for t in &mut out {
+        mark_last_applied(p, proto.dedup, s, &mut t.next);
         mark_stale_deliveries(p, proto.dedup, s, &mut t.next);
     }
     out
+}
+
+/// Per-aggregate convergence (LIV-04). A consumer reads one aggregate's log in order, so
+/// the event it applies last is the one with the last copy it will apply: any copy
+/// without dedup; with atomic dedup only the first copy (later ones are discarded),
+/// unless dedup records can expire, in which case a later copy may apply again.
+fn mark_last_applied(p: &Problem, dedup: Dedup, before: &State, next: &mut State) {
+    if !p.requirements.per_key_convergence {
+        return;
+    }
+    for e in 0..next.durable.len() {
+        if !next.durable[e].just_published {
+            continue;
+        }
+        let applies =
+            dedup == Dedup::None || before.durable[e].published == 0 || p.failures.dedup_expiry;
+        if !applies {
+            continue;
+        }
+        let key = p.domain.key(e);
+        for (f, d) in next.durable.iter_mut().enumerate() {
+            if p.domain.key(f) == key {
+                d.last_applied = f == e;
+            }
+        }
+    }
 }
 
 /// Per-aggregate delivery order (INV-10). A consumer reads one aggregate's events in log
@@ -459,7 +582,12 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
             }
         }
         Step::Append { guard } => {
-            if d.log || (d.authorized && proto.authority == Authority::Broker) {
+            let deduplicated = d.log || (d.authorized && proto.authority == Authority::Broker);
+            if deduplicated && d.window_lapsed {
+                late_retry(&mut emit, s, e, len, guard, "APPEND", |d| {
+                    d.publish();
+                });
+            } else if deduplicated {
                 let mut t = s.clone();
                 advance(&mut t, e, len);
                 emit("APPEND deduplicated by operation id".into(), true, t);
@@ -483,6 +611,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 if proto.authority == Authority::Broker {
                     authorize(p, &mut t, e);
                 }
+                let mut lost = t.clone();
                 advance(&mut t, e, len);
                 let a = if proto.authority == Authority::Broker {
                     "A, "
@@ -490,6 +619,14 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     ""
                 };
                 emit(format!("APPEND accepted [{a}P, log entry]"), true, t);
+                if p.failures.append_dedup_window {
+                    finish(&mut lost, e, HandlerStatus::Failed);
+                    emit(
+                        format!("APPEND accepted [{a}P, log entry], response to client lost"),
+                        false,
+                        lost,
+                    );
+                }
             }
             if broker_down && !d.log {
                 let mut t = s.clone();
@@ -498,7 +635,10 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
             }
         }
         Step::Journal { guard } => {
-            if d.journal || (d.authorized && proto.authority == Authority::Journal) {
+            let deduplicated = d.journal || (d.authorized && proto.authority == Authority::Journal);
+            if deduplicated && d.window_lapsed {
+                late_retry(&mut emit, s, e, len, guard, "JOURNAL", |_| {});
+            } else if deduplicated {
                 let mut t = s.clone();
                 advance(&mut t, e, len);
                 emit(
@@ -525,12 +665,23 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 } else {
                     ""
                 };
+                let mut lost = t.clone();
                 advance(&mut t, e, len);
                 emit(
                     format!("JOURNAL append accepted [{a}journal entry]"),
                     true,
                     t,
                 );
+                if p.failures.append_dedup_window {
+                    finish(&mut lost, e, HandlerStatus::Failed);
+                    emit(
+                        format!(
+                            "JOURNAL append accepted [{a}journal entry], response to client lost"
+                        ),
+                        false,
+                        lost,
+                    );
+                }
             }
             if p.failures.journal_unavailable && !d.journal {
                 let mut t = s.clone();
@@ -619,15 +770,28 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
     };
     match w {
         Worker::OutboxRelay { .. } => {
-            if d.outbox == Row::Pending {
-                emit(
-                    "RELAY outbox row -> broker, ACK received [P]".into(),
-                    true,
-                    &|d| {
-                        d.publish();
-                        d.outbox = Row::Sent;
-                    },
-                );
+            let behind =
+                w.is_positional() && s.earlier_unconfirmed(p, e, |d| d.outbox != Row::Pending);
+            if d.outbox == Row::Pending && !(behind && d.p()) {
+                if behind {
+                    // The recorded position cannot move past an unconfirmed earlier row:
+                    // this row is re-sent with it when the relay replays.
+                    emit(
+                        "RELAY outbox row -> broker, ACK received; position held at an earlier row [P]"
+                            .into(),
+                        true,
+                        &|d| d.publish(),
+                    );
+                } else {
+                    emit(
+                        "RELAY outbox row -> broker, ACK received [P]".into(),
+                        true,
+                        &|d| {
+                            d.publish();
+                            d.outbox = Row::Sent;
+                        },
+                    );
+                }
                 if p.failures.lost_acks {
                     emit(
                         "RELAY outbox row -> broker, ACK lost (row stays pending)".into(),
@@ -673,15 +837,26 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
             }
         }
         Worker::HistoryRelay { .. } => {
-            if d.history && !d.history_ckpt {
-                emit(
-                    "RECONSTRUCT from history + RELAY, ACK received [P]".into(),
-                    true,
-                    &|d| {
-                        d.publish();
-                        d.history_ckpt = true;
-                    },
-                );
+            let behind =
+                w.is_positional() && s.earlier_unconfirmed(p, e, |d| !d.history || d.history_ckpt);
+            if d.history && !d.history_ckpt && !(behind && d.p()) {
+                if behind {
+                    emit(
+                        "RECONSTRUCT + RELAY, ACK received; position held at an earlier change [P]"
+                            .into(),
+                        true,
+                        &|d| d.publish(),
+                    );
+                } else {
+                    emit(
+                        "RECONSTRUCT from history + RELAY, ACK received [P]".into(),
+                        true,
+                        &|d| {
+                            d.publish();
+                            d.history_ckpt = true;
+                        },
+                    );
+                }
                 if p.failures.lost_acks {
                     emit(
                         "RECONSTRUCT from history + RELAY, ACK lost".into(),

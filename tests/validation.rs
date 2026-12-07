@@ -1,0 +1,135 @@
+//! Keel's verdicts against behaviour documented by real implementations
+//! (`validation/cases.json`). Every case is re-verified: Keel must reach the verdict and
+//! the violated properties recorded for it, and the recorded agreement must follow from
+//! comparing Keel's verdict with the one the vendor's documentation implies.
+
+use keel::catalog::{self, scenario};
+use keel::protocol::Protocol;
+use keel::spec::Problem;
+use keel::verify::{Verdict, verify};
+use serde_json::Value;
+
+fn cases() -> Vec<Value> {
+    let text = include_str!("../validation/cases.json");
+    let doc: Value = serde_json::from_str(text).expect("cases.json parses");
+    doc["cases"].as_array().unwrap().clone()
+}
+
+fn problem(case: &Value) -> Problem {
+    let base = scenario(case["scenario"].as_str().unwrap()).expect("known scenario");
+    let mut json = serde_json::to_value(&base).unwrap();
+    for section in ["failures", "requirements", "domain", "limits"] {
+        if let Some(f) = case.get(section).and_then(Value::as_object) {
+            for (k, v) in f {
+                json[section][k] = v.clone();
+            }
+        }
+    }
+    let p: Problem = serde_json::from_value(json).expect("problem overrides are valid");
+    p.validate().expect("valid problem");
+    p
+}
+
+fn protocol(case: &Value) -> Protocol {
+    match &case["protocol"] {
+        Value::String(id) => catalog::get(id).unwrap_or_else(|| panic!("no catalog entry {id}")),
+        inline => {
+            let p: Protocol = serde_json::from_value(inline.clone()).expect("inline protocol");
+            p.validate().expect("valid inline protocol");
+            p
+        }
+    }
+}
+
+fn name(v: Verdict) -> String {
+    serde_json::to_value(v)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn every_case_reproduces_its_recorded_verdict() {
+    for case in cases() {
+        let id = case["id"].as_str().unwrap();
+        let report = verify(&problem(&case), &protocol(&case));
+        assert_eq!(
+            name(report.verdict),
+            case["keel"]["verdict"].as_str().unwrap(),
+            "{id}"
+        );
+        let mut rejected: Vec<String> = report
+            .properties
+            .iter()
+            .filter(|x| x.verdict == Verdict::Rejected)
+            .map(|x| {
+                serde_json::to_value(x.id)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        rejected.sort();
+        for want in case["keel"]["violates"].as_array().unwrap() {
+            assert!(
+                rejected.iter().any(|r| r == want.as_str().unwrap()),
+                "{id}: expected {want} among {rejected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn agreement_labels_follow_from_the_verdicts() {
+    for case in cases() {
+        let id = case["id"].as_str().unwrap();
+        let documented = case["documented"]["verdict"].as_str().unwrap();
+        let keel = case["keel"]["verdict"].as_str().unwrap();
+        let agreement = case["agreement"].as_str().unwrap();
+        match agreement {
+            "agrees" | "agrees after a model extension" => {
+                assert_eq!(documented, keel, "{id} is labelled as agreeing")
+            }
+            "differs" | "gap" => assert_ne!(documented, keel, "{id} is labelled {agreement}"),
+            other => panic!("{id}: unknown agreement label {other}"),
+        }
+        for field in ["quote", "encoding"] {
+            assert!(!case[field].as_str().unwrap().is_empty(), "{id}: {field}");
+        }
+        assert!(
+            case["source"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://"),
+            "{id}"
+        );
+        if agreement != "agrees" {
+            assert!(
+                !case["notes"].as_str().unwrap().is_empty(),
+                "{id}: a disagreement must be explained"
+            );
+        }
+    }
+}
+
+/// The report states the retention and append-deduplication assumptions that the
+/// NServiceBus and KurrentDB cases showed were implicit.
+#[test]
+fn reports_state_the_assumptions_validation_exposed() {
+    let p = scenario("db-first").unwrap();
+    let r = verify(&p, &catalog::get("outbox").unwrap());
+    assert!(
+        r.assumptions
+            .iter()
+            .any(|a| a.starts_with("Consumer dedup records are never removed"))
+    );
+    let j = scenario("journal").unwrap();
+    let r = verify(&j, &catalog::get("event-sourcing-journal").unwrap());
+    assert!(
+        r.assumptions
+            .iter()
+            .any(|a| a.contains("no deduplication window"))
+    );
+}

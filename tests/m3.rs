@@ -325,3 +325,85 @@ fn ordered_idempotent_synthesis() {
             .any(|a| a.starts_with("RELEASE consumes the staged event atomically"))
     );
 }
+
+/// Convergence alone admits a positional relay without dedup; a single-record re-send
+/// needs dedup, and an unordered relay never converges.
+#[test]
+fn converging_idempotent_synthesis() {
+    let r = synthesize(&scenario("converging-idempotent").unwrap());
+    assert_eq!(
+        minimal_ids(&r),
+        [
+            "db:C.eh|hrelay#|dedup",
+            "db:C.eh|hrelay@|nodedup",
+            "db:C.eo|orelay#|dedup",
+            "db:C.eo|orelay@|nodedup"
+        ]
+    );
+}
+
+/// LIV-04: a relay that replays from a recorded position converges without dedup (the
+/// newer event follows the stale copy again); one that re-sends a single record does not.
+/// The positional relay still fails INV-10, which forbids the transient regression.
+#[test]
+fn replay_from_position_converges_without_dedup() {
+    let p = scenario("converging-idempotent").unwrap();
+    assert!(p.requirements.per_key_convergence && !p.requirements.per_key_order);
+    assert_eq!(
+        verify(&p, &proto("outbox-positional-no-dedup")).verdict,
+        Verdict::Verified
+    );
+    for id in ["outbox-ordered-no-dedup", "outbox-no-dedup", "outbox"] {
+        let r = verify(&p, &proto(id));
+        assert_eq!(r.verdict, Verdict::Rejected, "{id}");
+        let liv04 = r.properties.iter().find(|x| x.id == PropId::Liv04).unwrap();
+        assert_eq!(liv04.verdict, Verdict::Rejected, "{id}");
+    }
+    for id in ["outbox-ordered", "commit-gated-ordered"] {
+        assert_eq!(verify(&p, &proto(id)).verdict, Verdict::Verified, "{id}");
+    }
+    let strict = scenario("ordered-idempotent").unwrap();
+    assert!(rejected_by(&strict, "outbox-positional-no-dedup").contains(&PropId::Inv10));
+}
+
+#[test]
+fn positional_relays_must_be_ordered() {
+    let mut p = proto("outbox-positional-no-dedup");
+    p.workers[0] = keel::protocol::Worker::OutboxRelay {
+        ordered: false,
+        positional: true,
+    };
+    assert!(p.validate().is_err());
+}
+
+/// Append deduplication window: a late client retry of an unguarded append writes a
+/// second record (INV-11); with an expected version the store recognizes the event at
+/// its position and the retry is idempotent.
+#[test]
+fn late_retries_outside_the_append_dedup_window() {
+    let mut p = scenario("journal").unwrap();
+    p.failures.append_dedup_window = true;
+    assert_eq!(
+        verify(&p, &proto("event-sourcing-journal")).verdict,
+        Verdict::Verified
+    );
+
+    p.domain.keys = vec![0, 1];
+    let mut any = proto("event-sourcing-journal");
+    any.steps = vec![keel::protocol::Step::Journal { guard: false }];
+    any.workers
+        .retain(|w| !matches!(w, keel::protocol::Worker::JournalExpiry { .. }));
+    let r = verify(&p, &any);
+    assert_eq!(r.verdict, Verdict::Rejected);
+    let inv11 = r.properties.iter().find(|x| x.id == PropId::Inv11).unwrap();
+    assert_eq!(inv11.verdict, Verdict::Rejected);
+
+    // Without the failure neither property is checked and existing results are unchanged.
+    let plain = scenario("journal").unwrap();
+    let r = verify(&plain, &proto("event-sourcing-journal"));
+    assert!(
+        r.properties
+            .iter()
+            .all(|x| x.id != PropId::Inv11 && x.id != PropId::Inv12)
+    );
+}

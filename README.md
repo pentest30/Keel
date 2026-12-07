@@ -209,6 +209,24 @@ cargo run --release -- reproduce report.json                           # AC-14: 
 Exit codes: `0` means at least one candidate was verified, `2` means no valid solution,
 and `1` means invalid input.
 
+## Validation against real implementations
+
+`validation/` checks Keel's verdicts against behaviour documented by NServiceBus,
+Spring for Apache Kafka, Debezium and KurrentDB. Each case carries a verbatim quote from
+the vendor's documentation or source code, a Keel encoding of the steps it describes,
+and both verdicts.
+
+- Seven of twelve cases agree as Keel stood.
+- Four agree after model extensions made for them:
+  - consumer dedup records that expire (`failures.dedup_expiry`)
+  - relays that replay from a recorded position, with convergence as LIV-04
+  - append deduplication only within a window (`failures.append_dedup_window`), with
+    INV-11 and INV-12
+- One differs: Debezium's claim about the end result, against INV-10's ordering at every
+  moment. Keel confirms the former as LIV-04.
+
+See `validation/README.md`, re-checked by `tests/validation.rs`.
+
 ## Results on the reference scenarios
 
 | Candidate | db-first | event-first | Why it fails |
@@ -439,6 +457,43 @@ visible exactly once. This rests on RELEASE consuming the staged record atomical
 that a retried release is a no-op. Reports for designs with STAGE now state this
 assumption.
 
+**Replay from a recorded position and convergence (LIV-04).** Log-tailing connectors
+such as CDC keep one recorded position. After a crash or lost ACK, they re-send
+everything after it, so a newer event follows the stale copy again. Outbox and history
+relays have a `positional` variant (`orelay@`, `hrelay@`; implies `ordered`), where a
+record is confirmed only once every earlier record of its aggregate is.
+`requirements.per_key_convergence` adds LIV-04, `G(newest_k(e) → F last_applied_k = e)`:
+the newest event of each aggregate is eventually the last one applied. Under the per-key
+FIFO assumption, the event applied last is the one with the last applicable copy in the
+log: any copy without dedup, only the first copy with atomic dedup.
+
+In the `converging-idempotent` scenario (LIV-04 without INV-09 and INV-10):
+
+- The positional relay without dedup converges.
+- An ordered relay that re-sends a single record does not: the stale copy is applied
+  last.
+- Unordered relays do not converge, with or without dedup.
+
+The positional relay is still rejected by INV-10, since the regression is real while it
+lasts. The scenario is limited to one request-path step: a design without dedup fails
+only LIV-04, so its whole graph is explored, and two steps take over ten minutes. W7
+keeps positional relays out of searches that do not ask for convergence. Under order
+alone, a positional relay behaves like the ordered one with dedup and fails INV-10
+without it.
+
+**Append deduplication window (INV-11, INV-12).** `failures.append_dedup_window` lets a
+broker or journal append lose its response, so the client retries with the same id
+after the store's deduplication window has passed.
+
+- A guarded append names its stream position, so the store recognizes the event there
+  and the retry is idempotent. This is KurrentDB's "strong idempotency".
+- An unguarded append is written again, giving a second record of the same decision.
+
+INV-11 asks for at most one authoritative record per decision. INV-12 asks that no
+client is told "rejected" for a recorded decision. A read-then-check retry sees its own
+earlier reservation and is told exactly that. Both properties are checked only when the
+failure is enabled.
+
 **Aggregate keys.** `domain.keys` assigns each operation an aggregate (0–2, one key per
 quantity; empty means one shared aggregate). Capacity (INV-08) is checked per key, and
 guards and checks apply only within a key. Operations on different aggregates never
@@ -458,6 +513,7 @@ extended rules:
 | W3 | journal expiry that waits for a projection or checkpoint nothing records |
 | W5 | an ordered worker when per-aggregate order is not required |
 | W6 | a relay after projection when nothing writes the database effect |
+| W7 | a relay that replays from a recorded position when per-aggregate convergence is not required |
 
 **Results.**
 
@@ -467,6 +523,7 @@ extended rules:
 | journal-db-first | 32,556 (98 verified) | ~3 s | `JOURNAL[guard]` + projector + relay after projection |
 | ordered-db-first | 19,696 (101 verified, 8 inconclusive) | ~33 s | ordered outbox, ordered CDC, `STAGE -> DB_COMMIT` + ordered fenced resolver |
 | ordered-idempotent | 19,696 (103 verified, 8 inconclusive) | ~31 s | ordered outbox + dedup, ordered CDC + dedup, `STAGE -> DB_COMMIT` + ordered fenced resolver without dedup |
+| converging-idempotent, 1 step | 816 (48 verified) | ~11 s | ordered outbox + dedup, ordered CDC + dedup, positional outbox or CDC relay without dedup |
 | two-aggregates, ≤2 steps | 1,008 (82 verified) | ~14 s | outbox, CDC, commit-gated, and an *unguarded* `APPEND` + projector |
 
 Times are wall clock on 4 vCPUs. Notes:
@@ -534,6 +591,10 @@ each has a stable operation ID.
 - database rollback
 - broker unavailable on the request path
 - lost relay and consumer ACKs, which cause duplicate physical publications and redelivery
+- optionally, appends deduplicated only within a window, with lost responses and late
+  client retries (`failures.append_dedup_window`, off by default)
+- optionally, consumer dedup records that expire while redeliveries are possible
+  (`failures.dedup_expiry`, off by default)
 - client retries that reuse the same operation ID
 
 **Safety.** The explorer runs a breadth-first search with canonical state hashing and a
@@ -571,6 +632,9 @@ repeating cycle (a lasso), or a "stops here" marker.
 | LIV-03 | `G(A → F N ≥ 1)` | The consumer side of "effectively once" (AC-06). |
 | INV-09 | `G((key(e) = key(f) ∧ A(e) before A(f) ∧ P(f)) → P(e))` | Per-aggregate order (FR-01), checked only when `per_key_order` is set. |
 | INV-10 | `G((key(e) = key(f) ∧ A(e) before A(f) ∧ copy(e) published after P(f)) → copy discarded)` | INV-09 for every physical copy, including copies re-sent after a lost ACK. |
+| INV-11 | `G(records(e) ≤ 1)` | At most one authoritative record per decision when appends are deduplicated only within a window. |
+| INV-12 | `G(Rejected(e) → ¬A(e))` | No client is told "rejected" for a decision that is recorded. |
+| LIV-04 | `G(newest_k(e) → F last_applied_k = e)` | Per-aggregate convergence for an order-sensitive consumer (`per_key_convergence`). |
 
 **INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
 rejected right after its commit, before any crash happens. The liveness lasso shows the
@@ -607,6 +671,8 @@ src/recognize.rs       Structural pattern signatures (labels only, applied after
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
 tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
+validation/            Cases checked against vendor documentation (cases.json, README.md)
+tests/validation.rs    Re-verifies every validation case
 .github/workflows/     CI: rustfmt, clippy (warnings are errors) and the full test suite
 src/sim/config.rs      Workload inputs (units in names), validation, presets
 src/sim/engine.rs      Discrete-event simulator interpreting each design's stages

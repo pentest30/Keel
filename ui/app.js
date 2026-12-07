@@ -127,6 +127,7 @@ const REQUIREMENTS = {
   eventual_materialization: "Every accepted operation is eventually materialized",
   eventual_consumer_effect: "Every published operation is eventually consumed",
   per_key_order: "Events of one aggregate are published in decision order",
+  per_key_convergence: "The newest event of each aggregate is applied last",
 };
 const FAILURES = {
   client_retries: "Client retries (same operation id)",
@@ -134,6 +135,8 @@ const FAILURES = {
   db_rollback: "Database rollback",
   broker_unavailable: "Broker unavailable on the request path",
   journal_unavailable: "Journal unavailable on the request path",
+  dedup_expiry: "Consumer dedup records can expire before the last redelivery",
+  append_dedup_window: "Appends are deduplicated only within a window (late retries)",
 };
 const AUTHORITIES = {
   database: "Database decides (state-first)",
@@ -578,9 +581,9 @@ function stepLabel(st) {
   if (st.primitive === "journal") return ["JOURNAL", st.guard ? "expected-version guard" : "unguarded"];
   return PRIMITIVE_LABELS[st.primitive] || [st.primitive.toUpperCase(), ""];
 }
-const ord = w => (w.ordered ? ", ordered" : "");
+const ord = w => (w.positional ? ", ordered, replay from position" : w.ordered ? ", ordered" : "");
 const WORKER_LABELS = {
-  outbox_relay: w => "outbox relay" + (w.ordered ? " (ordered)" : ""),
+  outbox_relay: w => "outbox relay" + (w.positional ? " (replay from position)" : w.ordered ? " (ordered)" : ""),
   outbox_cleanup: w => "outbox cleanup" + (w.require_sent ? " (after send)" : " (unsafe)"),
   projector: () => "projector",
   log_expiry: w => "log expiry" + (w.require_projected ? " (after projection)" : " (unsafe)"),

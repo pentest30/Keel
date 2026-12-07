@@ -47,13 +47,21 @@ enum Input {
     Journal,
 }
 
+/// Relay variants: unordered, ordered, ordered with replay from a recorded position.
+fn relay_modes() -> impl Iterator<Item = (bool, bool)> {
+    [(false, false), (true, false), (true, true)].into_iter()
+}
+
 fn worker_kinds() -> Vec<(Input, Vec<Worker>)> {
     let b = [false, true];
     vec![
         (
             Input::Outbox,
-            b.iter()
-                .map(|&o| Worker::OutboxRelay { ordered: o })
+            relay_modes()
+                .map(|(ordered, positional)| Worker::OutboxRelay {
+                    ordered,
+                    positional,
+                })
                 .collect(),
         ),
         (
@@ -79,8 +87,11 @@ fn worker_kinds() -> Vec<(Input, Vec<Worker>)> {
         ),
         (
             Input::History,
-            b.iter()
-                .map(|&o| Worker::HistoryRelay { ordered: o })
+            relay_modes()
+                .map(|(ordered, positional)| Worker::HistoryRelay {
+                    ordered,
+                    positional,
+                })
                 .collect(),
         ),
         (
@@ -166,8 +177,17 @@ pub fn step_code(s: &Step) -> String {
 /// Short code of a worker; `#` marks an ordered (head-of-line) variant.
 pub fn worker_code(w: &Worker) -> &'static str {
     match *w {
-        Worker::OutboxRelay { ordered: false } => "orelay",
-        Worker::OutboxRelay { ordered: true } => "orelay#",
+        Worker::OutboxRelay {
+            ordered: false,
+            positional: false,
+        } => "orelay",
+        Worker::OutboxRelay {
+            ordered: true,
+            positional: false,
+        } => "orelay#",
+        Worker::OutboxRelay {
+            positional: true, ..
+        } => "orelay@",
         Worker::OutboxCleanup { require_sent: true } => "oexp+",
         Worker::OutboxCleanup {
             require_sent: false,
@@ -179,8 +199,17 @@ pub fn worker_code(w: &Worker) -> &'static str {
         Worker::LogExpiry {
             require_projected: false,
         } => "lexp!",
-        Worker::HistoryRelay { ordered: false } => "hrelay",
-        Worker::HistoryRelay { ordered: true } => "hrelay#",
+        Worker::HistoryRelay {
+            ordered: false,
+            positional: false,
+        } => "hrelay",
+        Worker::HistoryRelay {
+            ordered: true,
+            positional: false,
+        } => "hrelay#",
+        Worker::HistoryRelay {
+            positional: true, ..
+        } => "hrelay@",
         Worker::HistoryExpiry {
             require_published: true,
         } => "hexp+",
@@ -412,8 +441,14 @@ pub fn check_steps(authority: Authority, steps: &[Step]) -> Result<(), Prune> {
 }
 
 /// Data-flow rules on workers: a worker needs its input to exist, durable recovery data
-/// needs a reader, and ordered variants only matter when ordering is required.
-pub fn check_workers(steps: &[Step], workers: &[Worker], ordering: bool) -> Result<(), Prune> {
+/// needs a reader, ordered variants only matter when ordering is required, and replay
+/// from a recorded position only when convergence is.
+pub fn check_workers(
+    steps: &[Step],
+    workers: &[Worker],
+    ordering: bool,
+    convergence: bool,
+) -> Result<(), Prune> {
     let writes = |f: fn(&Step) -> bool| steps.iter().any(f);
     let outbox = writes_input(steps, Input::Outbox);
     let history = writes_input(steps, Input::History);
@@ -444,6 +479,14 @@ pub fn check_workers(steps: &[Step], workers: &[Worker], ordering: bool) -> Resu
         return prune(
             "W5 ordering-not-required",
             "an ordered (head-of-line) worker only matters when per-aggregate ordering is required",
+        );
+    }
+    // Under per-aggregate order alone, a positional relay behaves like the ordered one with
+    // dedup, and is rejected by INV-10 without it; it only differs where LIV-04 is checked.
+    if !convergence && workers.iter().any(Worker::is_positional) {
+        return prune(
+            "W7 convergence-not-required",
+            "replay from a recorded position only matters when per-aggregate convergence is required",
         );
     }
     if outbox && !has(|w| matches!(w, Worker::OutboxRelay { .. })) {
@@ -581,7 +624,8 @@ pub fn enumerate(p: &Problem, authorities: &[Authority], respect_problem: bool) 
     let kinds = worker_kinds();
     // Every worker set has at most one variant per kind (or none of that kind).
     let all_sets: usize = kinds.iter().map(|(_, v)| v.len() + 1).product();
-    let ordering = p.requirements.per_key_order;
+    let ordering = p.requirements.tracks_order();
+    let convergence = p.requirements.per_key_convergence;
 
     'outer: for &authority in authorities {
         for steps in &sequences {
@@ -640,7 +684,7 @@ pub fn enumerate(p: &Problem, authorities: &[Authority], respect_problem: bool) 
                 for dedup in [Dedup::None, Dedup::Atomic] {
                     combinations_considered += 1;
                     let id = candidate_id(authority, steps, workers, dedup);
-                    if let Err(pr) = check_workers(steps, workers, ordering) {
+                    if let Err(pr) = check_workers(steps, workers, ordering, convergence) {
                         add_stat(&mut stats, pr, id, 1);
                         continue;
                     }
@@ -774,12 +818,23 @@ fn step_le(a: &Step, b: &Step) -> bool {
     }
 }
 
+/// unordered < ordered < ordered with replay from a recorded position.
+fn relay_rank(w: &Worker) -> u8 {
+    if w.is_positional() {
+        2
+    } else {
+        w.is_ordered() as u8
+    }
+}
+
 /// `a` is `b` or a weaker variant of it (unordered vs ordered, publishing before vs
 /// after projection).
 fn worker_le(a: &Worker, b: &Worker) -> bool {
     match (*a, *b) {
-        (Worker::OutboxRelay { ordered: o1 }, Worker::OutboxRelay { ordered: o2 })
-        | (Worker::HistoryRelay { ordered: o1 }, Worker::HistoryRelay { ordered: o2 }) => !o1 || o2,
+        (Worker::OutboxRelay { .. }, Worker::OutboxRelay { .. })
+        | (Worker::HistoryRelay { .. }, Worker::HistoryRelay { .. }) => {
+            relay_rank(a) <= relay_rank(b)
+        }
         (
             Worker::Resolver {
                 fence: f1,

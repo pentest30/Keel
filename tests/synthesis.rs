@@ -143,6 +143,8 @@ fn catalog_is_contained_in_the_search_space() {
             "journal-db-first"
         } else if proto.authority == Authority::Journal {
             "journal"
+        } else if proto.has_worker(Worker::is_positional) {
+            "converging-idempotent"
         } else if proto.ordered_workers() {
             "ordered-db-first"
         } else {

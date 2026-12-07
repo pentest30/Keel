@@ -3,8 +3,8 @@
 
 use crate::explore::{Graph, TraceStep, explore, explore_until};
 use crate::liveness::find_fair_lasso;
-use crate::model::{Durable, State, op_name};
-use crate::protocol::{Protocol, Step, Worker};
+use crate::model::{State, op_name};
+use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Capability, Problem, Tri};
 use serde::Serialize;
 
@@ -58,12 +58,18 @@ pub enum PropId {
     Inv09,
     #[serde(rename = "INV-10")]
     Inv10,
+    #[serde(rename = "INV-11")]
+    Inv11,
+    #[serde(rename = "INV-12")]
+    Inv12,
     #[serde(rename = "LIV-01")]
     Liv01,
     #[serde(rename = "LIV-02")]
     Liv02,
     #[serde(rename = "LIV-03")]
     Liv03,
+    #[serde(rename = "LIV-04")]
+    Liv04,
 }
 
 impl PropId {
@@ -79,9 +85,12 @@ impl PropId {
             PropId::Inv08 => "INV-08",
             PropId::Inv09 => "INV-09",
             PropId::Inv10 => "INV-10",
+            PropId::Inv11 => "INV-11",
+            PropId::Inv12 => "INV-12",
             PropId::Liv01 => "LIV-01",
             PropId::Liv02 => "LIV-02",
             PropId::Liv03 => "LIV-03",
+            PropId::Liv04 => "LIV-04",
         }
     }
     pub fn title(self) -> &'static str {
@@ -96,9 +105,12 @@ impl PropId {
             PropId::Inv08 => "Domain capacity respected (per aggregate)",
             PropId::Inv09 => "Per-aggregate publication order",
             PropId::Inv10 => "Per-aggregate delivery order (every physical copy)",
+            PropId::Inv11 => "At most one authoritative record per decision",
+            PropId::Inv12 => "No rejection reported for a recorded decision",
             PropId::Liv01 => "Eventual visible publication",
             PropId::Liv02 => "Eventual database materialization",
             PropId::Liv03 => "Eventual consumer business effect",
+            PropId::Liv04 => "Per-aggregate convergence (newest event applied last)",
         }
     }
     pub fn formula(self) -> &'static str {
@@ -112,25 +124,33 @@ impl PropId {
             PropId::Inv07 => "G(not (A(e) and Abort(e)))",
             PropId::Inv08 => "G(for each aggregate k: sum of authorized quantities on k <= stock)",
             PropId::Inv09 => "G((key(e) = key(f) and A(e) before A(f) and P(f)) -> P(e))",
+            PropId::Inv11 => "G(records(e) <= 1)",
+            PropId::Inv12 => "G(Rejected(e) -> not A(e))",
             PropId::Inv10 => {
                 "G((key(e) = key(f) and A(e) before A(f) and copy(e) published after P(f)) -> copy discarded by dedup)"
             }
             PropId::Liv01 => "G(A(e) -> F P(e))",
             PropId::Liv02 => "G(A(e) -> F D(e))",
             PropId::Liv03 => "G(A(e) -> F N(e) >= 1)",
+            PropId::Liv04 => "G(newest_k(e) -> F last_applied_k = e)",
         }
     }
     /// Where the property comes from: the v0.1 specification or a proposed v0.2 addition.
     pub fn origin(self) -> &'static str {
         match self {
             PropId::Inv06 | PropId::Inv07 | PropId::Inv08 | PropId::Liv03 => "proposed v0.2",
+            PropId::Liv04 => "proposed v0.2 (FR-01 ordering, convergence)",
             PropId::Inv09 => "proposed v0.2 (FR-01 ordering)",
             PropId::Inv10 => "proposed v0.2 (FR-01 ordering, physical deliveries)",
+            PropId::Inv11 | PropId::Inv12 => "proposed v0.2 (append deduplication window)",
             _ => "spec v0.1",
         }
     }
     pub fn is_liveness(self) -> bool {
-        matches!(self, PropId::Liv01 | PropId::Liv02 | PropId::Liv03)
+        matches!(
+            self,
+            PropId::Liv01 | PropId::Liv02 | PropId::Liv03 | PropId::Liv04
+        )
     }
 
     /// Safety: a description of the first violation in `s`, if any.
@@ -199,6 +219,12 @@ impl PropId {
                 PropId::Inv07 => {
                     (d.authorized && d.aborted).then_some("operation both authorized and aborted")
                 }
+                PropId::Inv11 => d.dup_entry.then_some(
+                    "the decision log holds a second record of the same decision (a retry outside the deduplication window)",
+                ),
+                PropId::Inv12 => (d.authorized
+                    && s.volatile[e].status == crate::model::HandlerStatus::Rejected)
+                    .then_some("the client was told the operation was rejected, but its decision is recorded"),
                 PropId::Inv10 => d.stale_delivery.then_some(
                     "a copy was published after a later event of the same aggregate and will be applied out of order",
                 ),
@@ -211,8 +237,18 @@ impl PropId {
         None
     }
 
-    fn pending(self, d: &Durable) -> bool {
+    /// The liveness obligation of operation `e` is outstanding in `s`.
+    fn pending(self, p: &Problem, s: &State, e: usize) -> bool {
+        let d = &s.durable[e];
         match self {
+            PropId::Liv04 => {
+                let newest = d.a()
+                    && d.seq > 0
+                    && !s.durable.iter().enumerate().any(|(f, x)| {
+                        f != e && p.domain.key(f) == p.domain.key(e) && x.seq > d.seq
+                    });
+                newest && !d.last_applied
+            }
             PropId::Liv01 => d.a() && !d.p(),
             PropId::Liv02 => d.a() && !d.d(),
             PropId::Liv03 => d.a() && d.effects == 0,
@@ -235,6 +271,10 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     }
     v.push(PropId::Inv07);
     v.push(PropId::Inv08);
+    if p.failures.append_dedup_window {
+        v.push(PropId::Inv11);
+        v.push(PropId::Inv12);
+    }
     if r.per_key_order {
         v.push(PropId::Inv09);
         v.push(PropId::Inv10);
@@ -247,6 +287,9 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     }
     if r.eventual_consumer_effect {
         v.push(PropId::Liv03);
+    }
+    if r.per_key_convergence {
+        v.push(PropId::Liv04);
     }
     v
 }
@@ -331,7 +374,7 @@ pub fn verify_graph(p: &Problem, proto: &Protocol, g: &Graph) -> CandidateReport
     let mut properties = Vec::new();
     for id in properties_for(p) {
         properties.push(if id.is_liveness() {
-            check_liveness(g, id)
+            check_liveness(p, g, id)
         } else {
             check_safety(p, g, id)
         });
@@ -476,7 +519,7 @@ fn check_safety(p: &Problem, g: &Graph, id: PropId) -> PropertyResult {
     }
 }
 
-fn check_liveness(g: &Graph, id: PropId) -> PropertyResult {
+fn check_liveness(p: &Problem, g: &Graph, id: PropId) -> PropertyResult {
     if g.stopped_at_violation {
         return result(
             id,
@@ -499,7 +542,7 @@ fn check_liveness(g: &Graph, id: PropId) -> PropertyResult {
     }
     let n = g.states.first().map_or(0, |s| s.durable.len());
     for e in 0..n {
-        if let Some(lasso) = find_fair_lasso(g, |s| id.pending(&s.durable[e])) {
+        if let Some(lasso) = find_fair_lasso(g, |s| id.pending(p, s, e)) {
             let how = if lasso.stutters {
                 "the run can stop with the obligation outstanding (no fair step remains enabled)"
             } else {
@@ -588,19 +631,42 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     if f.client_retries {
         failures.push("client retries with stable operation ids");
     }
+    if f.append_dedup_window && (proto.uses_append() || uses_journal) {
+        failures.push("append deduplication only within a window (late client retries)");
+    }
+    if f.dedup_expiry && proto.dedup == Dedup::Atomic {
+        failures.push("consumer dedup records expiring while redeliveries are possible");
+    }
     if !failures.is_empty() {
         a.push(format!("Modeled failures: {}.", failures.join(", ")));
     }
+    if proto.dedup == Dedup::Atomic && !f.dedup_expiry {
+        a.push(
+            "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
+                .into(),
+        );
+    }
     if proto.uses_append() {
-        a.push("The broker deduplicates appends by operation id.".into());
+        a.push(
+            if f.append_dedup_window {
+                "The broker deduplicates appends by operation id only within a window; a later retry is a new append."
+            } else {
+                "The broker deduplicates appends by operation id for as long as the operation can be retried (no deduplication window)."
+            }
+                .into(),
+        );
     }
     if proto.has_worker(|w| matches!(w, Worker::Projector | Worker::JournalProjector)) {
         a.push("The projector applies the effect and its checkpoint atomically.".into());
     }
     if uses_journal {
         a.push(
-            "The journal is durable, deduplicates appends by operation id and evaluates the expected-version guard per aggregate stream."
-                .into(),
+            if f.append_dedup_window {
+                "The journal is durable, deduplicates appends by operation id only within a window (a later retry is a new append) and evaluates the expected-version guard per aggregate stream."
+            } else {
+                "The journal is durable, deduplicates appends by operation id for as long as the operation can be retried (no deduplication window) and evaluates the expected-version guard per aggregate stream."
+            }
+            .into(),
         );
     }
     if p.requirements.per_key_order {

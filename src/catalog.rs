@@ -75,7 +75,10 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay { ordered: false },
+                Worker::OutboxRelay {
+                    ordered: false,
+                    positional: false,
+                },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::Atomic,
@@ -88,7 +91,10 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay { ordered: false },
+                Worker::OutboxRelay {
+                    ordered: false,
+                    positional: false,
+                },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::None,
@@ -101,7 +107,10 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay { ordered: false },
+                Worker::OutboxRelay {
+                    ordered: false,
+                    positional: false,
+                },
                 Worker::OutboxCleanup {
                     require_sent: false,
                 },
@@ -124,7 +133,10 @@ pub fn all() -> Vec<Protocol> {
                 },
             ],
             vec![
-                Worker::OutboxRelay { ordered: false },
+                Worker::OutboxRelay {
+                    ordered: false,
+                    positional: false,
+                },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::Atomic,
@@ -198,7 +210,10 @@ pub fn all() -> Vec<Protocol> {
                 history: true,
             }],
             vec![
-                Worker::HistoryRelay { ordered: false },
+                Worker::HistoryRelay {
+                    ordered: false,
+                    positional: false,
+                },
                 Worker::HistoryExpiry {
                     require_published: true,
                 },
@@ -218,7 +233,10 @@ pub fn all() -> Vec<Protocol> {
                 history: true,
             }],
             vec![
-                Worker::HistoryRelay { ordered: false },
+                Worker::HistoryRelay {
+                    ordered: false,
+                    positional: false,
+                },
                 Worker::HistoryExpiry {
                     require_published: false,
                 },
@@ -234,7 +252,10 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay { ordered: true },
+                Worker::OutboxRelay {
+                    ordered: true,
+                    positional: false,
+                },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::Atomic,
@@ -247,11 +268,30 @@ pub fn all() -> Vec<Protocol> {
             Database,
             vec![COMMIT_OUTBOX],
             vec![
-                Worker::OutboxRelay { ordered: true },
+                Worker::OutboxRelay {
+                    ordered: true,
+                    positional: false,
+                },
                 Worker::OutboxCleanup { require_sent: true },
             ],
             Dedup::None,
             "Events become visible in order, but a copy re-sent after a lost ACK lands behind a later event.",
+        ),
+        proto(
+            "outbox-positional-no-dedup",
+            "Log-tailing relay that replays from its recorded position, consumer without dedup",
+            Some("Transactional Outbox"),
+            Database,
+            vec![COMMIT_OUTBOX],
+            vec![
+                Worker::OutboxRelay {
+                    ordered: true,
+                    positional: true,
+                },
+                Worker::OutboxCleanup { require_sent: true },
+            ],
+            Dedup::None,
+            "Like a CDC connector: after a lost ACK it re-sends everything from its last recorded position, so newer events follow the stale copy again.",
         ),
         proto(
             "cdc-ordered",
@@ -265,7 +305,10 @@ pub fn all() -> Vec<Protocol> {
                 history: true,
             }],
             vec![
-                Worker::HistoryRelay { ordered: true },
+                Worker::HistoryRelay {
+                    ordered: true,
+                    positional: false,
+                },
                 Worker::HistoryExpiry {
                     require_published: true,
                 },
@@ -391,6 +434,7 @@ pub fn db_first_problem() -> Problem {
             eventual_materialization: true,
             eventual_consumer_effect: true,
             per_key_order: false,
+            per_key_convergence: false,
         },
         domain: Domain {
             stock: 100,
@@ -420,11 +464,12 @@ pub fn scenario(name: &str) -> Option<Problem> {
         "journal-db-first" => Some(journal_db_first_problem()),
         "two-aggregates" => Some(two_aggregates_problem()),
         "ordered-idempotent" => Some(ordered_idempotent_problem()),
+        "converging-idempotent" => Some(converging_idempotent_problem()),
         _ => None,
     }
 }
 
-pub const SCENARIOS: [&str; 8] = [
+pub const SCENARIOS: [&str; 9] = [
     "db-first",
     "event-first",
     "broker-only-db-first",
@@ -433,6 +478,7 @@ pub const SCENARIOS: [&str; 8] = [
     "journal-db-first",
     "two-aggregates",
     "ordered-idempotent",
+    "converging-idempotent",
 ];
 
 /// Database-first visibility plus per-aggregate event order. Both operations fit in
@@ -463,6 +509,21 @@ pub fn ordered_idempotent_problem() -> Problem {
     let mut p = ordered_db_first_problem();
     p.name = "Ordered events for an idempotent, order-sensitive consumer".into();
     p.requirements.at_most_once_effect = false;
+    p
+}
+
+/// An order-sensitive, idempotent consumer that only needs to end in the right state:
+/// the newest event of each aggregate must be applied last (LIV-04). Transient
+/// regressions are tolerated, so INV-09 and INV-10 are not required.
+pub fn converging_idempotent_problem() -> Problem {
+    let mut p = ordered_idempotent_problem();
+    p.name = "Idempotent, order-sensitive consumer that must converge".into();
+    p.requirements.per_key_order = false;
+    p.requirements.per_key_convergence = true;
+    // Designs without dedup fail only LIV-04, which needs each complete graph, and no
+    // INV-09/10 violation stops their exploration early. The relay designs compared here
+    // need one request-path step; two steps take more than ten minutes.
+    p.limits.max_steps = 1;
     p
 }
 

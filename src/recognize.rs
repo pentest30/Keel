@@ -130,7 +130,10 @@ pub fn recognize(p: &Protocol) -> Recognition {
         let ordered = w
             .is_ordered()
             .then_some("per-aggregate ordered relay (head-of-line)");
-        for t in [Some(t).filter(|t| !t.is_empty()), ordered]
+        let positional = w
+            .is_positional()
+            .then_some("replay from a recorded position (log-tailing relay)");
+        for t in [Some(t).filter(|t| !t.is_empty()), ordered, positional]
             .into_iter()
             .flatten()
         {

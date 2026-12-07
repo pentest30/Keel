@@ -92,6 +92,18 @@ pub struct Requirements {
     /// aggregate (re-sent copies included).
     #[serde(default)]
     pub per_key_order: bool,
+    /// LIV-04: the newest event of each aggregate is eventually the last one applied, so
+    /// an order-sensitive consumer converges even if it sees stale copies on the way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_key_convergence: bool,
+}
+
+impl Requirements {
+    /// Authorization order is recorded (and ordered workers are meaningful) when either
+    /// per-aggregate requirement is set.
+    pub fn tracks_order(&self) -> bool {
+        self.per_key_order || self.per_key_convergence
+    }
 }
 
 /// The modeled business domain: concurrent commands, each drawing on the capacity of
@@ -130,6 +142,14 @@ pub struct FailureModel {
     pub broker_unavailable: bool,
     /// An independent journal can be temporarily unavailable to the request path.
     pub journal_unavailable: bool,
+    /// A consumer dedup record can expire (retention lapses) while copies of its event
+    /// can still be redelivered. Off by default: dedup records are then kept forever.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dedup_expiry: bool,
+    /// Broker and journal appends are deduplicated by operation id only within a window:
+    /// a client retry that arrives after it is treated as a new append. Off by default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub append_dedup_window: bool,
 }
 
 impl Default for FailureModel {
@@ -141,6 +161,8 @@ impl Default for FailureModel {
             db_rollback: true,
             broker_unavailable: true,
             journal_unavailable: true,
+            dedup_expiry: false,
+            append_dedup_window: false,
         }
     }
 }
