@@ -7,7 +7,8 @@ keel — Architecture Synthesis & Trade-off Engine
 
 USAGE:
   keel verify [--scenario <name> | --problem <file.json>]
-             [--protocol <id>]... [--json] [--no-traces] [--assumptions]
+             [--protocol <id>]... [--protocol-file <file.json>]...
+             [--json] [--no-traces] [--assumptions]
   keel synthesize [--scenario <name> | --problem <file.json>] [--max-steps <n>]
                 [--json] [--traces] [--assumptions] [--all]
   keel show <candidate-id> [--scenario <name> | --problem <file.json>]
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
 fn verify(args: &[String]) -> ExitCode {
     let mut problem: Option<Problem> = None;
     let mut ids: Vec<String> = Vec::new();
+    let mut files: Vec<keel::protocol::Protocol> = Vec::new();
     let mut json = false;
     let mut traces = true;
     let mut assumptions = false;
@@ -129,6 +131,27 @@ fn verify(args: &[String]) -> ExitCode {
                 }
             }
             "--protocol" => ids.push(it.next().cloned().unwrap_or_default()),
+            "--protocol-file" => {
+                let path = it.next().map(String::as_str).unwrap_or("");
+                let parsed = std::fs::read_to_string(path)
+                    .map_err(|e| format!("cannot read {path}: {e}"))
+                    .and_then(|t| {
+                        serde_json::from_str::<keel::protocol::Protocol>(&t)
+                            .map_err(|e| format!("invalid protocol JSON in {path}: {e}"))
+                    })
+                    .and_then(|p| {
+                        p.validate()
+                            .map(|_| p)
+                            .map_err(|e| format!("invalid protocol in {path}: {e:?}"))
+                    });
+                match parsed {
+                    Ok(p) => files.push(p),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             "--json" => json = true,
             "--no-traces" => traces = false,
             "--assumptions" => assumptions = true,
@@ -146,10 +169,10 @@ fn verify(args: &[String]) -> ExitCode {
         }
         return ExitCode::from(1);
     }
-    let protocols = if ids.is_empty() {
+    let protocols = if ids.is_empty() && files.is_empty() {
         catalog::all()
     } else {
-        let mut v = Vec::new();
+        let mut v = files;
         for id in &ids {
             match catalog::get(id) {
                 Some(p) => v.push(p),

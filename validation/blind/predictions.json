@@ -1,0 +1,96 @@
+{
+  "schema": "keel.blind-predictions/0.1",
+  "recorded": "2026-12-07",
+  "method": "Each design was encoded from its vendor's mechanism documentation and source code only, then verified with Keel. The predictions below are Keel's findings, recorded and committed before any search of issue trackers, forums or troubleshooting pages for evidence. Scoring is added later in validation/blind/scores.json; this file is not edited after it is committed.",
+  "excluded": [
+    {
+      "system": "Marten (async daemon)",
+      "reason": "Its documentation already describes the failure Keel would predict (a time-only skip of a sequence gap misses an append that commits later) and the mitigation it uses by default, so no prediction could be blind."
+    },
+    {
+      "system": "MassTransit (in-memory outbox, inbox duplicate detection window)",
+      "reason": "The failure modes Keel would examine are described in its own documentation."
+    }
+  ],
+  "predictions": [
+    {
+      "id": "D1",
+      "system": "Dapr transactional outbox",
+      "configuration": "default (outboxDiscardWhenMissingState not set)",
+      "sources": [
+        {"repo": "dapr/docs", "commit": "0e07518a3351bbac3469bb02521e0a740e4d269d", "path": "daprdocs/content/en/developing-applications/building-blocks/state-management/howto-outbox.md",
+         "quote": "2. Dapr publishes an intent message with a unique transaction ID to an internal outbox topic. [...] 3. The state and a transaction marker are written atomically in the same state store. [...] 6. The subscriber verifies the transaction marker in the state store. [...] 8. The marker is cleaned up (deleted) from the state store. [...] 9. Message is acknowledged and removed from internal topic"},
+        {"repo": "dapr/dapr", "commit": "860dad446d9d307facdbb0e85151834895d91954", "path": "pkg/runtime/pubsub/outbox.go",
+         "quote": "outboxLogger.Errorf(\"failed to publish outbox topic to pubsub %s: %s, rejecting for later processing\", c.publishPubSub, err)"}
+      ],
+      "encoding": "STAGE (intent on the internal topic) -> DB_COMMIT[check+effect] (state + marker); RESOLVE(staged, wait for evidence, marker deleted after publish). Model extension made for this case: a resolver that neither fences nor discards, a marker deleted after publishing, and LIV-05 (every staged event is eventually resolved).",
+      "scenario": "db-first",
+      "failures": {"max_crashes": 0, "client_retries": false, "lost_acks": false, "db_rollback": false, "broker_unavailable": false, "journal_unavailable": false},
+      "protocol": {"id": "dapr-outbox-default", "name": "Dapr outbox, default mode", "authority": "database",
+        "steps": [{"primitive": "stage"}, {"primitive": "db_commit", "check": true, "effect": true, "outbox": false, "history": false}],
+        "workers": [{"worker": "resolver", "fence": false, "ordered": false, "wait": true, "cleanup": true}], "dedup": "atomic",
+        "description": "Intent on an internal topic, then state + marker in one transaction; a subscriber publishes when the marker exists; a missing marker rejects the intent for redelivery."},
+      "keel": {"verdict": "REJECTED", "violates": ["LIV-05"]},
+      "prediction": "With no infrastructure failure at all, a state transaction that does not commit after its intent was published (here: rejected by its own concurrency or business check) leaves an intent whose marker never appears. The internal subscriber rejects it on every delivery ('outbox state not found ... rejecting for later processing') for as long as the broker keeps redelivering it."
+    },
+    {
+      "id": "D2",
+      "system": "Dapr transactional outbox",
+      "configuration": "default (outboxDiscardWhenMissingState not set)",
+      "sources": "as D1",
+      "encoding": "as D1",
+      "scenario": "db-first",
+      "failures": {"max_crashes": 0, "client_retries": false, "lost_acks": true, "db_rollback": false, "broker_unavailable": false, "journal_unavailable": false},
+      "domain": {"stock": 200},
+      "protocol": "dapr-outbox-default (as D1)",
+      "keel": {"verdict": "REJECTED", "violates": ["LIV-05"]},
+      "prediction": "For an operation that committed and was published, if the acknowledgement of the internal message is lost (or the subscriber stops) after the marker was deleted, the redelivered intent finds no marker and is rejected on every later delivery: the same endless redelivery as D1, for a successful operation. Only lost acknowledgements are enabled, and both operations fit in stock, so no rejection or crash is involved."
+    },
+    {
+      "id": "D3",
+      "system": "Dapr transactional outbox",
+      "configuration": "outboxDiscardWhenMissingState: true",
+      "sources": [
+        {"repo": "dapr/dapr", "commit": "860dad446d9d307facdbb0e85151834895d91954", "path": "pkg/runtime/pubsub/outbox.go",
+         "quote": "MaxElapsedTime:      time.Second * 10, [...] outboxLogger.Errorf(\"failed to publish outbox topic to pubsub %s: %s, discarding message\", c.publishPubSub, err)"}
+      ],
+      "encoding": "As D1, with a resolver that discards when it finds no marker (after a 1 s scan delay and retries of up to 10 s).",
+      "scenario": "db-first",
+      "failures": {"max_crashes": 0, "client_retries": false, "lost_acks": false, "db_rollback": false, "broker_unavailable": false, "journal_unavailable": false},
+      "protocol": {"id": "dapr-outbox-discard", "name": "Dapr outbox, outboxDiscardWhenMissingState=true", "authority": "database",
+        "steps": [{"primitive": "stage"}, {"primitive": "db_commit", "check": true, "effect": true, "outbox": false, "history": false}],
+        "workers": [{"worker": "resolver", "fence": false, "ordered": false, "cleanup": true}], "dedup": "atomic",
+        "description": "As the default mode, but a missing marker discards the intent after the subscriber's retries."},
+      "keel": {"verdict": "REJECTED", "violates": ["INV-03"]},
+      "prediction": "If the state transaction commits after the subscriber has stopped waiting for the marker (about 11 s after the intent), the intent has already been discarded: the state change is committed and the client was told it succeeded, but the event is never published."
+    },
+    {
+      "id": "W1",
+      "system": "Wolverine durable outbox with Marten",
+      "configuration": "durable outbox and durable inbox, Marten transactional middleware",
+      "sources": [
+        {"repo": "JasperFx/wolverine", "commit": "202fa8014f1eef7c2e5ed763569d553451c1882b", "path": "docs/guide/durability/marten/outbox.md",
+         "quote": "When `IDocumentSession.SaveChangesAsync()` is called, Marten is persisting the new `Order` document **and** creating database records for the outgoing `OrderCreated` message in the same transaction [...] After the database transaction succeeds, the pending messages are automatically sent to Wolverine's sending agents. [...] Wolverine will still be able to send these persisted messages from either another running application node or after the application is restarted."}
+      ],
+      "encoding": "DB_COMMIT[check+effect+outbox] -> PUBLISH (send from memory after commit); RELAY(outbox) for recovery, EXPIRE(outbox, after ACK); atomic consumer dedup (durable inbox). Approximation: Keel's PUBLISH does not delete the outbox row, so Keel sees more duplicate copies than Wolverine sends; the consumer's dedup absorbs them.",
+      "scenario": "db-first",
+      "protocol": {"id": "wolverine-durable-outbox", "name": "Wolverine durable outbox + durable inbox", "authority": "database",
+        "steps": [{"primitive": "db_commit", "check": true, "effect": true, "outbox": true, "history": false}, {"primitive": "publish"}],
+        "workers": [{"worker": "outbox_relay", "ordered": false}, {"worker": "outbox_cleanup", "require_sent": true}], "dedup": "atomic",
+        "description": "Envelope rows written with the state; sent from memory after commit; re-sent from storage after a node failure."},
+      "keel": {"verdict": "VERIFIED", "violates": []},
+      "prediction": "No lost event, no event without its state change, and no duplicate effect, under crashes, lost acknowledgements, rollbacks and broker outages, as long as inbox dedup records are kept."
+    },
+    {
+      "id": "W2",
+      "system": "Wolverine durable outbox with Marten",
+      "configuration": "as W1",
+      "sources": "as W1",
+      "encoding": "as W1",
+      "scenario": "ordered-db-first",
+      "protocol": "wolverine-durable-outbox (as W1)",
+      "keel": {"verdict": "REJECTED", "violates": ["INV-09"]},
+      "prediction": "Messages about the same entity can be published out of order. If the immediate send of an earlier message fails or its node dies, the message is re-sent from storage later, after a later message about the same entity was sent immediately by its own request."
+    }
+  ]
+}

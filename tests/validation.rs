@@ -133,3 +133,38 @@ fn reports_state_the_assumptions_validation_exposed() {
             .any(|a| a.contains("no deduplication window"))
     );
 }
+
+/// Blind predictions (`validation/blind/predictions.json`): Keel must still reach every
+/// recorded verdict. A protocol given as "<id> (as X)" reuses prediction X's protocol.
+#[test]
+fn blind_predictions_reproduce() {
+    let text = include_str!("../validation/blind/predictions.json");
+    let doc: Value = serde_json::from_str(text).expect("predictions.json parses");
+    let preds = doc["predictions"].as_array().unwrap();
+    for case in preds {
+        let id = case["id"].as_str().unwrap();
+        let mut case = case.clone();
+        if let Some(r) = case["protocol"].as_str() {
+            let from = r.split("(as ").nth(1).unwrap().trim_end_matches(')');
+            let src = preds.iter().find(|x| x["id"] == from).unwrap();
+            case["protocol"] = src["protocol"].clone();
+        }
+        let report = verify(&problem(&case), &protocol(&case));
+        assert_eq!(
+            name(report.verdict),
+            case["keel"]["verdict"].as_str().unwrap(),
+            "{id}"
+        );
+        for want in case["keel"]["violates"].as_array().unwrap() {
+            assert!(
+                report
+                    .properties
+                    .iter()
+                    .any(|x| x.verdict == Verdict::Rejected
+                        && serde_json::to_value(x.id).unwrap() == *want),
+                "{id}: expected {want}"
+            );
+        }
+        assert!(!case["prediction"].as_str().unwrap().is_empty(), "{id}");
+    }
+}

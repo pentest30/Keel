@@ -77,6 +77,11 @@ pub struct Durable {
     pub window_lapsed: bool,
     /// A second authoritative record (log or journal entry) of the same decision exists.
     pub dup_entry: bool,
+    /// The commit marker a cleaning resolver uses as evidence has been deleted.
+    pub marker_deleted: bool,
+    /// Cleaning resolver's progress on the staged event: 0 = to check, 1 = published,
+    /// 2 = marker deleted, acknowledgement pending.
+    pub stage_phase: u8,
 }
 
 impl Durable {
@@ -247,6 +252,14 @@ impl State {
             }
             if d.dup_entry {
                 f.push("DUPLICATE-RECORD".into());
+            }
+            if d.marker_deleted {
+                f.push("marker-deleted".into());
+            }
+            match d.stage_phase {
+                1 => f.push("resolver:published".into()),
+                2 => f.push("resolver:ack-pending".into()),
+                _ => {}
             }
             if f.is_empty() {
                 f.push("-".into());
@@ -899,41 +912,94 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                 });
             }
         }
-        Worker::Resolver { fence, .. } => {
-            if d.staged {
-                if d.authorized {
-                    emit(
-                        "RESOLVE: commit evidence found -> RELEASE [P]".into(),
-                        true,
-                        &|d| {
-                            d.staged = false;
-                            d.publish();
-                        },
-                    );
-                } else if d.aborted {
-                    emit(
-                        "RESOLVE: ABORT recorded -> DISCARD staged event".into(),
-                        true,
-                        &|d| {
-                            d.staged = false;
-                        },
-                    );
-                } else if fence {
-                    emit(
-                        "RESOLVE: no commit yet -> ABORT fence recorded in database".into(),
-                        true,
-                        &|d| {
-                            d.aborted = true;
-                        },
-                    );
-                } else {
-                    emit(
-                        "RESOLVE: timeout, no commit seen -> DISCARD staged event".into(),
-                        true,
-                        &|d| {
-                            d.staged = false;
-                        },
-                    );
+        Worker::Resolver {
+            fence,
+            wait,
+            cleanup,
+            ..
+        } => {
+            if !d.staged {
+                return;
+            }
+            match d.stage_phase {
+                1 => {
+                    emit("RESOLVE: delete commit marker".into(), true, &|d| {
+                        d.marker_deleted = true;
+                        d.stage_phase = 2;
+                    });
+                    if p.failures.lost_acks {
+                        emit(
+                            "RESOLVE: stops before cleanup; staged event redelivered".into(),
+                            false,
+                            &|d| d.stage_phase = 0,
+                        );
+                    }
+                }
+                2 => {
+                    emit("RESOLVE: acknowledge staged event".into(), true, &|d| {
+                        d.staged = false;
+                        d.stage_phase = 0;
+                    });
+                    if p.failures.lost_acks {
+                        emit(
+                            "RESOLVE: ACK lost; staged event redelivered".into(),
+                            false,
+                            &|d| d.stage_phase = 0,
+                        );
+                    }
+                }
+                _ => {
+                    let evidence = d.authorized && !d.marker_deleted;
+                    if evidence && cleanup {
+                        emit(
+                            "RESOLVE: commit marker found -> PUBLISH [P]".into(),
+                            true,
+                            &|d| {
+                                d.publish();
+                                d.stage_phase = 1;
+                            },
+                        );
+                    } else if evidence {
+                        emit(
+                            "RESOLVE: commit evidence found -> RELEASE [P]".into(),
+                            true,
+                            &|d| {
+                                d.staged = false;
+                                d.publish();
+                            },
+                        );
+                    } else if d.aborted {
+                        emit(
+                            "RESOLVE: ABORT recorded -> DISCARD staged event".into(),
+                            true,
+                            &|d| {
+                                d.staged = false;
+                            },
+                        );
+                    } else if fence {
+                        emit(
+                            "RESOLVE: no commit yet -> ABORT fence recorded in database".into(),
+                            true,
+                            &|d| {
+                                d.aborted = true;
+                            },
+                        );
+                    } else if wait {
+                        emit(
+                            "RESOLVE: no commit evidence -> reject, staged event redelivered later"
+                                .into(),
+                            true,
+                            &|_| {},
+                        );
+                    } else {
+                        emit(
+                            "RESOLVE: timeout, no commit seen -> DISCARD staged event".into(),
+                            true,
+                            &|d| {
+                                d.staged = false;
+                            },
+                        );
+                    }
                 }
             }
         }

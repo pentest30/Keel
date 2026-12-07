@@ -123,6 +123,15 @@ pub enum Worker {
         fence: bool,
         #[serde(default)]
         ordered: bool,
+        /// Without a fence: when there is no commit evidence yet, leave the staged event
+        /// to be redelivered and checked again instead of discarding it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wait: bool,
+        /// The commit evidence is a marker row written by the commit. After publishing,
+        /// the resolver deletes the marker and then acknowledges the staged event; a lost
+        /// acknowledgement redelivers it, possibly after the marker is gone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cleanup: bool,
     },
     /// PROJECT journal entries into the database (effect + checkpoint atomic).
     JournalProjector,
@@ -209,12 +218,24 @@ impl Worker {
                     "any time"
                 }
             ),
-            Worker::Resolver { fence, ordered } => format!(
-                "RESOLVE(staged, {}{})",
+            Worker::Resolver {
+                fence,
+                ordered,
+                wait,
+                cleanup,
+            } => format!(
+                "RESOLVE(staged, {}{}{})",
                 if fence {
                     "evidence + ABORT fence"
+                } else if wait {
+                    "wait for evidence"
                 } else {
                     "discard on timeout"
+                },
+                if cleanup {
+                    ", marker deleted after publish"
+                } else {
+                    ""
                 },
                 if ordered { ", ordered" } else { "" }
             ),
@@ -284,6 +305,17 @@ impl Protocol {
                     "protocol {}: {} replays from a position, which requires ordered = true",
                     self.id,
                     w.describe()
+                ));
+            }
+            if let Worker::Resolver {
+                fence: true,
+                wait: true,
+                ..
+            } = w
+            {
+                return Err(format!(
+                    "protocol {}: a fenced resolver never waits (wait requires fence = false)",
+                    self.id
                 ));
             }
         }

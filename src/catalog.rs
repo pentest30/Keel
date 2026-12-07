@@ -181,6 +181,8 @@ pub fn all() -> Vec<Protocol> {
             vec![Worker::Resolver {
                 fence: true,
                 ordered: false,
+                wait: false,
+                cleanup: false,
             }],
             Dedup::Atomic,
             "Stage invisibly, commit, release; a resolver releases on commit evidence or fences and discards.",
@@ -194,6 +196,8 @@ pub fn all() -> Vec<Protocol> {
             vec![Worker::Resolver {
                 fence: false,
                 ordered: false,
+                wait: false,
+                cleanup: false,
             }],
             Dedup::Atomic,
             "The resolver discards a staged event when it sees no commit yet.",
@@ -325,6 +329,8 @@ pub fn all() -> Vec<Protocol> {
             vec![Worker::Resolver {
                 fence: true,
                 ordered: true,
+                wait: false,
+                cleanup: false,
             }],
             Dedup::Atomic,
             "The request path never releases; the resolver releases in commit order.",

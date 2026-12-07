@@ -110,8 +110,12 @@ fn worker_kinds() -> Vec<(Input, Vec<Worker>)> {
             [true, false]
                 .iter()
                 .flat_map(|&fence| {
-                    b.iter()
-                        .map(move |&o| Worker::Resolver { fence, ordered: o })
+                    b.iter().map(move |&o| Worker::Resolver {
+                        fence,
+                        ordered: o,
+                        wait: false,
+                        cleanup: false,
+                    })
                 })
                 .collect(),
         ),
@@ -219,18 +223,22 @@ pub fn worker_code(w: &Worker) -> &'static str {
         Worker::Resolver {
             fence: true,
             ordered: false,
+            ..
         } => "res+",
         Worker::Resolver {
             fence: true,
             ordered: true,
+            ..
         } => "res+#",
         Worker::Resolver {
             fence: false,
             ordered: false,
+            ..
         } => "res!",
         Worker::Resolver {
             fence: false,
             ordered: true,
+            ..
         } => "res!#",
         Worker::JournalProjector => "jproj",
         Worker::JournalRelay {
@@ -839,12 +847,16 @@ fn worker_le(a: &Worker, b: &Worker) -> bool {
             Worker::Resolver {
                 fence: f1,
                 ordered: o1,
+                wait: w1,
+                cleanup: c1,
             },
             Worker::Resolver {
                 fence: f2,
                 ordered: o2,
+                wait: w2,
+                cleanup: c2,
             },
-        ) => f1 == f2 && (!o1 || o2),
+        ) => f1 == f2 && w1 == w2 && c1 == c2 && (!o1 || o2),
         (
             Worker::JournalRelay {
                 ordered: o1,

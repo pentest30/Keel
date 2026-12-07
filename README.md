@@ -150,6 +150,13 @@ cargo run --release -- verify --protocol commit-gated-timeout-discard --assumpti
 cargo run --release -- verify --problem examples/db-first.json --json
 ```
 
+A design that is not in the catalog can be checked from a protocol JSON file, in the
+format `--json` prints:
+
+```bash
+cargo run --release -- verify --scenario db-first --protocol-file my-design.json
+```
+
 ```bash
 cargo run --release -- catalog
 ```
@@ -226,6 +233,12 @@ and both verdicts.
   moment. Keel confirms the former as LIV-04.
 
 See `validation/README.md`, re-checked by `tests/validation.rs`.
+
+That validation is partly circular, because the catalog was written with those failures
+in mind. `validation/blind/` holds predictions for designs that were not in the catalog:
+Dapr's transactional outbox (two modes) and Wolverine's durable outbox. Each was encoded
+from the vendor's mechanism documentation and source only. The predictions were
+committed before any search for evidence, and are scored afterwards.
 
 ## Results on the reference scenarios
 
@@ -593,6 +606,9 @@ relay's results do not depend on the aggregate count.
   - `EXPIRE` of outbox rows, log entries, change history and journal entries, each in a
     safe or unsafe form
   - relays and resolvers in an unordered or ordered (head-of-line) form
+  - resolvers that, with no commit evidence yet, fence, discard, or wait for
+    redelivery (`wait`), optionally deleting a commit marker after publishing
+    (`cleanup`). The last two are verified but not synthesized.
 - **Consumer deduplication tactic:** none or atomic.
 
 Catalog entries carry a pattern name only as a label; the verifier never reads it.
@@ -684,6 +700,7 @@ repeating cycle (a lasso), or a "stops here" marker.
 | INV-11 | `G(records(e) ≤ 1)` | At most one authoritative record per decision when appends are deduplicated only within a window. |
 | INV-12 | `G(Rejected(e) → ¬A(e))` | No client is told "rejected" for a decision that is recorded. |
 | LIV-04 | `G(newest_k(e) → F last_applied_k = e)` | Per-aggregate convergence for an order-sensitive consumer (`per_key_convergence`). |
+| LIV-05 | `G(staged(e) → F ¬staged(e))` | Every staged event is eventually released or discarded, so no intent is redelivered or retained forever. |
 
 **INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
 rejected right after its commit, before any crash happens. The liveness lasso shows the

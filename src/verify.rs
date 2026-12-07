@@ -71,6 +71,8 @@ pub enum PropId {
     Liv03,
     #[serde(rename = "LIV-04")]
     Liv04,
+    #[serde(rename = "LIV-05")]
+    Liv05,
 }
 
 impl PropId {
@@ -92,6 +94,7 @@ impl PropId {
             PropId::Liv02 => "LIV-02",
             PropId::Liv03 => "LIV-03",
             PropId::Liv04 => "LIV-04",
+            PropId::Liv05 => "LIV-05",
         }
     }
     pub fn title(self) -> &'static str {
@@ -112,6 +115,7 @@ impl PropId {
             PropId::Liv02 => "Eventual database materialization",
             PropId::Liv03 => "Eventual consumer business effect",
             PropId::Liv04 => "Per-aggregate convergence (newest event applied last)",
+            PropId::Liv05 => "Staged events are eventually resolved",
         }
     }
     pub fn formula(self) -> &'static str {
@@ -134,6 +138,7 @@ impl PropId {
             PropId::Liv02 => "G(A(e) -> F D(e))",
             PropId::Liv03 => "G(A(e) -> F N(e) >= 1)",
             PropId::Liv04 => "G(newest_k(e) -> F last_applied_k = e)",
+            PropId::Liv05 => "G(staged(e) -> F not staged(e))",
         }
     }
     /// Where the property comes from: the v0.1 specification or a proposed v0.2 addition.
@@ -141,6 +146,7 @@ impl PropId {
         match self {
             PropId::Inv06 | PropId::Inv07 | PropId::Inv08 | PropId::Liv03 => "proposed v0.2",
             PropId::Liv04 => "proposed v0.2 (FR-01 ordering, convergence)",
+            PropId::Liv05 => "proposed v0.2 (non-circular validation: orphaned intents)",
             PropId::Inv09 => "proposed v0.2 (FR-01 ordering)",
             PropId::Inv10 => "proposed v0.2 (FR-01 ordering, physical deliveries)",
             PropId::Inv11 | PropId::Inv12 => "proposed v0.2 (append deduplication window)",
@@ -150,7 +156,7 @@ impl PropId {
     pub fn is_liveness(self) -> bool {
         matches!(
             self,
-            PropId::Liv01 | PropId::Liv02 | PropId::Liv03 | PropId::Liv04
+            PropId::Liv01 | PropId::Liv02 | PropId::Liv03 | PropId::Liv04 | PropId::Liv05
         )
     }
 
@@ -250,6 +256,7 @@ impl PropId {
                     });
                 newest && !d.last_applied
             }
+            PropId::Liv05 => d.staged,
             PropId::Liv01 => d.a() && !d.p(),
             PropId::Liv02 => d.a() && !d.d(),
             PropId::Liv03 => d.a() && d.effects == 0,
@@ -292,6 +299,9 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     if r.per_key_convergence {
         v.push(PropId::Liv04);
     }
+    // Every staged (invisible) event is released or discarded eventually; otherwise it
+    // is redelivered or retained forever. Only designs that STAGE can violate it.
+    v.push(PropId::Liv05);
     v
 }
 
