@@ -1,0 +1,55 @@
+{
+  "schema": "keel.blind-scores/0.1",
+  "predictions_commit": "567848a",
+  "searched": "2026-12-07, after the predictions commit (09:53 UTC)",
+  "search": "Web searches for each prediction's observable behaviour (log messages, configuration names, symptom descriptions), then reading the hits at their source. Blog posts by third parties were read but are not counted as evidence.",
+  "scores": [
+    {
+      "id": "D1",
+      "score": "confirmed",
+      "strength": "one independent user report with a code-level diagnosis; no maintainer response yet. The vendor's documentation independently implies that the default mode keeps retrying.",
+      "evidence": [
+        {"url": "https://github.com/dapr/dapr/issues/11267", "title": "Outbox retries its state lookup without end after a transaction fails", "opened": "2026-12-01",
+         "quotes": [
+           "A transaction on a state store with the outbox enabled can fail after the outbox has published its internal message, for example on an etag mismatch or a `first-write` conflict.",
+           "The state of that message is then never written.",
+           "The outbox subscriber should look for the state for about ten seconds and then give up",
+           "with `outboxDiscardWhenMissingState: \"true\"` it drops the message, otherwise it rejects it for redelivery.",
+           "With Redis Streams the message stays pending. After a restart it is delivered again and the loop starts over."
+         ]},
+        {"url": "https://docs.dapr.io/developing-applications/building-blocks/state-management/howto-outbox/", "repo": "dapr/docs", "commit": "0e07518a3351bbac3469bb02521e0a740e4d269d",
+         "quotes": ["By setting `outboxDiscardWhenMissingState` to `true`, Dapr discards the transaction if it cannot find the state in the database and does not retry. This setting can be useful if the state store data has been deleted for any reason before Dapr was able to deliver the message and you would like Dapr to drop the items from the pub/sub and stop retrying to fetch the state"]}
+      ],
+      "notes": "Same trigger as predicted (a transaction failing on its own concurrency check after the intent was published) and the same designed consequence (rejection for redelivery, the message delivered again indefinitely). The report also finds a code bug Keel could not have predicted: the backoff never stops, so the handler loops without delay and never reaches the reject/discard decision. The issue was opened before the predictions were recorded, but was not read until afterwards."
+    },
+    {
+      "id": "D2",
+      "score": "no evidence found",
+      "evidence": [],
+      "notes": "Issue #11267 concerns failed transactions only and does not mention a lost acknowledgement after the marker was deleted. The code path is the same (a redelivered intent with no marker is rejected), so the behaviour follows from the source, but no report of it was found."
+    },
+    {
+      "id": "D3",
+      "score": "no evidence found",
+      "evidence": [],
+      "notes": "The documentation describes the discard option only for state deleted before delivery. No report of an event lost to a late commit was found."
+    },
+    {
+      "id": "W1",
+      "score": "not refuted",
+      "evidence": [
+        {"url": "https://github.com/JasperFx/wolverine/issues/6014", "note": "recovery re-sent a row forever (endpoint built non-durable); fixed in 6.66.1"},
+        {"url": "https://github.com/JasperFx/wolverine/issues/5034", "note": "serverless outbox deleted the row before the broker accepted the message; fixed"},
+        {"url": "https://github.com/JasperFx/wolverine/issues/2279", "note": "messages owned by a dead node not recovered during rollouts; fixed"}
+      ],
+      "notes": "A VERIFIED verdict can only be refuted by a failure of the modelled design. The bugs found are implementation defects outside the model (endpoint configuration, a serverless mode that deleted rows early, ownership during teardown). Each of them is a departure from the design Keel verified, which is the kind of failure a model check cannot see."
+    },
+    {
+      "id": "W2",
+      "score": "no evidence found",
+      "evidence": [],
+      "notes": "Wolverine's documentation separates delivery guarantees from ordering (listener modes) and does not claim that the outbox preserves order, but no report of out-of-order publication after recovery was found."
+    }
+  ],
+  "summary": "Of four failure predictions, one is confirmed by an independent report (D1) and three have no evidence either way. The one verified design (W1) is not refuted; the defects found in it are outside the model. No prediction was refuted."
+}

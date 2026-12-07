@@ -168,3 +168,35 @@ fn blind_predictions_reproduce() {
         assert!(!case["prediction"].as_str().unwrap().is_empty(), "{id}");
     }
 }
+
+/// Every blind prediction is scored once, with an allowed score; confirmations cite evidence.
+#[test]
+fn blind_scores_cover_every_prediction() {
+    let preds: Value =
+        serde_json::from_str(include_str!("../validation/blind/predictions.json")).unwrap();
+    let scores: Value =
+        serde_json::from_str(include_str!("../validation/blind/scores.json")).unwrap();
+    let ids: Vec<&str> = preds["predictions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    let scored: Vec<&str> = scores["scores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, scored);
+    for s in scores["scores"].as_array().unwrap() {
+        let score = s["score"].as_str().unwrap();
+        assert!(
+            ["confirmed", "refuted", "no evidence found", "not refuted"].contains(&score),
+            "{score}"
+        );
+        if score == "confirmed" || score == "refuted" {
+            assert!(!s["evidence"].as_array().unwrap().is_empty());
+        }
+    }
+}

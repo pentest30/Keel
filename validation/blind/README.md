@@ -44,3 +44,33 @@ that nobody wrote into it.
   influenced. Pinned sources and the committed file make every step inspectable.
 - **Encodings are judgement calls.** In particular, W1/W2 approximate Wolverine's row
   deletion after an immediate send.
+
+## Results
+
+Predictions were committed in `567848a`. The search for evidence came afterwards; see
+`scores.json` for quotes and links.
+
+| Id | Score | Evidence |
+|---|---|---|
+| D1 | **confirmed** | [dapr/dapr#11267](https://github.com/dapr/dapr/issues/11267): a transaction that fails "after the outbox has published its internal message, for example on an etag mismatch or a `first-write` conflict" leaves state that "is then never written". The intent is rejected for redelivery, and "After a restart it is delivered again and the loop starts over." Dapr's docs describe the discard option as the way to "stop retrying to fetch the state". |
+| D2 | no evidence found | Same code path as D1, but no report of it. |
+| D3 | no evidence found | |
+| W1 | not refuted | The Wolverine outbox bugs found ([#6014](https://github.com/JasperFx/wolverine/issues/6014), [#5034](https://github.com/JasperFx/wolverine/issues/5034), [#2279](https://github.com/JasperFx/wolverine/issues/2279)) are implementation defects outside the modelled design. |
+| W2 | no evidence found | Wolverine treats ordering as a listener setting and does not claim the outbox preserves it. |
+
+**Reading the results:**
+
+- **One confirmed, none refuted.** One of four failure predictions is confirmed by an
+  independent report and none is refuted. The confirmed one is the most useful kind: it
+  needs no infrastructure failure, only a transaction that fails its own concurrency
+  check after the intent was published.
+- **"No evidence found" is not a refutation.** These failures need a lost
+  acknowledgement, a commit later than about 11 s, or a node failure between two
+  messages about one entity. Users would rarely notice or report them.
+- **Keel missed the bug in the same report.** Issue #11267 also reports a code bug:
+  the retry loop never stops, so the handler never reaches the reject/discard decision.
+  A design-level model cannot see that.
+- **D1's report predates the predictions.** It was opened on 2026-12-01, before the
+  predictions were recorded. It was not read until after they were committed, but this
+  cannot be shown from the repository alone. The commit history can only show that the
+  predictions were recorded before the scores.

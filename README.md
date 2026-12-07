@@ -238,7 +238,10 @@ That validation is partly circular, because the catalog was written with those f
 in mind. `validation/blind/` holds predictions for designs that were not in the catalog:
 Dapr's transactional outbox (two modes) and Wolverine's durable outbox. Each was encoded
 from the vendor's mechanism documentation and source only. The predictions were
-committed before any search for evidence, and are scored afterwards.
+committed before any search for evidence, and are scored afterwards. Of four failure predictions, one is confirmed by
+an independent report ([dapr/dapr#11267](https://github.com/dapr/dapr/issues/11267):
+intents of failed transactions are redelivered indefinitely), three have no evidence
+either way, and none is refuted.
 
 ## Results on the reference scenarios
 
