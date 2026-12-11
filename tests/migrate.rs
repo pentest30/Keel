@@ -2,7 +2,7 @@
 //! before it, and rejection of a given order at its first regressing step.
 
 use keel::catalog::{self, db_first_problem};
-use keel::migrate::{MigrationOutcome, migrate};
+use keel::migrate::{ALLOWED_AUTHORITY, MigrationOutcome, migrate};
 use keel::protocol::{Dedup, Protocol, Step, Worker};
 use keel::repair::Diff;
 use keel::spec::Authority;
@@ -142,6 +142,41 @@ fn a_degrading_target_is_reported_with_its_regression() {
     assert_eq!(r.outcome, MigrationOutcome::OnlyWithRegressions);
     assert_eq!(r.regressions, 1);
     assert_eq!(r.steps[0].breaks, vec!["INV-04".to_string()]);
+}
+
+#[test]
+fn an_authority_the_problem_forbids_counts_as_broken() {
+    // The database-first problem allows only the database as authority.
+    let p = db_first_problem();
+    let journal = proto("event-sourcing-journal-db-first");
+    let authority_step = |r: &keel::migrate::MigrationReport| {
+        r.steps
+            .iter()
+            .find(|s| matches!(s.edit, keel::repair::Edit::ChangeAuthority { .. }))
+            .expect("the authority changes")
+            .clone()
+    };
+
+    let r = migrate(&p, &proto("outbox"), &journal, "test", None).expect("valid");
+    assert_eq!(r.target.verdict, Verdict::Rejected);
+    assert_eq!(r.target.broken, vec![ALLOWED_AUTHORITY.to_string()]);
+    assert_eq!(r.outcome, MigrationOutcome::OnlyWithRegressions);
+    let switch = authority_step(&r);
+    assert!(switch.breaks.contains(&ALLOWED_AUTHORITY.to_string()));
+    assert_eq!(
+        switch.evidence.as_deref(),
+        Some("authority 'independent journal' is not allowed by the problem")
+    );
+
+    // Back to the allowed authority: the switch fixes it.
+    let back = migrate(&p, &journal, &proto("outbox"), "test", None).expect("valid");
+    assert!(back.start.broken.contains(&ALLOWED_AUTHORITY.to_string()));
+    assert_eq!(back.target.verdict, Verdict::Verified);
+    assert!(
+        authority_step(&back)
+            .fixes
+            .contains(&ALLOWED_AUTHORITY.to_string())
+    );
 }
 
 #[test]
