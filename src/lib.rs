@@ -9,6 +9,7 @@ pub mod control;
 pub mod engine;
 pub mod explore;
 pub mod liveness;
+pub mod migrate;
 pub mod model;
 pub mod pareto;
 pub mod protocol;

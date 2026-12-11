@@ -14,6 +14,10 @@ USAGE:
   keel repair (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
               [--slack <n>] [--json]
                                     Smallest changes that make an existing design admissible
+  keel migrate (--protocol <id> | --protocol-file <file.json>) [--to <id> | --to-file <file.json>]
+               [--scenario <name> | --problem <file.json>] [--order <n,n,...>] [--json]
+                                    Order the changes towards a target (by default the closest
+                                    repair) so that no step breaks what held before it
   keel show <candidate-id> [--scenario <name> | --problem <file.json>]
                                     Verify one synthesized candidate and print its evidence
   keel simulate [--scenario <name> | --problem <file.json>]
@@ -45,6 +49,7 @@ fn main() -> ExitCode {
         Some("synthesize") => synthesize(&args[1..]),
         Some("show") => show(&args[1..]),
         Some("repair") => repair(&args[1..]),
+        Some("migrate") => migrate(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -766,5 +771,134 @@ fn repair(args: &[String]) -> ExitCode {
         keel::repair::RepairOutcome::AlreadyVerified
         | keel::repair::RepairOutcome::VerifiedRepair => ExitCode::SUCCESS,
         _ => ExitCode::from(2),
+    }
+}
+
+/// A design given by catalog id (`--protocol`, `--to`) or by file (`--protocol-file`, `--to-file`).
+fn load_design(option: &str, value: &str) -> Result<keel::protocol::Protocol, String> {
+    if option.ends_with("-file") {
+        read_json::<keel::protocol::Protocol>(value, "protocol").and_then(|p| {
+            p.validate()
+                .map(|_| p)
+                .map_err(|e| format!("invalid protocol in {value}: {e}"))
+        })
+    } else {
+        catalog::get(value)
+            .ok_or_else(|| format!("unknown protocol '{value}' (see `keel catalog`)"))
+    }
+}
+
+fn migrate(args: &[String]) -> ExitCode {
+    use keel::migrate::MigrationOutcome;
+    use keel::repair::RepairOutcome;
+    let mut problem: Option<Problem> = None;
+    let mut from: Option<keel::protocol::Protocol> = None;
+    let mut to: Option<(keel::protocol::Protocol, String)> = None;
+    let mut order: Option<Vec<usize>> = None;
+    let mut json = false;
+    let fail = |msg: String| {
+        eprintln!("{msg}");
+        ExitCode::from(1)
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--json" {
+            json = true;
+            continue;
+        }
+        let Some(value) = it.next() else {
+            return fail(format!("{a} expects a value\n\n{USAGE}"));
+        };
+        match a.as_str() {
+            "--scenario" => match catalog::scenario(value) {
+                Some(p) => problem = Some(p),
+                None => {
+                    return fail(format!(
+                        "unknown scenario '{value}'; available: {}",
+                        catalog::SCENARIOS.join(", ")
+                    ));
+                }
+            },
+            "--problem" => match read_json::<Problem>(value, "problem") {
+                Ok(p) => problem = Some(p),
+                Err(e) => return fail(e),
+            },
+            "--protocol" | "--protocol-file" => match load_design(a, value) {
+                Ok(p) => from = Some(p),
+                Err(e) => return fail(e),
+            },
+            "--to" | "--to-file" => match load_design(a, value) {
+                Ok(p) => to = Some((p, format!("given with {a} {value}"))),
+                Err(e) => return fail(e),
+            },
+            "--order" => match value
+                .split(',')
+                .map(|x| x.trim().parse::<usize>())
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(o) => order = Some(o),
+                Err(_) => {
+                    return fail(format!(
+                        "--order expects change numbers such as 2,1,3, got '{value}'"
+                    ));
+                }
+            },
+            other => return fail(format!("unknown option '{other}'\n\n{USAGE}")),
+        }
+    }
+    let Some(from) = from else {
+        return fail(format!(
+            "migrate needs the current design: --protocol <id> or --protocol-file <file.json>\n\n{USAGE}"
+        ));
+    };
+    let problem = problem.unwrap_or_else(catalog::db_first_problem);
+    if let Err(errors) = problem.validate() {
+        return fail(format!("invalid problem:\n  - {}", errors.join("\n  - ")));
+    }
+    let (to, source) = match to {
+        Some(t) => t,
+        None => {
+            let r = keel::repair::repair(&problem, &from, 0);
+            if r.outcome == RepairOutcome::AlreadyVerified {
+                return fail(
+                    "the current design is verified: give the target with --to or --to-file".into(),
+                );
+            }
+            let (pool, kind) = if r.verified.is_empty() {
+                (&r.conditional, "conditional")
+            } else {
+                (&r.verified, "verified")
+            };
+            let Some(first) = pool.first() else {
+                return fail(
+                    "no admissible design in the repair search space: give the target with --to or --to-file".into(),
+                );
+            };
+            let tied = pool.iter().filter(|x| x.distance == first.distance).count();
+            (
+                first.report.protocol.clone(),
+                format!(
+                    "closest {kind} repair, {} change(s); {tied} at that distance, choose another with --to-file",
+                    first.distance
+                ),
+            )
+        }
+    };
+    let report = match keel::migrate::migrate(&problem, &from, &to, &source, order.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        print!("{}", keel::migrate::render_text(&report));
+    }
+    match report.outcome {
+        MigrationOutcome::NothingToMigrate
+        | MigrationOutcome::SafeOrder
+        | MigrationOutcome::GivenOrderSafe => ExitCode::SUCCESS,
+        MigrationOutcome::OnlyWithRegressions | MigrationOutcome::GivenOrderRejected => {
+            ExitCode::from(2)
+        }
     }
 }

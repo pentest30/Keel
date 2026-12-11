@@ -101,26 +101,210 @@ impl Edit {
 /// The changes that turn `from` into `to`, in reading order: authority, request path,
 /// background workers, consumer.
 pub fn edits(from: &Protocol, to: &Protocol) -> Vec<Edit> {
-    let mut out = Vec::new();
-    if from.authority != to.authority {
-        out.push(Edit::ChangeAuthority {
-            from: from.authority.label().into(),
-            to: to.authority.label().into(),
-        });
-    }
-    out.extend(step_edits(&from.steps, &to.steps));
-    out.extend(worker_edits(&from.workers, &to.workers));
-    if from.dedup != to.dedup {
-        out.push(Edit::ChangeDedup {
-            from: from.dedup,
-            to: to.dedup,
-        });
-    }
-    out
+    Diff::between(from, to).edits()
 }
 
-/// Minimal alignment of two request paths (Levenshtein, unit costs), with its edit script.
-fn step_edits(a: &[Step], b: &[Step]) -> Vec<Edit> {
+/// What one change switches between the two designs of a [`Diff`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Authority,
+    /// An aligned request-path column.
+    Step(usize),
+    /// A matched pair of background workers.
+    Worker(usize),
+    Dedup,
+}
+
+/// Aligned difference between two designs. Every element of either design appears once,
+/// unchanged or as one side of a change, and every change can be applied on its own: any
+/// subset of the changes gives a design between the two ([`Diff::apply`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diff {
+    from: Protocol,
+    to: Protocol,
+    /// Request path, aligned: (current step, target step); equal sides are unchanged.
+    steps: Vec<(Option<Step>, Option<Step>)>,
+    /// Background workers, matched: identical, same kind, removed or added.
+    workers: Vec<(Option<Worker>, Option<Worker>)>,
+    /// The changes, in reading order.
+    changes: Vec<(Part, Edit)>,
+}
+
+impl Diff {
+    pub fn between(from: &Protocol, to: &Protocol) -> Diff {
+        let steps = align_steps(&from.steps, &to.steps);
+        let workers = match_workers(&from.workers, &to.workers);
+        let mut changes = Vec::new();
+        if from.authority != to.authority {
+            changes.push((
+                Part::Authority,
+                Edit::ChangeAuthority {
+                    from: from.authority.label().into(),
+                    to: to.authority.label().into(),
+                },
+            ));
+        }
+        let (mut i, mut j) = (0, 0);
+        for (col, pair) in steps.iter().enumerate() {
+            let edit = match *pair {
+                (Some(a), Some(b)) if a == b => None,
+                (Some(a), Some(b)) => Some(Edit::ReplaceStep {
+                    position: i + 1,
+                    from: a.describe(),
+                    to: b.describe(),
+                }),
+                (Some(a), None) => Some(Edit::RemoveStep {
+                    position: i + 1,
+                    step: a.describe(),
+                }),
+                (None, Some(b)) => Some(Edit::InsertStep {
+                    position: j + 1,
+                    step: b.describe(),
+                }),
+                (None, None) => None,
+            };
+            i += usize::from(pair.0.is_some());
+            j += usize::from(pair.1.is_some());
+            if let Some(e) = edit {
+                changes.push((Part::Step(col), e));
+            }
+        }
+        // Worker changes first, then removals, then additions.
+        for (k, pair) in workers.iter().enumerate() {
+            if let (Some(a), Some(b)) = *pair
+                && a != b
+            {
+                changes.push((
+                    Part::Worker(k),
+                    Edit::ChangeWorker {
+                        from: a.describe(),
+                        to: b.describe(),
+                    },
+                ));
+            }
+        }
+        for (k, pair) in workers.iter().enumerate() {
+            if let (Some(a), None) = *pair {
+                changes.push((
+                    Part::Worker(k),
+                    Edit::RemoveWorker {
+                        worker: a.describe(),
+                    },
+                ));
+            }
+        }
+        for (k, pair) in workers.iter().enumerate() {
+            if let (None, Some(b)) = *pair {
+                changes.push((
+                    Part::Worker(k),
+                    Edit::AddWorker {
+                        worker: b.describe(),
+                    },
+                ));
+            }
+        }
+        if from.dedup != to.dedup {
+            changes.push((
+                Part::Dedup,
+                Edit::ChangeDedup {
+                    from: from.dedup,
+                    to: to.dedup,
+                },
+            ));
+        }
+        Diff {
+            from: from.clone(),
+            to: to.clone(),
+            steps,
+            workers,
+            changes,
+        }
+    }
+
+    /// Number of changes.
+    pub fn len(&self) -> usize {
+        self.changes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    /// The changes, in reading order.
+    pub fn edits(&self) -> Vec<Edit> {
+        self.changes.iter().map(|(_, e)| e.clone()).collect()
+    }
+
+    /// The design with exactly the changes flagged in `applied` (one flag per change, in
+    /// reading order). No change gives the current design, all of them the target.
+    pub fn apply(&self, applied: &[bool]) -> Protocol {
+        assert_eq!(applied.len(), self.changes.len(), "one flag per change");
+        let count = applied.iter().filter(|a| **a).count();
+        if count == 0 {
+            return self.from.clone();
+        }
+        if count == applied.len() {
+            return self.to.clone();
+        }
+        let on = |part: Part| {
+            self.changes
+                .iter()
+                .zip(applied)
+                .any(|((p, _), a)| *p == part && *a)
+        };
+        let pick = |pair: (Option<Step>, Option<Step>), part: Part| {
+            if pair.0 == pair.1 || !on(part) {
+                pair.0
+            } else {
+                pair.1
+            }
+        };
+        let steps = self
+            .steps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, pair)| pick(*pair, Part::Step(i)))
+            .collect();
+        let workers = self
+            .workers
+            .iter()
+            .enumerate()
+            .filter_map(
+                |(k, &(a, b))| {
+                    if a == b || !on(Part::Worker(k)) { a } else { b }
+                },
+            )
+            .collect();
+        let tag = applied
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a)
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join("+");
+        Protocol {
+            id: format!("{}+{tag}", self.from.id),
+            name: format!("{} with change(s) {tag}", self.from.name),
+            pattern: None,
+            authority: if on(Part::Authority) {
+                self.to.authority
+            } else {
+                self.from.authority
+            },
+            steps,
+            workers,
+            dedup: if on(Part::Dedup) {
+                self.to.dedup
+            } else {
+                self.from.dedup
+            },
+            description: String::new(),
+        }
+    }
+}
+
+/// Minimal alignment of two request paths (Levenshtein, unit costs), as columns.
+fn align_steps(a: &[Step], b: &[Step]) -> Vec<(Option<Step>, Option<Step>)> {
     let (n, m) = (a.len(), b.len());
     let mut d = vec![vec![0usize; m + 1]; n + 1];
     for (i, row) in d.iter_mut().enumerate() {
@@ -138,74 +322,57 @@ fn step_edits(a: &[Step], b: &[Step]) -> Vec<Edit> {
     // Backtrace. Among equally short scripts, keep identical steps aligned, then prefer
     // removals and insertions to replacements: "insert STAGE, remove PUBLISH" reads better
     // than two replacements that shift every step.
-    let mut out = Vec::new();
+    let mut cols = Vec::new();
     let (mut i, mut j) = (n, m);
     while i > 0 || j > 0 {
         let diagonal = i > 0 && j > 0;
         if diagonal && a[i - 1] == b[j - 1] && d[i][j] == d[i - 1][j - 1] {
+            cols.push((Some(a[i - 1]), Some(b[j - 1])));
             i -= 1;
             j -= 1;
         } else if i > 0 && d[i][j] == d[i - 1][j] + 1 {
-            out.push(Edit::RemoveStep {
-                position: i,
-                step: a[i - 1].describe(),
-            });
+            cols.push((Some(a[i - 1]), None));
             i -= 1;
         } else if j > 0 && d[i][j] == d[i][j - 1] + 1 {
-            out.push(Edit::InsertStep {
-                position: j,
-                step: b[j - 1].describe(),
-            });
+            cols.push((None, Some(b[j - 1])));
             j -= 1;
         } else {
-            out.push(Edit::ReplaceStep {
-                position: i,
-                from: a[i - 1].describe(),
-                to: b[j - 1].describe(),
-            });
+            cols.push((Some(a[i - 1]), Some(b[j - 1])));
             i -= 1;
             j -= 1;
         }
     }
-    out.reverse();
-    out
+    cols.reverse();
+    cols
 }
 
-/// Workers are a set: identical ones match first, then workers of the same kind count as
-/// one change, the rest as additions or removals.
-fn worker_edits(a: &[Worker], b: &[Worker]) -> Vec<Edit> {
-    let mut open: Vec<Option<&Worker>> = b.iter().map(Some).collect();
-    let mut rest = Vec::new();
-    for w in a {
-        match open.iter_mut().find(|s| **s == Some(w)) {
-            Some(slot) => *slot = None,
-            None => rest.push(w),
+/// Workers are a set: identical ones match first, then workers of the same kind, the
+/// rest are removals or additions. Pairs follow the current design's order, additions last.
+fn match_workers(a: &[Worker], b: &[Worker]) -> Vec<(Option<Worker>, Option<Worker>)> {
+    let mut open: Vec<Option<Worker>> = b.iter().copied().map(Some).collect();
+    let mut partner: Vec<Option<Worker>> = vec![None; a.len()];
+    for (w, slot) in a.iter().zip(partner.iter_mut()) {
+        if let Some(o) = open.iter_mut().find(|o| **o == Some(*w)) {
+            *slot = o.take();
         }
     }
-    let mut out = Vec::new();
-    let mut removed = Vec::new();
-    for w in rest {
-        let same_kind = open
+    for (w, slot) in a.iter().zip(partner.iter_mut()) {
+        if slot.is_some() {
+            continue;
+        }
+        if let Some(o) = open
             .iter_mut()
-            .find(|s| matches!(s, Some(x) if discriminant(*x) == discriminant(w)));
-        match same_kind {
-            Some(slot) => {
-                out.push(Edit::ChangeWorker {
-                    from: w.describe(),
-                    to: slot.expect("matched").describe(),
-                });
-                *slot = None;
-            }
-            None => removed.push(w),
+            .find(|o| matches!(o, Some(x) if discriminant(x) == discriminant(w)))
+        {
+            *slot = o.take();
         }
     }
-    out.extend(removed.into_iter().map(|w| Edit::RemoveWorker {
-        worker: w.describe(),
-    }));
-    out.extend(open.into_iter().flatten().map(|w| Edit::AddWorker {
-        worker: w.describe(),
-    }));
-    out
+    a.iter()
+        .copied()
+        .map(Some)
+        .zip(partner)
+        .chain(open.into_iter().flatten().map(|w| (None, Some(w))))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
