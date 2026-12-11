@@ -11,6 +11,9 @@ USAGE:
              [--json] [--no-traces] [--assumptions]
   keel synthesize [--scenario <name> | --problem <file.json>] [--max-steps <n>]
                 [--json] [--traces] [--assumptions] [--all]
+  keel repair (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
+              [--slack <n>] [--json]
+                                    Smallest changes that make an existing design admissible
   keel show <candidate-id> [--scenario <name> | --problem <file.json>]
                                     Verify one synthesized candidate and print its evidence
   keel simulate [--scenario <name> | --problem <file.json>]
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         Some("verify") => verify(&args[1..]),
         Some("synthesize") => synthesize(&args[1..]),
         Some("show") => show(&args[1..]),
+        Some("repair") => repair(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -672,5 +676,95 @@ fn reproduce(args: &[String]) -> ExitCode {
             }
             ExitCode::from(1)
         }
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &str, what: &str) -> Result<T, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("invalid {what} JSON in {path}: {e}"))
+}
+
+fn repair(args: &[String]) -> ExitCode {
+    let mut problem: Option<Problem> = None;
+    let mut current: Option<keel::protocol::Protocol> = None;
+    let mut slack = 0usize;
+    let mut json = false;
+    let mut it = args.iter();
+    let fail = |msg: String| {
+        eprintln!("{msg}");
+        ExitCode::from(1)
+    };
+    while let Some(a) = it.next() {
+        let value = it.clone().next().map(String::as_str).unwrap_or("");
+        match a.as_str() {
+            "--scenario" => {
+                it.next();
+                match catalog::scenario(value) {
+                    Some(p) => problem = Some(p),
+                    None => {
+                        return fail(format!(
+                            "unknown scenario '{value}'; available: {}",
+                            catalog::SCENARIOS.join(", ")
+                        ));
+                    }
+                }
+            }
+            "--problem" => {
+                it.next();
+                match read_json::<Problem>(value, "problem") {
+                    Ok(p) => problem = Some(p),
+                    Err(e) => return fail(e),
+                }
+            }
+            "--protocol" => {
+                it.next();
+                match catalog::get(value) {
+                    Some(p) => current = Some(p),
+                    None => {
+                        return fail(format!("unknown protocol '{value}' (see `keel catalog`)"));
+                    }
+                }
+            }
+            "--protocol-file" => {
+                it.next();
+                match read_json::<keel::protocol::Protocol>(value, "protocol").and_then(|p| {
+                    p.validate()
+                        .map(|_| p)
+                        .map_err(|e| format!("invalid protocol in {value}: {e}"))
+                }) {
+                    Ok(p) => current = Some(p),
+                    Err(e) => return fail(e),
+                }
+            }
+            "--slack" => {
+                it.next();
+                match value.parse() {
+                    Ok(n) => slack = n,
+                    Err(_) => return fail(format!("--slack expects a number, got '{value}'")),
+                }
+            }
+            "--json" => json = true,
+            other => return fail(format!("unknown option '{other}'\n\n{USAGE}")),
+        }
+    }
+    let Some(current) = current else {
+        return fail(format!(
+            "repair needs the current design: --protocol <id> or --protocol-file <file.json>\n\n{USAGE}"
+        ));
+    };
+    let problem = problem.unwrap_or_else(catalog::db_first_problem);
+    if let Err(errors) = problem.validate() {
+        return fail(format!("invalid problem:\n  - {}", errors.join("\n  - ")));
+    }
+    let report = keel::repair::repair(&problem, &current, slack);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        print!("{}", keel::repair::render_text(&report));
+    }
+    match report.outcome {
+        keel::repair::RepairOutcome::AlreadyVerified
+        | keel::repair::RepairOutcome::VerifiedRepair => ExitCode::SUCCESS,
+        _ => ExitCode::from(2),
     }
 }

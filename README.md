@@ -330,6 +330,39 @@ already contains a known exact set is skipped; this is sound, since it can never
 smaller relaxation. The rest are fully verified within a budget. Each relaxation is
 exact for its cited example, and the report says when the budget cut the analysis short.
 
+## Repair (prototype)
+
+Synthesis gives the smallest designs that satisfy a problem. A team with running code
+asks something else: what is the smallest change to *its* design that does? `keel repair`
+verifies the current design, enumerates the synthesis space (same pruning, same capability
+admission), verifies every candidate and ranks the admissible ones by edit distance from
+the current design. Distance only orders the results; every verdict comes from the
+verifier, and the closest repairs are re-verified with the full check.
+
+```bash
+cargo run --release -- repair --protocol outbox-unsafe-cleanup          # db-first scenario
+cargo run --release -- repair --problem p.json --protocol-file current.json --slack 1 --json
+```
+
+One change is counted per inserted, removed or replaced request-path step (aligned), per
+added, removed or changed background worker (matched by kind), and for a change of
+deduplication or authority. Verified and conditional repairs are listed separately, each
+from its smallest distance (plus `--slack`). Exit code: 0 if the design is verified or a
+verified repair exists, 2 otherwise.
+
+The two answers differ in practice. For scheduled jobs whose worker runs an external
+program and then marks the job done (a crash in between runs it again), the current design
+is `DB_COMMIT[check+effect+outbox] | RELAY(outbox) | dedup=None`, rejected on INV-04.
+Synthesis proposes `DB_COMMIT[effect+outbox]` with atomic deduplication: two changes, one
+of which removes a harmless in-transaction check. Repair proposes one change: record the
+operation id with its effect, atomically (conditional on that capability). For a direct
+dual write, the closest repairs keep the direct publish and add a recovery path (outbox and
+relay, CDC, or staging) rather than removing it: the migration path teams actually take.
+
+Limits: the search is the synthesis space (request paths of up to `max_steps`, extended to
+the current design's length up to 4 steps); all changes weigh the same, so a change of
+authority counts as much as a flag; costs come from `keel simulate`, not from repair.
+
 ## Simulation and comparison (M4)
 
 **What is simulated.** The simulator runs each *minimal verified* design from synthesis,
@@ -737,8 +770,10 @@ src/reconstruction.rs  Reconstruction ambiguity check
 src/synthesis.rs       Name-free enumeration, pruning rules, structural reduction order
 src/engine.rs          Synthesis run: parallel screening, duplicates, minimal designs, conflicts
 src/recognize.rs       Structural pattern signatures (labels only, applied after verification)
+src/repair.rs          Smallest changes from a current design to an admissible one (edit distance)
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
+tests/repair.rs        Edit scripts, closest verified/conditional repairs, repair vs minimal synthesis
 tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
 tests/aggregates.rs    Aggregate groups explored separately agree with the whole model
 validation/            Cases checked against vendor documentation (cases.json, README.md)
