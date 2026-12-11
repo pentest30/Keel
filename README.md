@@ -363,6 +363,45 @@ Limits: the search is the synthesis space (request paths of up to `max_steps`, e
 the current design's length up to 4 steps); all changes weigh the same, so a change of
 authority counts as much as a flag; costs come from `keel simulate`, not from repair.
 
+## Migration (prototype)
+
+A migration is deployed one change at a time, and every intermediate design runs for a
+while: checking only the target is not enough. `keel migrate` takes the changes between
+the current design and a target (by default the closest repair), verifies the design for
+every combination of them (2^n designs for n changes, at most 10) and searches the orders
+of the changes for one in which no step breaks a property that held before it. A property
+holds when it is VERIFIED or CONDITIONAL; a capability declared unavailable counts as broken.
+
+```bash
+cargo run --release -- migrate --protocol outbox --to cdc-reconstruction
+cargo run --release -- migrate --protocol outbox --to cdc-reconstruction --order 2,4,1,3,5
+cargo run --release -- migrate --problem p.json --protocol-file current.json   # target: closest repair
+```
+
+Ties between safe orders go to the one that fixes earliest, then to the one that adds
+before it replaces and replaces before it removes (expand, switch, contract), then to the
+lowest change numbers. `--order` checks a given plan instead and rejects it at its first
+regressing step, with the property it breaks, the verifier's reason and a safe order when
+one exists. Exit code: 0 for a safe order (found or given), 2 when every order, or the
+given one, breaks something, 1 on input errors.
+
+From an outbox to CDC (five changes, 32 designs), Keel finds the order teams use by
+experience: add the history relay and expiry, switch the commit from outbox to history,
+then remove the outbox relay and cleanup. Switching the commit first, or removing the
+outbox relay first, leaves events unpublished (LIV-01, LIV-03): a plan that starts by
+removing the relay is rejected at step 1. From a direct dual write to an outbox, the
+direct publish is removed last, once the relay runs.
+
+Limits:
+- Every intermediate design is verified on its own, as if deployed on an empty system.
+  The switch itself is not modeled: records written by one design and still pending when
+  the next takes over (outbox rows when their relay is removed) must be drained, and the
+  expand-switch-contract preference keeps old mechanisms in place as long as possible.
+- Properties are true or false: from a design that already loses events on a crash, a
+  step that loses every event is not a regression. `keel simulate` measures how much.
+- A change of a request-path step is one change: switching a commit from outbox to
+  history cannot pass through a commit that writes both.
+
 ## Simulation and comparison (M4)
 
 **What is simulated.** The simulator runs each *minimal verified* design from synthesis,
@@ -771,9 +810,11 @@ src/synthesis.rs       Name-free enumeration, pruning rules, structural reductio
 src/engine.rs          Synthesis run: parallel screening, duplicates, minimal designs, conflicts
 src/recognize.rs       Structural pattern signatures (labels only, applied after verification)
 src/repair.rs          Smallest changes from a current design to an admissible one (edit distance)
+src/migrate.rs         Orders of those changes in which no intermediate design regresses
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
 tests/repair.rs        Edit scripts, closest verified/conditional repairs, repair vs minimal synthesis
+tests/migrate.rs       Safe orders (outbox to CDC, dual write to outbox), rejected plans, regressions
 tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
 tests/aggregates.rs    Aggregate groups explored separately agree with the whole model
 validation/            Cases checked against vendor documentation (cases.json, README.md)
