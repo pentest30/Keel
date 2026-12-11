@@ -136,6 +136,31 @@ fn scheduled_jobs_hinge_on_consumer_dedup_and_lost_acks() {
             "failures.max_crashes"
         ]
     );
+    // Every verdict other than VERIFIED comes with its reasons.
+    assert!(
+        r.combinations
+            .iter()
+            .all(|c| c.verdict == Verdict::Verified || !c.reasons.is_empty())
+    );
+}
+
+#[test]
+fn a_forbidden_authority_is_the_reason_whatever_the_answers() {
+    let problem = catalog::scenario("broker-only-db-first").expect("scenario");
+    let r = unknowns(
+        &problem,
+        &catalog::get("outbox").unwrap(),
+        &[Fact::LostAcks],
+    )
+    .expect("valid");
+    assert_eq!(r.outcome, UnknownsOutcome::NeverVerified);
+    let (verdict, reasons) = leaf(&r.decision);
+    assert_eq!(verdict, Verdict::Rejected);
+    assert!(
+        reasons.contains(&"authority 'database' not allowed".to_string()),
+        "{reasons:?}"
+    );
+    assert!(r.combinations.iter().all(|c| !c.reasons.is_empty()));
 }
 
 #[test]
