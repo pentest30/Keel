@@ -239,25 +239,37 @@ pub struct UnknownsReport {
     pub outcome: UnknownsOutcome,
 }
 
-fn reasons(r: &CandidateReport) -> Vec<String> {
-    let mut out: Vec<String> = r
-        .properties
-        .iter()
-        .filter(|p| p.verdict == Verdict::Rejected)
-        .map(|p| p.id.code().to_string())
-        .collect();
-    out.extend(
-        r.capabilities
-            .iter()
-            .filter(|c| c.declared == Tri::No)
-            .map(|c| format!("{} unavailable", c.capability.label())),
-    );
+/// Short reasons for a verdict, from the same sources as the verifier's: an authority
+/// the problem forbids, broken properties, unavailable or unknown capabilities,
+/// inconclusive properties. A verdict none of them explains keeps the verifier's reasons.
+fn reasons(p: &Problem, r: &CandidateReport) -> Vec<String> {
+    let mut out = Vec::new();
+    if !p.allowed_authorities.contains(&r.protocol.authority) {
+        out.push(format!(
+            "authority '{}' not allowed",
+            r.protocol.authority.label()
+        ));
+    }
     out.extend(
         r.properties
             .iter()
-            .filter(|p| matches!(p.verdict, Verdict::Inconclusive))
-            .map(|p| format!("{} inconclusive", p.id.code())),
+            .filter(|x| x.verdict == Verdict::Rejected)
+            .map(|x| x.id.code().to_string()),
     );
+    out.extend(r.capabilities.iter().filter_map(|c| match c.declared {
+        Tri::No => Some(format!("{} unavailable", c.capability.label())),
+        Tri::Unknown => Some(format!("{} unknown", c.capability.label())),
+        Tri::Yes => None,
+    }));
+    out.extend(
+        r.properties
+            .iter()
+            .filter(|x| x.verdict == Verdict::Inconclusive)
+            .map(|x| format!("{} inconclusive", x.id.code())),
+    );
+    if out.is_empty() && r.verdict != Verdict::Verified {
+        out.clone_from(&r.reasons);
+    }
     out
 }
 
@@ -439,11 +451,11 @@ pub fn unknowns(p: &Problem, design: &Protocol, asked: &[Fact]) -> Result<Unknow
     let reports = verify_cases(&cases);
     let combos: Vec<Combination> = answers
         .into_iter()
-        .zip(&reports)
-        .map(|(answers, r)| Combination {
+        .zip(cases.iter().zip(&reports))
+        .map(|(answers, ((q, _), r))| Combination {
             answers,
             verdict: r.verdict,
-            reasons: reasons(r),
+            reasons: reasons(q, r),
         })
         .collect();
 
