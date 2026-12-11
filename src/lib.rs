@@ -14,6 +14,7 @@ pub mod pareto;
 pub mod protocol;
 pub mod recognize;
 pub mod reconstruction;
+pub mod repair;
 pub mod report;
 pub mod server;
 pub mod sim;
