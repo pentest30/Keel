@@ -1,0 +1,210 @@
+//! Unknowns: which facts nobody knows yet decide the verdict.
+
+use keel::catalog::{self, db_first_problem};
+use keel::protocol::{Dedup, Protocol, Step, Worker};
+use keel::spec::{Authority, Capability, Problem};
+use keel::unknowns::{Decision, Fact, UnknownsOutcome, unknowns};
+use keel::verify::Verdict;
+
+/// Scheduled jobs: the job row is committed in the database, a worker runs an external
+/// program and then marks the job done. Atomic deduplication is not known to be available.
+fn scheduled_jobs_problem() -> Problem {
+    serde_json::from_str(
+        r#"{
+          "schema": "keel.problem/0.1",
+          "name": "Scheduled jobs run by an external program",
+          "allowed_authorities": ["database"],
+          "capabilities": {
+            "atomic_local_transaction": "yes", "durable_broker_log": "no",
+            "conditional_append": "no", "durable_staging": "no",
+            "committed_change_history": "no", "atomic_deduplication": "unknown"
+          },
+          "requirements": {
+            "db_first_visibility": true, "at_most_once_effect": true,
+            "eventual_publication": true, "eventual_materialization": true,
+            "eventual_consumer_effect": true
+          },
+          "domain": { "stock": 2, "quantities": [1, 1], "keys": [0, 1] },
+          "failures": { "max_crashes": 2, "client_retries": true, "lost_acks": true,
+                        "db_rollback": true, "broker_unavailable": false },
+          "limits": { "max_states": 500000 }
+        }"#,
+    )
+    .expect("valid problem")
+}
+
+fn job_runner(dedup: Dedup) -> Protocol {
+    Protocol {
+        id: "job-runner".into(),
+        name: "job row committed, worker runs the program then marks the job".into(),
+        pattern: None,
+        authority: Authority::Database,
+        steps: vec![Step::DbCommit {
+            check: true,
+            effect: true,
+            outbox: true,
+            history: false,
+        }],
+        workers: vec![Worker::OutboxRelay {
+            ordered: false,
+            positional: false,
+        }],
+        dedup,
+        description: String::new(),
+    }
+}
+
+fn leaf(d: &Decision) -> (Verdict, Vec<String>) {
+    match d {
+        Decision::Verdict {
+            verdict, reasons, ..
+        } => (*verdict, reasons.clone()),
+        Decision::Ask { question, .. } => panic!("expected a verdict, got question {question}"),
+    }
+}
+
+fn ask(d: &Decision) -> (usize, &[Decision]) {
+    match d {
+        Decision::Ask { question, branches } => (*question, branches),
+        Decision::Verdict { verdict, .. } => panic!("expected a question, got {verdict:?}"),
+    }
+}
+
+#[test]
+fn facts_are_named_as_in_the_problem_json() {
+    for name in [
+        "design.dedup",
+        "failures.lost_acks",
+        "failures.max_crashes",
+        "capability.atomic_deduplication",
+    ] {
+        assert_eq!(Fact::parse(name).expect(name).id(), name);
+    }
+    assert_eq!(
+        Fact::parse("capability.atomic_deduplication").unwrap(),
+        Fact::Capability(Capability::AtomicDeduplication)
+    );
+    for bad in ["failures.nope", "capability.nope", "dedup"] {
+        assert!(Fact::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn scheduled_jobs_hinge_on_consumer_dedup_and_lost_acks() {
+    let asked = [
+        Fact::Dedup,
+        Fact::LostAcks,
+        Fact::ClientRetries,
+        Fact::DbRollback,
+        Fact::MaxCrashes,
+    ];
+    let r = unknowns(&scheduled_jobs_problem(), &job_runner(Dedup::None), &asked).expect("valid");
+    assert_eq!(r.outcome, UnknownsOutcome::DependsOnAnswers);
+    assert_eq!(r.combinations.len(), 64);
+    // The unknown capability is asked too, because dedup needs it.
+    let cap = &r.questions[5];
+    assert_eq!(cap.fact, "capability.atomic_deduplication");
+    assert!(cap.automatic);
+
+    // Dedup first; without it, the verdict hinges on lost acknowledgements.
+    let (first, by_dedup) = ask(&r.decision);
+    assert_eq!(r.questions[first].fact, "design.dedup");
+    let (second, by_ack) = ask(&by_dedup[0]);
+    assert_eq!(r.questions[second].fact, "failures.lost_acks");
+    assert_eq!(leaf(&by_ack[0]).0, Verdict::Verified);
+    assert_eq!(
+        leaf(&by_ack[1]),
+        (Verdict::Rejected, vec!["INV-04".to_string()])
+    );
+    // With dedup, only the capability matters.
+    let (third, by_cap) = ask(&by_dedup[1]);
+    assert_eq!(third, 5);
+    assert_eq!(leaf(&by_cap[0]).0, Verdict::Verified);
+    assert_eq!(leaf(&by_cap[1]).0, Verdict::Rejected);
+
+    let idle: Vec<&str> = r
+        .questions
+        .iter()
+        .filter(|q| q.flips == 0)
+        .map(|q| q.fact.as_str())
+        .collect();
+    assert_eq!(
+        idle,
+        vec![
+            "failures.client_retries",
+            "failures.db_rollback",
+            "failures.max_crashes"
+        ]
+    );
+}
+
+#[test]
+fn a_robust_design_is_verified_whatever_the_answers() {
+    let asked = [
+        Fact::LostAcks,
+        Fact::ClientRetries,
+        Fact::DbRollback,
+        Fact::MaxCrashes,
+    ];
+    let r = unknowns(
+        &db_first_problem(),
+        &catalog::get("outbox").unwrap(),
+        &asked,
+    )
+    .expect("valid");
+    assert_eq!(r.outcome, UnknownsOutcome::AlwaysVerified);
+    match &r.decision {
+        Decision::Verdict {
+            verdict,
+            combinations,
+            ..
+        } => {
+            assert_eq!(*verdict, Verdict::Verified);
+            assert_eq!(*combinations, 16);
+        }
+        other => panic!("no question should be needed, got {other:?}"),
+    }
+    assert!(r.questions.iter().all(|q| q.flips == 0));
+}
+
+#[test]
+fn unknown_capabilities_are_asked_without_being_listed() {
+    let r = unknowns(&scheduled_jobs_problem(), &job_runner(Dedup::Atomic), &[]).expect("valid");
+    assert_eq!(r.questions.len(), 1);
+    assert!(r.questions[0].automatic);
+    let (q, branches) = ask(&r.decision);
+    assert_eq!(q, 0);
+    assert_eq!(leaf(&branches[0]).0, Verdict::Verified);
+    assert_eq!(leaf(&branches[1]).0, Verdict::Rejected);
+}
+
+#[test]
+fn nothing_unknown_is_an_input_error() {
+    let err = unknowns(&db_first_problem(), &catalog::get("outbox").unwrap(), &[]).unwrap_err();
+    assert!(err.contains("nothing is unknown"), "{err}");
+}
+
+#[test]
+fn too_many_combinations_are_refused_before_any_verification() {
+    let asked: Vec<Fact> = [
+        "design.dedup",
+        "failures.max_crashes",
+        "failures.client_retries",
+        "failures.lost_acks",
+        "failures.db_rollback",
+        "failures.broker_unavailable",
+        "failures.journal_unavailable",
+        "failures.dedup_expiry",
+        "failures.append_dedup_window",
+    ]
+    .iter()
+    .map(|f| Fact::parse(f).unwrap())
+    .collect();
+    let err = unknowns(
+        &db_first_problem(),
+        &catalog::get("outbox").unwrap(),
+        &asked,
+    )
+    .unwrap_err();
+    assert!(err.contains("512 combinations"), "{err}");
+}

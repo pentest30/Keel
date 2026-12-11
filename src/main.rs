@@ -14,6 +14,11 @@ USAGE:
   keel repair (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
               [--slack <n>] [--json]
                                     Smallest changes that make an existing design admissible
+  keel unknowns (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
+                [--unknown <fact>]... [--json]
+                                    Which unknown facts decide the verdict: shortest tree of
+                                    questions, and the ones not worth asking. Facts:
+                                    design.dedup, failures.<name>, capability.<name>
   keel show <candidate-id> [--scenario <name> | --problem <file.json>]
                                     Verify one synthesized candidate and print its evidence
   keel simulate [--scenario <name> | --problem <file.json>]
@@ -45,6 +50,7 @@ fn main() -> ExitCode {
         Some("synthesize") => synthesize(&args[1..]),
         Some("show") => show(&args[1..]),
         Some("repair") => repair(&args[1..]),
+        Some("unknowns") => unknowns(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -766,5 +772,83 @@ fn repair(args: &[String]) -> ExitCode {
         keel::repair::RepairOutcome::AlreadyVerified
         | keel::repair::RepairOutcome::VerifiedRepair => ExitCode::SUCCESS,
         _ => ExitCode::from(2),
+    }
+}
+
+fn unknowns(args: &[String]) -> ExitCode {
+    use keel::unknowns::{Fact, UnknownsOutcome};
+    let mut problem: Option<Problem> = None;
+    let mut design: Option<keel::protocol::Protocol> = None;
+    let mut facts: Vec<Fact> = Vec::new();
+    let mut json = false;
+    let fail = |msg: String| {
+        eprintln!("{msg}");
+        ExitCode::from(1)
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--json" {
+            json = true;
+            continue;
+        }
+        let Some(value) = it.next() else {
+            return fail(format!("{a} expects a value\n\n{USAGE}"));
+        };
+        match a.as_str() {
+            "--scenario" => match catalog::scenario(value) {
+                Some(p) => problem = Some(p),
+                None => {
+                    return fail(format!(
+                        "unknown scenario '{value}'; available: {}",
+                        catalog::SCENARIOS.join(", ")
+                    ));
+                }
+            },
+            "--problem" => match read_json::<Problem>(value, "problem") {
+                Ok(p) => problem = Some(p),
+                Err(e) => return fail(e),
+            },
+            "--protocol" => match catalog::get(value) {
+                Some(p) => design = Some(p),
+                None => return fail(format!("unknown protocol '{value}' (see `keel catalog`)")),
+            },
+            "--protocol-file" => match read_json::<keel::protocol::Protocol>(value, "protocol")
+                .and_then(|p| {
+                    p.validate()
+                        .map(|_| p)
+                        .map_err(|e| format!("invalid protocol in {value}: {e}"))
+                }) {
+                Ok(p) => design = Some(p),
+                Err(e) => return fail(e),
+            },
+            "--unknown" => match Fact::parse(value) {
+                Ok(f) => facts.push(f),
+                Err(e) => return fail(e),
+            },
+            other => return fail(format!("unknown option '{other}'\n\n{USAGE}")),
+        }
+    }
+    let Some(design) = design else {
+        return fail(format!(
+            "unknowns needs the design: --protocol <id> or --protocol-file <file.json>\n\n{USAGE}"
+        ));
+    };
+    let problem = problem.unwrap_or_else(catalog::db_first_problem);
+    if let Err(errors) = problem.validate() {
+        return fail(format!("invalid problem:\n  - {}", errors.join("\n  - ")));
+    }
+    let report = match keel::unknowns::unknowns(&problem, &design, &facts) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        print!("{}", keel::unknowns::render_text(&report));
+    }
+    if report.outcome == UnknownsOutcome::AlwaysVerified {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
     }
 }
