@@ -20,6 +20,7 @@ pub mod server;
 pub mod sim;
 pub mod spec;
 pub mod synthesis;
+pub mod unknowns;
 pub mod verify;
 
 /// Engine and model version: results are reproducible for identical inputs and version.

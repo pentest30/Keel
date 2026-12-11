@@ -363,6 +363,38 @@ Limits: the search is the synthesis space (request paths of up to `max_steps`, e
 the current design's length up to 4 steps); all changes weigh the same, so a change of
 authority counts as much as a flag; costs come from `keel simulate`, not from repair.
 
+## Unknowns (prototype)
+
+A model of a running system mixes facts that were checked with facts nobody knows yet:
+does the consumer deduplicate, can an acknowledgement be lost, is a capability available.
+Keel never invents an answer, and CONDITIONAL alone does not say which answers matter.
+`keel unknowns` verifies the design under every combination of answers and prints the
+shortest tree of questions that settles the verdict, plus the questions that never change
+it, so nobody needs to ask them.
+
+```bash
+cargo run --release -- unknowns --problem p.json --protocol-file current.json \
+    --unknown design.dedup --unknown failures.lost_acks --unknown failures.max_crashes
+```
+
+Facts are named as in the JSON: `design.dedup`, `failures.<name>` (every failure flag and
+`failures.max_crashes`, whose "yes" is the declared bound) and `capability.<name>`.
+Capabilities the problem declares unknown are asked automatically when the design needs
+them under some answer. Every combination is verified (at most 256); the tree has the
+fewest leaves, then the least depth, and splits on verdicts, each leaf listing its
+reasons. Exit code: 0 if the design is verified whatever the answers, 2 otherwise.
+
+For scheduled jobs whose worker runs an external program and then marks the job done,
+six unknowns give 64 combinations. Two questions decide: does the program record the job
+id with its effect (if not, the verdict hinges on whether an acknowledgement can be lost:
+at-most-once fails, INV-04), and is atomic deduplication available. Client retries,
+rollbacks and crashes of the request path never change the verdict. The same four failure
+flags leave a transactional outbox with atomic dedup verified in all 16 combinations.
+
+Limits: answers are independent yes/no values; facts that constrain each other are not
+expressed. Only the consumer's deduplication is a design fact for now; other elements
+(a worker, a step flag) are not yet questions.
+
 ## Simulation and comparison (M4)
 
 **What is simulated.** The simulator runs each *minimal verified* design from synthesis,
@@ -771,9 +803,11 @@ src/synthesis.rs       Name-free enumeration, pruning rules, structural reductio
 src/engine.rs          Synthesis run: parallel screening, duplicates, minimal designs, conflicts
 src/recognize.rs       Structural pattern signatures (labels only, applied after verification)
 src/repair.rs          Smallest changes from a current design to an admissible one (edit distance)
+src/unknowns.rs        Which unknown facts decide the verdict (shortest decision tree)
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
 tests/repair.rs        Edit scripts, closest verified/conditional repairs, repair vs minimal synthesis
+tests/unknowns.rs      Decisive and idle unknowns, automatic capability questions, limits
 tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
 tests/aggregates.rs    Aggregate groups explored separately agree with the whole model
 validation/            Cases checked against vendor documentation (cases.json, README.md)
