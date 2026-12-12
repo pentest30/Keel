@@ -28,8 +28,9 @@
 //! events only on a crash both violate eventual publication.
 
 use crate::ENGINE_VERSION;
+use crate::control::Control;
 use crate::protocol::Protocol;
-use crate::repair::{Diff, Edit};
+use crate::repair::{Diff, Edit, RepairOutcome, repair_ctl};
 use crate::spec::{Problem, Tri};
 use crate::verify::{CandidateReport, Verdict, verify};
 use serde::Serialize;
@@ -118,6 +119,11 @@ struct Status {
     checked: BTreeSet<String>,
 }
 
+/// What the verification of a migration leaves out.
+pub const SCOPE: &str = "each intermediate design is verified on its own, as if deployed on an \
+                         empty system; records still pending at a switch (e.g. outbox rows when \
+                         their relay is removed) are not modeled.";
+
 /// The constraint a design breaks when the problem does not allow its authority.
 pub const ALLOWED_AUTHORITY: &str = "allowed authority";
 
@@ -200,6 +206,35 @@ fn verify_all(p: &Problem, designs: &[Protocol]) -> Vec<CandidateReport> {
     out.into_iter()
         .map(|r| r.expect("every design verified"))
         .collect()
+}
+
+/// The default target of a migration: the closest verified repair of `from`, or else the
+/// closest conditional one, with how it was chosen.
+pub fn closest_repair(
+    p: &Problem,
+    from: &Protocol,
+    ctl: &Control,
+) -> Result<(Protocol, String), String> {
+    let r = repair_ctl(p, from, 0, ctl).ok_or("cancelled")?;
+    if r.outcome == RepairOutcome::AlreadyVerified {
+        return Err("the current design is verified: there is nothing to repair".into());
+    }
+    let (pool, kind) = if r.verified.is_empty() {
+        (&r.conditional, "conditional")
+    } else {
+        (&r.verified, "verified")
+    };
+    let first = pool
+        .first()
+        .ok_or("no admissible design in the repair search space")?;
+    let tied = pool.iter().filter(|x| x.distance == first.distance).count();
+    Ok((
+        first.report.protocol.clone(),
+        format!(
+            "closest {kind} repair, {} change(s); {tied} at that distance",
+            first.distance
+        ),
+    ))
 }
 
 /// Finds (or checks) an order of the changes from `from` to `to`. `order` lists the
@@ -495,11 +530,6 @@ pub fn render_text(r: &MigrationReport) -> String {
             );
         }
     }
-    let _ = writeln!(
-        out,
-        "\nScope   : each intermediate design is verified on its own, as if deployed on an empty \
-         system; records still pending at a switch (e.g. outbox rows when their relay is \
-         removed) are not modeled."
-    );
+    let _ = writeln!(out, "\nScope   : {SCOPE}");
     out
 }

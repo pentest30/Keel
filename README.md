@@ -26,6 +26,10 @@ A Rust implementation of milestones **M1** to **M5** from `MVP_REQUIREMENTS.md`:
   bundle; re-importing the bundle into the same engine reproduces the run exactly. The
   whole decision workflow runs locally, with no AI service.
 
+An MCP server (`keel mcp`) lets an assistant such as Claude call verification,
+synthesis, repair, migration ordering, the unknowns analysis, the catalog and comparison
+directly; see [Use Keel from an assistant](#use-keel-from-an-assistant-mcp).
+
 ## The decision workflow (M5)
 
 ```bash
@@ -123,6 +127,71 @@ cargo run --release -- adr bundle.json > ADR.md    # the same ADR as the UI expo
 another engine version, and reports a bundle whose request no longer matches its input
 hash.
 
+## Use Keel from an assistant (MCP)
+
+`keel mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) on stdin
+and stdout. A Claude session, or any other MCP client, can then verify a design, run a
+synthesis, repair a running design, order its migration, find which unknown facts decide
+its verdict or read the catalog itself, instead of going through the CLI.
+
+Build the binary, then register it with Claude Code (this writes Claude Code's own
+configuration):
+
+```bash
+cargo build --release
+claude mcp add keel -- /path/to/Keel/target/release/keel mcp
+```
+
+On Windows:
+
+```powershell
+claude mcp add keel -- E:\Keel\target\release\keel.exe mcp
+```
+
+Other clients take the same command and argument, for example:
+
+```json
+{ "mcpServers": { "keel": { "command": "/path/to/keel", "args": ["mcp"] } } }
+```
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `keel_verify` | a problem (`problem` inline, `problem_file` or `scenario`); a design (`protocol` inline, `protocol_file`, or `protocol_id`: a catalog id or a synthesized id such as `db:C.ceo\|orelay\|dedup`); `traces` (default true) | The verdict (VERIFIED, CONDITIONAL, REJECTED, INCONCLUSIVE), the violated properties with their counterexample traces, the unknown and unavailable capabilities, every property's verdict, the exploration statistics and the assumptions |
+| `keel_synthesize` | a problem; `max_steps`; `verbose`; `traces` | The outcome, the minimal verified designs, the minimal conditional designs with their conditions, the minimal relaxations when nothing is valid, and the rejections grouped by property. The pruning rules are included only with `verbose: true` |
+| `keel_repair` | a problem; the current design (`protocol`, `protocol_file` or `protocol_id`); `max_steps`; `slack` (default 0) | The current verdict with its short reasons, the closest verified repairs and, unless the design is already conditional, the closest conditional ones, each with its changes in plain words, recognized pattern and protocol JSON, and the search statistics |
+| `keel_migrate` | a problem; the current design; the target (`target` inline, `target_file` or `target_id`; default: the closest repair); `order` (a plan to check); `max_steps` | The numbered changes, the order found or the plan checked, with each step's verdict, what it fixes and breaks and the verifier's evidence, the changes that cannot go first, a safe order when the plan regresses, and the scope of the check |
+| `keel_unknowns` | a problem; a design; `unknowns` (facts such as `design.dedup`, `failures.lost_acks`, `capability.atomic_deduplication`); `combinations` (default false) | The shortest tree of questions that settles the verdict, each leaf with its verdict and reasons, the decisive facts and those not worth asking, the count per verdict and, on request, every combination |
+| `keel_catalog` | `id` (optional) | The reference protocols with their structure, recognized pattern, tactics and required capabilities, and the scenarios |
+| `keel_compare` | a problem; `max_steps`; `workload` (a preset or an inline object) or `workload_file`; `objectives`; `weights`; `workload_sensitivity`; `include` | Simulated metrics for each verified design, the Pareto frontier, the ranking and the sensitivity analyses (the per-repetition time series stay in `keel simulate --json`) |
+| `keel_schema` | `part` (optional) | The problem and protocol JSON: primitives, workers, dedup, capabilities, the INV and LIV properties with what enables each, the verdicts, the candidate id codes, the workload and the metrics |
+
+Each result is JSON (`structuredContent`, repeated as text with the summary first). The
+examples, scenarios and catalog protocols are also exposed as resources:
+`keel://examples/db-first.json`, `keel://scenarios/<name>` and `keel://catalog/<id>`.
+
+- **Model errors are tool errors, not crashes.** Invalid JSON, an unknown primitive or
+  an invalid problem returns `isError: true` with a message that names the faulty element
+  (for example `steps[1]: unknown variant ...`), so the assistant can correct its model.
+  Unknown arguments are refused too, so a misspelt option is not silently ignored.
+- **Lighter inputs.** Over MCP, a problem may omit `schema` and `name`, and a protocol
+  may omit `id`, `name` and `description`. Relative paths resolve against the server's
+  working directory, so absolute paths are safer.
+- **One call at a time.** Tool calls run one after another, since each verification
+  already uses every core. `ping` and `notifications/cancelled` are still handled during
+  a call. A cancelled synthesis or repair stops at the next candidate and sends no result.
+- **Timing.** A full synthesis at the default depth takes seconds to minutes: about
+  8 s for `db-first` and `event-first` on a 12-thread laptop, and about 90 s for `journal`.
+  `max_steps` 1 answers in about 0.1 s, and `max_steps` 2 in about a second. Verifying
+  one design takes milliseconds. A repair runs the same enumeration as a synthesis: about
+  6 s for `outbox-unsafe-cleanup` on `db-first`, and so does `keel_migrate` without a
+  target. With a target, `keel_migrate` and `keel_unknowns` answer in tens of
+  milliseconds on the scenarios.
+- **Protocol.** The server speaks JSON-RPC 2.0, one message per line. Only protocol
+  messages go to stdout; logs go to stderr. It supports both eras of the protocol. Older
+  clients use the `initialize` handshake (2025-11-25, 2025-06-18, 2025-03-26 and
+  2024-11-05). Current clients send the version in each request's `_meta` and can call
+  `server/discover` (2026-07-28). An unsupported version gets the list of supported ones.
+
 ## Run it
 
 You need Rust 1.85 or later (edition 2024). There are no external services.
@@ -211,6 +280,10 @@ cargo run --release -- simulate --scenario db-first --workload examples/order-co
 
 ```bash
 cargo run --release -- reproduce report.json                           # AC-14: identical re-run
+```
+
+```bash
+cargo run --release -- mcp                                             # MCP server on stdin/stdout (see above)
 ```
 
 Exit codes: `0` means at least one candidate was verified, `2` means no valid solution,
@@ -867,6 +940,11 @@ src/bundle.rs          Run request and input hash, execution, decisions, bundle,
 src/server.rs          HTTP API, job executor, file persistence (tiny_http)
 ui/                    index.html, app.js, style.css (embedded in the binary; no build step)
 tests/server.rs        M5: API workflow, persistence, cancellation, decisions, exports, re-import
+src/mcp/mod.rs         MCP server on stdio: JSON-RPC framing, version negotiation, cancellation, resources
+src/mcp/tools.rs       MCP tools: definitions, argument checks, structured results
+src/mcp/schema.rs      keel_schema: problem and protocol shapes, derived from the types where possible
+tests/mcp.rs           `keel mcp` end to end: handshake, tools, agreement with the CLI, errors, cancellation
+docs/                  Field reports and the backlog they raise
 ```
 
 ## Known limits of the synthesis

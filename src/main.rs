@@ -36,6 +36,8 @@ USAGE:
                                     Re-run an exported bundle or comparison; check it is identical
   keel serve [--addr 127.0.0.1:8080] [--data <dir>] [--jobs <n>]
                                     Start the local web UI and HTTP API
+  keel mcp                           Serve the Model Context Protocol on stdin/stdout
+                                    (tools for Claude and other MCP clients)
   keel workload <preset>             Print a workload preset as JSON (a template)
   keel catalog                       List reference protocols
   keel scenario <name>               Print a scenario problem as JSON (a template)
@@ -59,6 +61,13 @@ fn main() -> ExitCode {
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
+        Some("mcp") => match args.get(1) {
+            None => keel::mcp::serve_stdio(),
+            Some(other) => {
+                eprintln!("unknown option '{other}': `keel mcp` takes no options\n\n{USAGE}");
+                ExitCode::from(1)
+            }
+        },
         Some("bundle") => make_bundle(&args[1..]),
         Some("adr") => adr(&args[1..]),
         Some("workload") => match args.get(1).and_then(|n| keel::sim::config::preset(n)) {
@@ -796,7 +805,6 @@ fn load_design(option: &str, value: &str) -> Result<keel::protocol::Protocol, St
 
 fn migrate(args: &[String]) -> ExitCode {
     use keel::migrate::MigrationOutcome;
-    use keel::repair::RepairOutcome;
     let mut problem: Option<Problem> = None;
     let mut from: Option<keel::protocol::Protocol> = None;
     let mut to: Option<(keel::protocol::Protocol, String)> = None;
@@ -863,32 +871,10 @@ fn migrate(args: &[String]) -> ExitCode {
     }
     let (to, source) = match to {
         Some(t) => t,
-        None => {
-            let r = keel::repair::repair(&problem, &from, 0);
-            if r.outcome == RepairOutcome::AlreadyVerified {
-                return fail(
-                    "the current design is verified: give the target with --to or --to-file".into(),
-                );
-            }
-            let (pool, kind) = if r.verified.is_empty() {
-                (&r.conditional, "conditional")
-            } else {
-                (&r.verified, "verified")
-            };
-            let Some(first) = pool.first() else {
-                return fail(
-                    "no admissible design in the repair search space: give the target with --to or --to-file".into(),
-                );
-            };
-            let tied = pool.iter().filter(|x| x.distance == first.distance).count();
-            (
-                first.report.protocol.clone(),
-                format!(
-                    "closest {kind} repair, {} change(s); {tied} at that distance, choose another with --to-file",
-                    first.distance
-                ),
-            )
-        }
+        None => match keel::migrate::closest_repair(&problem, &from, &Default::default()) {
+            Ok((t, note)) => (t, format!("{note}, choose another with --to-file")),
+            Err(e) => return fail(format!("{e}: give the target with --to or --to-file")),
+        },
     };
     let report = match keel::migrate::migrate(&problem, &from, &to, &source, order.as_deref()) {
         Ok(r) => r,

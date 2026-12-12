@@ -61,6 +61,16 @@ pub enum Capability {
 }
 
 impl Capability {
+    pub const ALL: [Capability; 7] = [
+        Capability::AtomicLocalTransaction,
+        Capability::DurableBrokerLog,
+        Capability::ConditionalAppend,
+        Capability::DurableStaging,
+        Capability::CommittedChangeHistory,
+        Capability::AtomicDeduplication,
+        Capability::DurableJournal,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Capability::AtomicLocalTransaction => "atomic local transaction",
