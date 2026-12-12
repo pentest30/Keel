@@ -7,17 +7,19 @@
 //! Every such design is verified, and the orders of the changes are the paths through this
 //! lattice of subsets.
 //!
-//! A property is *established* in a design when its verdict is VERIFIED or CONDITIONAL; a
-//! capability the design needs and the problem declares unavailable counts as a broken
-//! constraint. A step *regresses* when something established before it is not after it
-//! (REJECTED, or not established either way: INCONCLUSIVE).
+//! A property is *established* in a design when its verdict is VERIFIED or CONDITIONAL. A
+//! capability the design needs and the problem declares unavailable, and an authority the
+//! problem does not allow, count as broken constraints. A step *regresses* when something
+//! established before it is not after it (REJECTED, or not established either way:
+//! INCONCLUSIVE).
 //!
 //! The search returns the order with the fewest regressions. Ties go to the order that
 //! leaves the fewest unestablished properties along the way (fix early), then to the one
 //! that adds before it replaces and replaces before it removes (expand, switch, contract:
 //! an old mechanism stays until its replacement is in place, which also leaves it time to
-//! drain what is still pending), then to the lowest change numbers. A given order can be checked instead: it is rejected at its first
-//! regressing step, with what that step breaks and a safe order when one exists.
+//! drain what is still pending), then to the lowest change numbers. A given order can be
+//! checked instead: it is rejected at its first regressing step, with what that step
+//! breaks and a safe order when one exists.
 //!
 //! Scope: every intermediate design is verified on its own, as if deployed on an empty
 //! system. The switch itself (records written by one design and still pending when the
@@ -44,7 +46,8 @@ pub struct DesignState {
     pub applied: Vec<usize>,
     pub signature: String,
     pub verdict: Verdict,
-    /// Properties rejected and capabilities declared unavailable.
+    /// Properties rejected, capabilities declared unavailable, and
+    /// [`ALLOWED_AUTHORITY`] when the problem does not allow the design's authority.
     pub broken: Vec<String>,
     /// Properties established neither way (budget reached, not evaluated).
     pub unknown: Vec<String>,
@@ -115,7 +118,10 @@ struct Status {
     checked: BTreeSet<String>,
 }
 
-fn status(r: &CandidateReport) -> Status {
+/// The constraint a design breaks when the problem does not allow its authority.
+pub const ALLOWED_AUTHORITY: &str = "allowed authority";
+
+fn status(p: &Problem, r: &CandidateReport) -> Status {
     let mut s = Status {
         broken: BTreeSet::new(),
         unknown: BTreeSet::new(),
@@ -138,6 +144,10 @@ fn status(r: &CandidateReport) -> Status {
         let code = format!("capability {}", cap.capability.label());
         s.checked.insert(code.clone());
         s.broken.insert(code);
+    }
+    if !p.allowed_authorities.contains(&r.protocol.authority) {
+        s.checked.insert(ALLOWED_AUTHORITY.into());
+        s.broken.insert(ALLOWED_AUTHORITY.into());
     }
     s
 }
@@ -222,7 +232,7 @@ pub fn migrate(
     let count = 1usize << n;
     let designs: Vec<Protocol> = (0..count).map(|m| diff.apply(&flags(m, n))).collect();
     let reports = verify_all(p, &designs);
-    let statuses: Vec<Status> = reports.iter().map(status).collect();
+    let statuses: Vec<Status> = reports.iter().map(|r| status(p, r)).collect();
     let universe: BTreeSet<String> = statuses
         .iter()
         .flat_map(|s| s.checked.iter().cloned())
@@ -273,6 +283,14 @@ pub fn migrate(
                             .map(|cap| {
                                 format!("needed for {}, declared unavailable", cap.needed_for)
                             })
+                    })
+                    .or_else(|| {
+                        (code == ALLOWED_AUTHORITY).then(|| {
+                            format!(
+                                "authority '{}' is not allowed by the problem",
+                                reports[next].protocol.authority.label()
+                            )
+                        })
                     })
             });
             steps.push(MigrationStep {

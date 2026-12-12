@@ -370,7 +370,8 @@ while: checking only the target is not enough. `keel migrate` takes the changes 
 the current design and a target (by default the closest repair), verifies the design for
 every combination of them (2^n designs for n changes, at most 10) and searches the orders
 of the changes for one in which no step breaks a property that held before it. A property
-holds when it is VERIFIED or CONDITIONAL; a capability declared unavailable counts as broken.
+holds when it is VERIFIED or CONDITIONAL; a capability declared unavailable, or an authority
+the problem does not allow, counts as broken.
 
 ```bash
 cargo run --release -- migrate --protocol outbox --to cdc-reconstruction
