@@ -29,6 +29,7 @@ fn proto(
         workers,
         dedup,
         description: description.into(),
+        evidence: Default::default(),
     }
 }
 
@@ -449,6 +450,7 @@ pub fn db_first_problem() -> Problem {
         },
         failures: FailureModel::default(),
         limits: Limits::default(),
+        evidence: Default::default(),
     }
 }
 

@@ -49,7 +49,7 @@ const FAILURES: [(&str, Fact, &str); 7] = [
     (
         "lost_acks",
         Fact::LostAcks,
-        "can an acknowledgement be lost (broker to relay, consumer to broker)?",
+        "can a send succeed without its sender recording it (a lost acknowledgement, or a failure between the send and its record)?",
     ),
     (
         "db_rollback",

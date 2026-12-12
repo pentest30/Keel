@@ -443,6 +443,7 @@ fn parse_problem(mut v: Value) -> Result<Problem, String> {
             .or_else(|| section::<Domain>(&v, "domain"))
             .or_else(|| section::<FailureModel>(&v, "failures"))
             .or_else(|| section::<Limits>(&v, "limits"))
+            .or_else(|| section::<crate::evidence::EvidenceMap>(&v, "evidence"))
             .unwrap_or_else(|| e.to_string());
         format!("invalid problem: {at}. {PROBLEM_HINT}")
     })
@@ -532,6 +533,7 @@ fn parse_protocol(mut v: Value) -> Result<Protocol, String> {
                 })
             })
             .or_else(|| section::<Dedup>(&v, "dedup"))
+            .or_else(|| section::<crate::evidence::EvidenceMap>(&v, "evidence"))
             .unwrap_or_else(|| e.to_string());
         format!("invalid protocol: {at}. {PROTOCOL_HINT}")
     })?;
@@ -555,7 +557,8 @@ fn verify_tool(a: &Args) -> ToolResult {
     let traces = a.flag("traces", true)?;
     let problem = load_problem(a)?;
     let proto = load_protocol(a, &problem)?;
-    let report = crate::verify::verify(&problem, &proto);
+    let mut report = crate::verify::verify(&problem, &proto);
+    report.evidence = crate::evidence::summarize(&problem, &proto);
     Ok(verify_view(&problem, &report, traces))
 }
 
@@ -600,13 +603,21 @@ fn capabilities_declared(r: &CandidateReport, t: Tri) -> Vec<Value> {
 }
 
 fn verify_summary(r: &CandidateReport) -> String {
-    match r.verdict {
+    let mut s = match r.verdict {
         Verdict::Verified => format!(
             "VERIFIED (model scope): every checked property holds in the {} reachable states",
             r.exploration.states
         ),
         v => format!("{}: {}", v.label(), r.reasons.join("; ")),
+    };
+    if let Some(e) = &r.evidence {
+        s.push_str(&format!(
+            ". Evidence: {} fact(s) cited, {} claim(s) without evidence",
+            e.supported.len(),
+            e.unsupported.len()
+        ));
     }
+    s
 }
 
 fn verify_view(p: &Problem, r: &CandidateReport, traces: bool) -> Value {
@@ -638,6 +649,7 @@ fn verify_view(p: &Problem, r: &CandidateReport, traces: bool) -> Value {
         "capabilities": r.capabilities.iter().map(capability).collect::<Vec<_>>(),
         "exploration": r.exploration,
         "assumptions": r.assumptions,
+        "evidence": r.evidence,
     })
 }
 

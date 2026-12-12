@@ -678,7 +678,8 @@ fn candidate(st: &State, id: &str, cid: &str) -> Reply {
     let Some(proto) = find_candidate(&problem, cid).or_else(|| catalog::get(cid)) else {
         return err(404, format!("'{cid}' is not a candidate of this problem"));
     };
-    let report = verify(&problem, &proto);
+    let mut report = verify(&problem, &proto);
+    report.evidence = crate::evidence::summarize(&problem, &proto);
     let v = json!({ "recognition": recognize(&proto), "report": report });
     let mut cache = st.detail_cache.lock().unwrap();
     if cache.len() > 256 {

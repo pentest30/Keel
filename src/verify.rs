@@ -387,6 +387,10 @@ pub struct CandidateReport {
     pub exploration: Exploration,
     pub properties: Vec<PropertyResult>,
     pub assumptions: Vec<String>,
+    /// Which facts of the design and the problem cite evidence, and which claims about
+    /// the system none supports. Absent when neither cites any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<crate::evidence::EvidenceSummary>,
 }
 
 pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
@@ -655,6 +659,7 @@ fn report(
         exploration,
         properties,
         assumptions: assumptions(p, proto),
+        evidence: None,
     }
 }
 
@@ -857,6 +862,14 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     if !failures.is_empty() {
         a.push(format!("Modeled failures: {}.", failures.join(", ")));
     }
+    a.push(
+        if f.lost_acks {
+            "A lost ACK also stands for a failure between a send and its record (a relay recording its progress, a consumer acknowledging): a crash alone never separates them."
+        } else {
+            "Every send is recorded in the same step: with lost ACKs off, relays record their progress and consumers acknowledge atomically with the send or the effect, so not even a crash causes a re-send."
+        }
+        .into(),
+    );
     if proto.dedup == Dedup::Atomic && !f.dedup_expiry {
         a.push(
             "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."

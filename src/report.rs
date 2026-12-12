@@ -139,6 +139,9 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
             }
         }
     }
+    if let Some(e) = &c.evidence {
+        write_evidence(&mut out, e);
+    }
     if opt.assumptions {
         let _ = writeln!(out, "\n  Assumptions:");
         for a in &c.assumptions {
@@ -146,6 +149,26 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
         }
     }
     out
+}
+
+/// Facts that cite evidence, then the claims about the system that none supports.
+pub fn write_evidence(out: &mut String, e: &crate::evidence::EvidenceSummary) {
+    let _ = writeln!(out, "\n  Evidence:");
+    if e.supported.is_empty() {
+        let _ = writeln!(out, "    (no fact cites evidence)");
+    }
+    for f in &e.supported {
+        let _ = writeln!(out, "    {:<40} {}", f.fact, f.value);
+        for x in &f.evidence {
+            let _ = writeln!(out, "      - {}", crate::evidence::describe(x));
+        }
+    }
+    if !e.unsupported.is_empty() {
+        let _ = writeln!(out, "  Claims without evidence:");
+        for f in &e.unsupported {
+            let _ = writeln!(out, "    {:<40} {}", f.fact, f.value);
+        }
+    }
 }
 
 fn write_trace(out: &mut String, trace: &[TraceStep], indent: &str) {

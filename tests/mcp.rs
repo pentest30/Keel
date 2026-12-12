@@ -739,6 +739,7 @@ fn catalog_schema_compare_and_resources() {
     for part in [
         "problem",
         "protocol",
+        "evidence",
         "properties",
         "verdicts",
         "candidate_ids",
@@ -789,6 +790,84 @@ fn catalog_schema_compare_and_resources() {
     assert_eq!(text, std::fs::read_to_string(EXAMPLE_PROBLEM).unwrap());
     let missing = s.request(8, "resources/read", json!({"uri": "keel://nope"}));
     assert_eq!(missing["error"]["code"], -32002);
+}
+
+#[test]
+fn evidence_is_reported_and_checked() {
+    let mut s = Server::start();
+    s.initialize();
+    let (_, schema) = s.tool(1, "keel_schema", json!({"part": "evidence"}));
+    let mut design = schema_example(&mut s);
+    design["evidence"] = schema["evidence"]["example"].clone();
+    let (err, v) = s.tool(
+        2,
+        "keel_verify",
+        json!({"scenario": "db-first", "protocol": design}),
+    );
+    assert!(!err, "{v}");
+    assert_eq!(v["verdict"], "VERIFIED");
+    let e = &v["evidence"];
+    assert_eq!(e["supported"][0]["fact"], "design.steps[0]");
+    assert_eq!(e["supported"][0]["evidence"][0]["line"], 42);
+    assert_eq!(e["supported"][1]["fact"], "design.workers[0]");
+    let unsupported: Vec<&str> = e["unsupported"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["fact"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        unsupported,
+        ["design.authority", "design.workers[1]", "design.dedup"]
+    );
+    let summary = v["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with("Evidence: 2 fact(s) cited, 3 claim(s) without evidence"),
+        "{summary}"
+    );
+
+    // A fact of the problem cited in the design, an item with an unknown field.
+    design["evidence"] = json!({"capability.atomic_deduplication": [{"source": "a.rs"}]});
+    let (err, v) = s.tool(
+        3,
+        "keel_verify",
+        json!({"scenario": "db-first", "protocol": design}),
+    );
+    assert!(err);
+    assert!(
+        v.as_str()
+            .unwrap()
+            .contains("is a fact of the problem; cite it in the problem"),
+        "{v}"
+    );
+    design["evidence"] = json!({"design.dedup": [{"file": "a.rs"}]});
+    let (err, v) = s.tool(
+        4,
+        "keel_verify",
+        json!({"scenario": "db-first", "protocol": design}),
+    );
+    assert!(err);
+    assert!(
+        v.as_str()
+            .unwrap()
+            .contains("evidence: unknown field `file`"),
+        "{v}"
+    );
+
+    // Without evidence, reports carry none.
+    design.as_object_mut().unwrap().remove("evidence");
+    let (_, v) = s.tool(
+        5,
+        "keel_verify",
+        json!({"scenario": "db-first", "protocol": design}),
+    );
+    assert!(v["evidence"].is_null(), "{v}");
+}
+
+/// The outbox example of `keel_schema part=protocol`.
+fn schema_example(s: &mut Server) -> Value {
+    let (_, schema) = s.tool(90, "keel_schema", json!({"part": "protocol"}));
+    schema["protocol"]["example"].clone()
 }
 
 #[test]

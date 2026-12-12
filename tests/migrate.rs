@@ -199,6 +199,7 @@ fn large_migrations_are_refused_before_any_verification() {
         workers,
         dedup: Dedup::Atomic,
         description: String::new(),
+        evidence: Default::default(),
     };
     let from = design(vec![Step::ReadCheck; 8], vec![]);
     let to = design(
