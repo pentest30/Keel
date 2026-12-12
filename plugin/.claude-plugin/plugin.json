@@ -5,5 +5,6 @@
   "author": { "name": "pentest30" },
   "homepage": "https://github.com/pentest30/Keel",
   "repository": "https://github.com/pentest30/Keel",
+  "license": "MIT OR Apache-2.0",
   "keywords": ["architecture", "verification", "outbox", "mcp"]
 }

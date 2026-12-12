@@ -1061,3 +1061,16 @@ docs/                  Field reports and the backlog they raise
 - `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
 - `keel_repair`: bound the search to the current design's length by default, or warn
   about its cost.
+
+## License
+
+Keel is licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
+- the MIT license ([LICENSE-MIT](LICENSE-MIT)),
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in Keel by you, as defined in the Apache-2.0 license, shall be dual licensed as
+above, without any additional terms or conditions.
