@@ -45,7 +45,8 @@ repository being modeled. Do not commit them unless asked.
    transport has no acknowledgement: in Keel it also stands for a send that succeeds
    without its sender recording it (step 4, "Sends and their records").
 5. Name facts as `keel_schema` part `evidence` lists them: `design.authority`,
-   `design.steps[i]`, `design.workers[i]` and `design.dedup` (indexes from 0), then
+   `design.steps[i]`, `design.workers[i]` and `design.dedup` (indexes from 0; the
+   consumer, `acks_failures` included), then
    `capability.<name>`, `failures.<name>`, `requirements.<name>`, `allowed_authorities`.
    A design without workers has the fact `design.workers`: cite what shows that nothing
    else does the work, such as no job reading the outbox. `keel_repair` and
@@ -132,41 +133,46 @@ Code to design (check the exact fields in `keel_schema`):
 | The handler sends to a broker, a partner or a file share, with no durable record of the send | `publish` |
 | The handler writes outbox rows in its transaction and publishes them itself after the commit, and no job reads them again | `outbox: true`, then `publish`, and no worker: nothing recovers an unpublished row, and Keel recognizes a direct dual write |
 | A job sends unsent outbox rows and marks each sent once the send succeeds | worker `outbox_relay` (`ordered`, `positional` as the schema describes) |
+| ... and marks a row sent without waiting for the broker's confirmation | ... and `unconfirmed: true` |
+| ... and stops retrying a row after a few failures, marking it failed | ... and `gives_up: true` |
 | A job deletes outbox rows | worker `outbox_cleanup`, `require_sent: true` only if it deletes sent rows only |
+| A failure inside the transaction is caught and the handler returns normally, so the transaction commits what was written before it | `db_commit` with `swallows_errors: true` |
 | The consumer records the event's id and applies the effect in one transaction | `dedup: "atomic"` |
 | Any other duplicate check, or none | `dedup: "none"` |
+| The consumer acknowledges a delivery even when its handler fails (after a catch-all, in a `finally`) | `acks_failures: true` |
+
+`unconfirmed`, `gives_up`, `swallows_errors` and `acks_failures` describe code weaker
+than the primitive it imitates. Keel never proposes them; each loses work through a
+failure the problem already models (a broker outage for the relay, a rollback for the
+commit and the consumer), and the report's assumptions say how. Cite the lines that show
+the weakness, such as the catch-all or the missing confirmation.
 
 **Several consumers.** A design has one `dedup`. When the flow's events reach several
 consumers, model the weakest deduplication among those whose effect matters, and say in
 the report which consumer the design stands for.
 
 **Sends and their records.** Keel's relay sends a row and marks it sent in one step, and
-its consumer applies the effect and acknowledges in one step: a crash alone never
-separates them. The window between a send and its record exists in Keel only as
-`failures.lost_acks`. Keep `lost_acks: true` whenever the code sends, then records the
-send in a separate step (writes a file or publishes, then marks the row; applies the
-effect, then acknowledges or removes the file), even when the transport has no
-acknowledgement, and cite the two steps as its evidence.
+its consumer applies the effect and acknowledges in one step. Two faults separate a send
+from its record: a crash in between, counted in `failures.max_crashes`, and
+`failures.lost_acks`, the same without a crash (an acknowledgement lost, a failed write
+of the record). Keep `lost_acks: true` whenever the code sends, then records the send in
+a separate step (writes a file or publishes, then marks the row; applies the effect, then
+acknowledges or removes the file), even when the transport has no acknowledgement, and
+cite the two steps as its evidence.
 
 Cases the vocabulary does not express (rule 7):
 
-- A relay that marks a row sent before the send succeeds: model `outbox_relay` and report
-  that a crash between the mark and the send loses the event.
+- A relay that marks a row sent before the send succeeds: model `outbox_relay` with
+  `unconfirmed: true` (the row says sent before any confirmation), and report that a
+  crash between the mark and the send loses the event too.
 - A relay that gives each attempt a new identity (a new message id, a new file name):
   deduplication by id cannot recognize the copies, so model `dedup: "none"`.
 - Deduplication that replaces by key or reads past a watermark: model `dedup: "none"`.
-- A sender that gives up: bounded retries, then the row marked failed and never sent
-  again. Keel assumes that a failure never lasts forever, so its sends eventually
-  succeed: model the send as written, and report that the code loses the event without
-  any crash.
-- A consumer that acknowledges even when its handler fails (an acknowledgement after a
-  catch-all, or in a `finally`): model it as Keel's consumer, and report that a failed
-  effect is lost.
-- A handler that catches an exception and returns normally inside the transaction: what
-  it wrote before the exception commits, such as an outbox row without its effect. Keel
-  commits the effect and the outbox row together: report it.
-- A send that does not wait for the broker's confirmation: a message the broker drops
-  counts as sent. Report it.
+- A direct send from the handler that gives up, or does not wait for the broker's
+  confirmation: model `publish`, which already loses the event when the broker fails,
+  and say so.
+- A history or journal relay that gives up or does not wait for confirmation: only
+  `outbox_relay` has `gives_up` and `unconfirmed`. Model the relay and report it.
 - A file written to a share and picked up on a schedule: the write is a publication, the
   pickup a consumer without acknowledgement, which reads the file again while it stays in
   place (keep `lost_acks`). Ask whether the consumer removes the file, and whether before

@@ -6,7 +6,10 @@
 //!
 //! Fairness labelling: progress transitions are `fair` (if one is enabled again and again,
 //! it eventually happens). Crashes, client retries, rollbacks, broker unavailability and
-//! lost ACKs are `unfair`: they may happen, but the model never relies on them.
+//! lost ACKs are `unfair`: they may happen, but the model never relies on them. The weaker
+//! variants of the primitives (a commit that swallows errors, a relay that gives up or
+//! does not wait for confirmation, a consumer that acknowledges failures) lose work only
+//! through those same failures.
 
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Authority, Problem};
@@ -27,6 +30,9 @@ pub enum Row {
     Absent,
     Pending,
     Sent,
+    /// A relay that gives up marked the row failed: the row still holds the event, but
+    /// nothing sends it again.
+    Failed,
 }
 
 /// Durable facts for one operation identity e. A, D and P are historical (never revoked).
@@ -100,9 +106,14 @@ impl Durable {
     pub fn p(&self) -> bool {
         self.published > 0
     }
-    /// R(e): durable information sufficient to publish the event later.
+    /// R(e): durable information sufficient to publish the event later. A failed outbox
+    /// row still holds it, even though no worker sends it again (LIV-01 reports that).
     pub fn recoverable_publication(&self) -> bool {
-        self.outbox == Row::Pending || self.staged || self.history || self.log || self.journal
+        matches!(self.outbox, Row::Pending | Row::Failed)
+            || self.staged
+            || self.history
+            || self.log
+            || self.journal
     }
     /// Durable information sufficient to materialize the database effect later.
     pub fn recoverable_materialization(&self) -> bool {
@@ -163,12 +174,18 @@ impl State {
     }
 
     /// An operation of the same aggregate, authorized before `e`, is not yet visible.
-    /// Ordered workers wait on it (head-of-line).
+    /// Ordered workers wait on it (head-of-line), unless a relay gave up on its row and
+    /// moved on.
     pub fn earlier_unpublished(&self, p: &Problem, e: usize) -> bool {
         let se = self.durable[e].seq;
         se > 0
             && self.durable.iter().enumerate().any(|(f, d)| {
-                f != e && p.domain.key(f) == p.domain.key(e) && d.seq > 0 && d.seq < se && !d.p()
+                f != e
+                    && p.domain.key(f) == p.domain.key(e)
+                    && d.seq > 0
+                    && d.seq < se
+                    && !d.p()
+                    && d.outbox != Row::Failed
             })
     }
 
@@ -211,6 +228,7 @@ impl State {
                 Row::Absent => {}
                 Row::Pending => f.push("outbox:pending".into()),
                 Row::Sent => f.push("outbox:sent".into()),
+                Row::Failed => f.push("outbox:failed".into()),
             }
             if d.staged {
                 f.push("staged".into());
@@ -365,6 +383,40 @@ fn advance(t: &mut State, e: usize, len: usize) {
     }
 }
 
+/// One write of a DB_COMMIT: whether the step makes it, its name in labels, and what it
+/// records.
+type Write = (bool, &'static str, fn(&mut Durable));
+
+/// A send that succeeds without its sender recording it (a relay recording its progress,
+/// a consumer acknowledging), so it is made again: `f` applies the send. With lost ACKs,
+/// the acknowledgement is lost. Without them, the sender can still crash between the send
+/// and its record, which counts as one of the run's crashes. With lost ACKs the crash adds
+/// nothing: the lost ACK reaches the same state without spending one.
+fn unrecorded(
+    p: &Problem,
+    s: &State,
+    e: usize,
+    ack_lost: &str,
+    crashed: &str,
+    f: &dyn Fn(&mut Durable),
+) -> Option<Transition> {
+    let mut next = s.clone();
+    f(&mut next.durable[e]);
+    let label = if p.failures.lost_acks {
+        ack_lost
+    } else if s.crashes < p.failures.max_crashes {
+        next.crashes += 1;
+        crashed
+    } else {
+        return None;
+    };
+    Some(Transition {
+        label: format!("{}: {label}", op_name(e)),
+        fair: false,
+        next,
+    })
+}
+
 /// All transitions enabled in `s`, in a deterministic order.
 pub fn successors(p: &Problem, proto: &Protocol, s: &State) -> Vec<Transition> {
     successors_of(p, proto, s, None)
@@ -413,7 +465,7 @@ pub fn successors_of(
         }
     }
     for e in (0..s.durable.len()).filter(|&e| on(e)) {
-        consumer(p, proto.dedup, s, e, &mut out);
+        consumer(p, proto, s, e, &mut out);
         let d = s.durable[e];
         if p.failures.append_dedup_window
             && (d.log || d.journal)
@@ -552,6 +604,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
             effect,
             outbox,
             history,
+            swallows_errors,
         } => {
             if d.aborted {
                 let mut t = s.clone();
@@ -581,30 +634,56 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                         t,
                     );
                 } else {
-                    let mut t = s.clone();
-                    let mut wrote = Vec::new();
-                    if proto.authority == Authority::Database {
-                        authorize(p, &mut t, e);
-                        wrote.push("A");
+                    let writes: [Write; 3] = [
+                        (effect, "D", |d| d.db_effect = true),
+                        (outbox, "outbox row", |d| d.outbox = Row::Pending),
+                        (history, "change history", |d| d.history = true),
+                    ];
+                    let writes: Vec<_> = writes.iter().filter(|w| w.0).collect();
+                    // Commits the writes in `kept` (one bit per write), with the decision:
+                    // the next state, what it commits and what it loses.
+                    let commit = |kept: usize| {
+                        let mut t = s.clone();
+                        let (mut done, mut lost) = (Vec::new(), Vec::new());
+                        if proto.authority == Authority::Database {
+                            authorize(p, &mut t, e);
+                            done.push("A");
+                        }
+                        t.durable[e].db_txn = true;
+                        for (i, (_, name, write)) in writes.iter().enumerate() {
+                            if kept & (1 << i) != 0 {
+                                write(&mut t.durable[e]);
+                                done.push(*name);
+                            } else {
+                                lost.push(*name);
+                            }
+                        }
+                        advance(&mut t, e, len);
+                        (t, done.join(", "), lost.join(", "))
+                    };
+                    let all: usize = (1 << writes.len()) - 1;
+                    let (t, done, _) = commit(all);
+                    emit(format!("DB_COMMIT commits [{done}]"), true, t);
+                    if swallows_errors && p.failures.db_rollback {
+                        // A write fails and the handler goes on: the transaction commits
+                        // the writes made before it. Their order is not modeled, so any
+                        // proper subset of them may be what was written before.
+                        for kept in 0..all {
+                            let (t, done, lost) = commit(kept);
+                            let done = if done.is_empty() {
+                                "nothing".to_string()
+                            } else {
+                                format!("[{done}]")
+                            };
+                            emit(
+                                format!(
+                                    "DB_COMMIT: a write fails, the error is swallowed and the transaction commits {done} without [{lost}]"
+                                ),
+                                false,
+                                t,
+                            );
+                        }
                     }
-                    {
-                        let td = &mut t.durable[e];
-                        td.db_txn = true;
-                        if effect {
-                            td.db_effect = true;
-                            wrote.push("D");
-                        }
-                        if outbox {
-                            td.outbox = Row::Pending;
-                            wrote.push("outbox row");
-                        }
-                        if history {
-                            td.history = true;
-                            wrote.push("change history");
-                        }
-                    }
-                    advance(&mut t, e, len);
-                    emit(format!("DB_COMMIT commits [{}]", wrote.join(", ")), true, t);
                 }
                 if p.failures.db_rollback {
                     let mut t = s.clone();
@@ -801,7 +880,11 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
         });
     };
     match w {
-        Worker::OutboxRelay { .. } => {
+        Worker::OutboxRelay {
+            unconfirmed,
+            gives_up,
+            ..
+        } => {
             let behind =
                 w.is_positional() && s.earlier_unconfirmed(p, e, |d| d.outbox != Row::Pending);
             if d.outbox == Row::Pending && !(behind && d.p()) {
@@ -824,19 +907,40 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         },
                     );
                 }
-                if p.failures.lost_acks {
-                    emit(
-                        "RELAY outbox row -> broker, ACK lost (row stays pending)".into(),
-                        false,
-                        &|d| {
-                            d.publish();
-                        },
-                    );
+                // The weaker relays lose the row while the broker is down: one marks it
+                // sent though the broker dropped it, the other stops retrying it.
+                if p.failures.broker_unavailable && !behind {
+                    if unconfirmed {
+                        emit(
+                            "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent"
+                                .into(),
+                            false,
+                            &|d| d.outbox = Row::Sent,
+                        );
+                    }
+                    if gives_up {
+                        emit(
+                            "RELAY outbox row: every retry fails (broker unavailable), row marked failed and never sent again"
+                                .into(),
+                            false,
+                            &|d| d.outbox = Row::Failed,
+                        );
+                    }
                 }
+                out.extend(unrecorded(
+                    p,
+                    s,
+                    e,
+                    "RELAY outbox row -> broker, ACK lost (row stays pending)",
+                    "RELAY outbox row -> broker, relay crashes before marking it (row stays pending)",
+                    &|d| d.publish(),
+                ));
             }
         }
         Worker::OutboxCleanup { require_sent } => {
-            if d.outbox == Row::Sent || (d.outbox == Row::Pending && !require_sent) {
+            if d.outbox == Row::Sent
+                || (matches!(d.outbox, Row::Pending | Row::Failed) && !require_sent)
+            {
                 let what = if d.outbox == Row::Sent {
                     "sent"
                 } else {
@@ -889,15 +993,14 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         },
                     );
                 }
-                if p.failures.lost_acks {
-                    emit(
-                        "RECONSTRUCT from history + RELAY, ACK lost".into(),
-                        false,
-                        &|d| {
-                            d.publish();
-                        },
-                    );
-                }
+                out.extend(unrecorded(
+                    p,
+                    s,
+                    e,
+                    "RECONSTRUCT from history + RELAY, ACK lost",
+                    "RECONSTRUCT from history + RELAY, relay crashes before its checkpoint",
+                    &|d| d.publish(),
+                ));
             }
         }
         Worker::HistoryExpiry { require_published } => {
@@ -927,26 +1030,28 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         d.marker_deleted = true;
                         d.stage_phase = 2;
                     });
-                    if p.failures.lost_acks {
-                        emit(
-                            "RESOLVE: stops before cleanup; staged event redelivered".into(),
-                            false,
-                            &|d| d.stage_phase = 0,
-                        );
-                    }
+                    out.extend(unrecorded(
+                        p,
+                        s,
+                        e,
+                        "RESOLVE: stops before cleanup; staged event redelivered",
+                        "RESOLVE: crashes before cleanup; staged event redelivered",
+                        &|d| d.stage_phase = 0,
+                    ));
                 }
                 2 => {
                     emit("RESOLVE: acknowledge staged event".into(), true, &|d| {
                         d.staged = false;
                         d.stage_phase = 0;
                     });
-                    if p.failures.lost_acks {
-                        emit(
-                            "RESOLVE: ACK lost; staged event redelivered".into(),
-                            false,
-                            &|d| d.stage_phase = 0,
-                        );
-                    }
+                    out.extend(unrecorded(
+                        p,
+                        s,
+                        e,
+                        "RESOLVE: ACK lost; staged event redelivered",
+                        "RESOLVE: crashes before its ACK; staged event redelivered",
+                        &|d| d.stage_phase = 0,
+                    ));
                 }
                 _ => {
                     let evidence = d.authorized && !d.marker_deleted;
@@ -1024,13 +1129,14 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                         d.journal_ckpt = true;
                     },
                 );
-                if p.failures.lost_acks {
-                    emit(
-                        "RELAY journal entry -> broker, ACK lost (no checkpoint)".into(),
-                        false,
-                        &|d| d.publish(),
-                    );
-                }
+                out.extend(unrecorded(
+                    p,
+                    s,
+                    e,
+                    "RELAY journal entry -> broker, ACK lost (no checkpoint)",
+                    "RELAY journal entry -> broker, relay crashes before its checkpoint",
+                    &|d| d.publish(),
+                ));
             }
         }
         Worker::JournalExpiry { require_done } => {
@@ -1049,7 +1155,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
     }
 }
 
-fn consumer(p: &Problem, dedup: Dedup, s: &State, e: usize, out: &mut Vec<Transition>) {
+fn consumer(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Transition>) {
     let d = s.durable[e];
     if d.published <= d.consumed {
         return;
@@ -1064,21 +1170,30 @@ fn consumer(p: &Problem, dedup: Dedup, s: &State, e: usize, out: &mut Vec<Transi
             next: t,
         });
     };
-    match dedup {
+    // A handler that fails rolls its effect back. A consumer that acknowledges the failed
+    // delivery anyway drops the copy; otherwise the copy is delivered again later.
+    let drops = proto.acks_failures && p.failures.db_rollback;
+    match proto.dedup {
         Dedup::None => {
             emit("CONSUME: business effect + ACK [N+1]", true, &|d| {
                 d.effects = inc(d.effects);
                 d.consumed = inc(d.consumed);
             });
-            if p.failures.lost_acks {
+            if drops {
                 emit(
-                    "CONSUME: business effect, ACK lost -> redelivery [N+1]",
+                    "CONSUME: handler fails, ACK sent anyway (copy dropped, no effect)",
                     false,
-                    &|d| {
-                        d.effects = inc(d.effects);
-                    },
+                    &|d| d.consumed = inc(d.consumed),
                 );
             }
+            out.extend(unrecorded(
+                p,
+                s,
+                e,
+                "CONSUME: business effect, ACK lost -> redelivery [N+1]",
+                "CONSUME: business effect, consumer crashes before its ACK -> redelivery [N+1]",
+                &|d| d.effects = inc(d.effects),
+            ));
         }
         Dedup::Atomic => {
             if d.dedup {
@@ -1099,16 +1214,24 @@ fn consumer(p: &Problem, dedup: Dedup, s: &State, e: usize, out: &mut Vec<Transi
                         d.consumed = inc(d.consumed);
                     },
                 );
-                if p.failures.lost_acks {
+                if drops {
                     emit(
-                        "CONSUME: atomic {record id + effect}, ACK lost -> redelivery",
+                        "CONSUME: handler fails, {record id + effect} rolled back, ACK sent anyway (copy dropped)",
                         false,
-                        &|d| {
-                            d.effects = inc(d.effects);
-                            d.dedup = true;
-                        },
+                        &|d| d.consumed = inc(d.consumed),
                     );
                 }
+                out.extend(unrecorded(
+                    p,
+                    s,
+                    e,
+                    "CONSUME: atomic {record id + effect}, ACK lost -> redelivery",
+                    "CONSUME: atomic {record id + effect}, consumer crashes before its ACK -> redelivery",
+                    &|d| {
+                        d.effects = inc(d.effects);
+                        d.dedup = true;
+                    },
+                ));
             }
         }
     }

@@ -166,7 +166,8 @@ fn phase(e: &Edit) -> u8 {
         Edit::ChangeAuthority { .. }
         | Edit::ReplaceStep { .. }
         | Edit::ChangeWorker { .. }
-        | Edit::ChangeDedup { .. } => 1,
+        | Edit::ChangeDedup { .. }
+        | Edit::ChangeAcksFailures { .. } => 1,
     }
 }
 

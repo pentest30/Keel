@@ -231,11 +231,11 @@ fn problem() -> Value {
             {"name": "keys", "type": "array of integers 0..2, one per operation", "required": false, "meaning": "Aggregate targeted by each operation; capacity and ordering apply per aggregate. Omit for a single aggregate."},
         ],
         "failures": [
-            {"name": "max_crashes", "type": "integer 0..3", "default": f.max_crashes, "meaning": "Application crashes per run (volatile state lost, durable state kept)."},
+            {"name": "max_crashes", "type": "integer 0..3", "default": f.max_crashes, "meaning": "Crashes per run (volatile state lost, durable state kept): of the application, or of a relay or consumer between a send and its record."},
             {"name": "client_retries", "type": "boolean", "default": f.client_retries, "meaning": "Clients may retry a failed request with the same operation id."},
-            {"name": "lost_acks", "type": "boolean", "default": f.lost_acks, "meaning": "A send can succeed without its sender recording it, so it is sent again: the acknowledgement is lost, or the sender fails between the send and its record, also when the transport has no acknowledgement (a file drop). Applies to relays (the row is re-sent) and consumers (the copy is redelivered). A crash alone never separates a send from its record: turn this off only if they are atomic."},
-            {"name": "db_rollback", "type": "boolean", "default": f.db_rollback, "meaning": "A local database transaction can roll back."},
-            {"name": "broker_unavailable", "type": "boolean", "default": f.broker_unavailable, "meaning": "The broker can be temporarily unavailable to the request path."},
+            {"name": "lost_acks", "type": "boolean", "default": f.lost_acks, "meaning": "A send can succeed without its sender recording it, with no crash, so it is sent again: the acknowledgement is lost, or the write that records the send fails, also when the transport has no acknowledgement (a file drop). Applies to relays (the row is re-sent) and consumers (the copy is redelivered). A crash between a send and its record does the same even with this off, within max_crashes; turn both off only if every send is recorded atomically with it."},
+            {"name": "db_rollback", "type": "boolean", "default": f.db_rollback, "meaning": "A local database transaction can fail and roll back: the request's commit, or a consumer's effect. What a db_commit with swallows_errors and a consumer with acks_failures lose."},
+            {"name": "broker_unavailable", "type": "boolean", "default": f.broker_unavailable, "meaning": "The broker can be temporarily unavailable: a send on the request path fails, and an outbox_relay with gives_up or unconfirmed loses rows."},
             {"name": "journal_unavailable", "type": "boolean", "default": f.journal_unavailable, "meaning": "An independent journal can be temporarily unavailable to the request path."},
             {"name": "dedup_expiry", "type": "boolean", "default": f.dedup_expiry, "meaning": "Consumer dedup records can expire while copies can still be redelivered."},
             {"name": "append_dedup_window", "type": "boolean", "default": f.append_dedup_window, "meaning": "Broker and journal appends are deduplicated only within a window: a late client retry is a new append (enables INV-11, INV-12)."},
@@ -269,6 +269,7 @@ fn needs(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Vec<String> {
         steps,
         workers,
         dedup,
+        acks_failures: false,
         description: String::new(),
         evidence: Default::default(),
     };
@@ -311,12 +312,14 @@ fn protocol() -> Value {
                 effect: true,
                 outbox: true,
                 history: false,
+                swallows_errors: false,
             },
             json!({
                 "check": flag("Re-validate the domain invariant inside the transaction."),
                 "effect": flag("Write the business effect D(e)."),
                 "outbox": flag("Write a durable outbox record, read by an outbox_relay worker."),
                 "history": flag("Make the change visible in committed change history (CDC), read by a history_relay worker."),
+                "swallows_errors": opt("Weaker than a commit should be, never synthesized: the handler catches a failure inside the transaction and goes on, so the writes made before it commit (an outbox row without its effect, for example)."),
             }),
             "DB_COMMIT: one local transaction (an atomicity boundary). The commit point under database authority.",
         ),
@@ -350,13 +353,22 @@ fn protocol() -> Value {
         "ordered": opt("Rows of one aggregate are relayed in commit order (head-of-line)."),
         "positional": opt("Progress is one recorded position per aggregate; after a lost ACK everything from it is re-sent, in order (log-tailing connectors). Requires ordered = true."),
     });
+    let mut outbox_relay_fields = relay_fields.clone();
+    outbox_relay_fields["unconfirmed"] = opt(
+        "Weaker than a relay should be, never synthesized: marks a row sent without waiting for the broker's confirmation, so a message the broker drops counts as sent.",
+    );
+    outbox_relay_fields["gives_up"] = opt(
+        "Weaker than a relay should be, never synthesized: stops retrying a row once its retries fail and marks it failed, so it is never sent again.",
+    );
     let workers = vec![
         worker_entry(
             Worker::OutboxRelay {
                 ordered: false,
                 positional: false,
+                unconfirmed: false,
+                gives_up: false,
             },
-            relay_fields.clone(),
+            outbox_relay_fields,
             "RELAY: publish pending outbox records, mark them sent on ACK; retries until acknowledged.",
         ),
         worker_entry(
@@ -429,7 +441,7 @@ fn protocol() -> Value {
         ),
     ];
     json!({
-        "about": "A protocol (design): the request handler's steps, each one atomic; background workers that relay, project, resolve or expire durable records; and how the consumer deduplicates. Worker sets hold at most one worker of each kind.",
+        "about": "A protocol (design): the request handler's steps, each one atomic; background workers that relay, project, resolve or expire durable records; and how the consumer deduplicates and acknowledges. Worker sets hold at most one worker of each kind.",
         "fields": {
             "id": "String. Optional over MCP (default \"custom\").",
             "name": "String. Optional over MCP (default: the id).",
@@ -439,6 +451,7 @@ fn protocol() -> Value {
             "steps": "Array of 1 to 8 steps, executed in order by the request handler. Each is {\"primitive\": ..., fields}.",
             "workers": "Array of background workers, possibly empty. Each is {\"worker\": ..., fields}.",
             "dedup": "\"none\" | \"atomic\": the consumer's deduplication.",
+            "acks_failures": "Optional boolean, default false. Weaker than a consumer should be, never synthesized: the consumer acknowledges a delivery even when its handler fails, so the failed effect is never applied.",
             "evidence": "Optional; what supports each fact of the design (keel_schema part=evidence). Never changes a verdict.",
         },
         "commit_point": "The step that commits the decision: the first db_commit (database authority), append (broker) or journal (journal). keel_verify checks any composition and reports what goes wrong; keel_synthesize only builds candidates that have one.",
@@ -474,7 +487,7 @@ fn evidence() -> Value {
             "design.steps[i] (i from 0, one per step)",
             "design.workers[i] (i from 0, one per worker)",
             "design.workers (a design without workers: what shows that nothing else does the work, such as no job reading the outbox)",
-            "design.dedup",
+            "design.dedup (the consumer: how it deduplicates, and whether it acknowledges failed deliveries)",
         ],
         "problem_facts": crate::evidence::problem_facts(),
         "claims": "Reported without evidence when their document cites some: every fact of a design (a design that cites evidence describes a running system); in a problem, each capability declared yes or no and each failure declared less likely than its default (a fault turned off, fewer crashes). Requirements and allowed authorities are the question, not claims. A capability nothing supports should stay unknown.",
@@ -548,6 +561,8 @@ fn all_workers() -> Vec<Worker> {
         v.push(Worker::OutboxRelay {
             ordered,
             positional,
+            unconfirmed: false,
+            gives_up: false,
         });
     }
     v.push(Worker::OutboxCleanup { require_sent: true });
@@ -622,6 +637,7 @@ fn candidate_ids() -> Value {
         "example": "db:C.ceo|orelay,oexp+|dedup = database authority; DB_COMMIT[check+effect+outbox]; RELAY(outbox) and EXPIRE(outbox, after ACK); atomic consumer dedup.",
         "authorities": {"db": "database", "br": "broker", "jr": "journal"},
         "db_commit": "C.<flags>, flags in this order: c = check, e = effect, o = outbox, h = history (e.g. C.ce, C.ceo, C.eo).",
+        "weaker_variants": "Never synthesized: their codes, marked with '!', only name a design given to Keel. C.<flags>! (swallows_errors), orelay!u (unconfirmed), orelay!g (gives_up).",
         "steps": steps,
         "workers": workers,
         "usage": "Pass a candidate id as keel_verify protocol_id to verify it fully, with every property's evidence.",

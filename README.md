@@ -842,6 +842,19 @@ relay's results do not depend on the aggregate count.
     redelivery (`wait`), optionally deleting a commit marker after publishing
     (`cleanup`). The last two are verified but not synthesized.
 - **Consumer deduplication tactic:** none or atomic.
+- **Weaker variants**, verified but never synthesized. They describe code that does less
+  than the primitive it imitates, so that a model of that code gets a verdict instead
+  of a footnote:
+  - a `DB_COMMIT` that swallows errors (`swallows_errors`): the handler catches a failure
+    inside the transaction and goes on, so the writes made before it commit;
+  - a `RELAY` that does not wait for the broker's confirmation (`unconfirmed`), or that
+    gives up on a row after failed retries and marks it failed (`gives_up`);
+  - a consumer that acknowledges a delivery even when its handler fails
+    (`acks_failures`).
+
+  Each loses work only through a failure the model already has: a rollback for the
+  commit and the consumer, a broker outage for the relays. With that failure turned off,
+  it behaves like the primitive it weakens, and the report says so.
 
 Catalog entries carry a pattern name only as a label; the verifier never reads it.
 
@@ -884,10 +897,13 @@ groups: operations on the same aggregate are still interleaved in full.
 
 **Failure model.** The checker covers these failures:
 
-- application crashes, up to a configured bound
-- database rollback
-- broker unavailable on the request path
-- lost relay and consumer ACKs, which cause duplicate physical publications and redelivery
+- crashes, up to a configured bound: of the application, which loses its handlers'
+  volatile state, or of a relay or consumer between a send and its record, which then
+  makes the send again
+- database rollback, of the request's commit or of a consumer's effect
+- broker unavailable: a send on the request path fails, and the weaker relays lose rows
+- lost relay and consumer ACKs, or failed writes of the record, which cause duplicate
+  physical publications and redelivery without any crash
 - optionally, appends deduplicated only within a window, with lost responses and late
   client retries (`failures.append_dedup_window`, off by default)
 - optionally, consumer dedup records that expire while redeliveries are possible
@@ -1054,17 +1070,15 @@ docs/                  Field reports and the backlog they raise
   with their verdicts, the unknowns tree.
 - Checking evidence against a repository: each quote still at its lines, so a model that
   drifts from its code shows it.
-- A failure between a send and its record (a relay recording its progress, a consumer
-  acknowledging) as a fault of its own, instead of only through `failures.lost_acks`;
-  possibly separate acknowledgements for relays and consumers.
+- Separate acknowledgement failures for relays and consumers: `failures.lost_acks`
+  covers both today.
 - The model's fixed assumptions in `keel_schema`, so a modeler can compare them with the
   code before verifying.
 - `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
 - `keel_repair`: bound the search to the current design's length by default, or warn
   about its cost.
-- A sender that gives up: bounded retries, then the record marked failed and never sent
-  again. Fairness makes every send in Keel eventually succeed, so today this loss shows
-  only in the report, not in the verdict.
+- The weaker variants for the other senders: only the outbox relay can give up or skip
+  the broker's confirmation today, not the history or journal relays, nor an append.
 
 ## License
 

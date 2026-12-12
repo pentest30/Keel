@@ -495,12 +495,14 @@ fn repair_migrate_and_unknowns_match_the_cli() {
     assert_eq!(v["steps"][0]["breaks"], json!(["LIV-01", "LIV-03"]));
     assert_eq!(v["safe_order"], json!([4, 5, 1, 2, 3]));
 
-    // Unknowns: the CLI's decision tree, with each question's fact named.
+    // Unknowns: the CLI's decision tree, with each question's fact named. Without dedup, a
+    // lost ACK or a crash between a send and its record applies the effect twice.
     let (err, v) = s.tool(
         5,
         "keel_unknowns",
         json!({"scenario": "db-first", "protocol_id": "outbox-no-dedup",
-               "unknowns": ["design.dedup", "failures.lost_acks", "failures.client_retries"]}),
+               "unknowns": ["design.dedup", "failures.lost_acks", "failures.client_retries",
+                            "failures.max_crashes"]}),
     );
     assert!(!err, "{v}");
     check_output_schema(&tools, "keel_unknowns", &v);
@@ -516,6 +518,8 @@ fn repair_migrate_and_unknowns_match_the_cli() {
         "failures.lost_acks",
         "--unknown",
         "failures.client_retries",
+        "--unknown",
+        "failures.max_crashes",
         "--json",
     ]);
     assert_eq!(v["outcome"], cli["outcome"]);
