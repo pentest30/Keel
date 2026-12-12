@@ -1,0 +1,12 @@
+{
+  "name": "keel",
+  "description": "Keel, an architecture verification engine, for Claude Code.",
+  "owner": { "name": "pentest30" },
+  "plugins": [
+    {
+      "name": "keel",
+      "source": "./plugin",
+      "description": "Keel's MCP tools and the model-codebase skill."
+    }
+  ]
+}

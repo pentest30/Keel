@@ -1,0 +1,9 @@
+{
+  "name": "keel",
+  "version": "0.1.0",
+  "description": "Keel's MCP tools and a skill that models a codebase for Keel: how it commits a decision and publishes it, each fact citing the code that shows it, verified against crashes, lost acknowledgements and retries.",
+  "author": { "name": "pentest30" },
+  "homepage": "https://github.com/pentest30/Keel",
+  "repository": "https://github.com/pentest30/Keel",
+  "keywords": ["architecture", "verification", "outbox", "mcp"]
+}

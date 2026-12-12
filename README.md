@@ -192,6 +192,21 @@ examples, scenarios and catalog protocols are also exposed as resources:
   2024-11-05). Current clients send the version in each request's `_meta` and can call
   `server/discover` (2026-07-28). An unsupported version gets the list of supported ones.
 
+### Model a codebase (Claude Code plugin)
+
+The [plugin](plugin/README.md) starts `keel mcp` and adds the `model-codebase` skill: the
+assistant explores a repository, models how one flow commits a decision and publishes
+it, cites the file and lines behind each fact ([Evidence](#evidence-prototype)), verifies
+the model and reports the verdict, the claims without evidence and the questions that
+decide it. With `keel` on the `PATH`:
+
+```
+/plugin marketplace add pentest30/Keel
+/plugin install keel@keel
+```
+
+The skill is a plain Agent Skill, so other assistants can load it too.
+
 ## Run it
 
 You need Rust 1.85 or later (edition 2024). There are no external services.
@@ -964,6 +979,8 @@ tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate 
 tests/aggregates.rs    Aggregate groups explored separately agree with the whole model
 validation/            Cases checked against vendor documentation (cases.json, README.md)
 tests/validation.rs    Re-verifies every validation case
+plugin/                Claude Code plugin: `keel mcp` and the model-codebase skill
+.claude-plugin/        Marketplace entry for the plugin
 .github/workflows/     CI: rustfmt, clippy (warnings are errors) and the full test suite
 src/sim/config.rs      Workload inputs (units in names), validation, presets
 src/sim/engine.rs      Discrete-event simulator interpreting each design's stages
