@@ -6,8 +6,9 @@
 //! supports.
 //!
 //! Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
-//! `design.workers[i]` and `design.dedup` in a design; `allowed_authorities`,
-//! `capability.<name>`, `requirements.<name>` and `failures.<name>` in a problem.
+//! `design.workers[i]` (`design.workers` when there is none) and `design.dedup` in a
+//! design; `allowed_authorities`, `capability.<name>`, `requirements.<name>` and
+//! `failures.<name>` in a problem.
 
 use crate::protocol::Protocol;
 use crate::spec::{Capability, FailureModel, Problem, Tri};
@@ -69,11 +70,16 @@ pub fn capability_key(c: Capability) -> String {
         .unwrap_or_default()
 }
 
-/// The facts of a design, in the order reports list them.
+/// The facts of a design, in the order reports list them. A design without workers
+/// claims that nothing works in the background: that is `design.workers`.
 pub fn design_facts(p: &Protocol) -> Vec<String> {
     let mut out = vec!["design.authority".to_string()];
     out.extend((0..p.steps.len()).map(|i| format!("design.steps[{i}]")));
-    out.extend((0..p.workers.len()).map(|i| format!("design.workers[{i}]")));
+    if p.workers.is_empty() {
+        out.push("design.workers".into());
+    } else {
+        out.extend((0..p.workers.len()).map(|i| format!("design.workers[{i}]")));
+    }
     out.push("design.dedup".into());
     out
 }
@@ -222,6 +228,8 @@ fn design_value(p: &Protocol, fact: &str) -> String {
         p.authority.label().to_string()
     } else if fact == "design.dedup" {
         shown(serde_json::to_value(p.dedup).ok().as_ref())
+    } else if fact == "design.workers" {
+        "none".into()
     } else if let Some(i) = index("design.steps[") {
         p.steps.get(i).map(|s| s.describe()).unwrap_or_default()
     } else if let Some(i) = index("design.workers[") {

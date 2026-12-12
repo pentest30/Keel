@@ -47,6 +47,9 @@ repository being modeled. Do not commit them unless asked.
 5. Name facts as `keel_schema` part `evidence` lists them: `design.authority`,
    `design.steps[i]`, `design.workers[i]` and `design.dedup` (indexes from 0), then
    `capability.<name>`, `failures.<name>`, `requirements.<name>`, `allowed_authorities`.
+   A design without workers has the fact `design.workers`: cite what shows that nothing
+   else does the work, such as no job reading the outbox. `keel_repair` and
+   `keel_migrate` number request-path steps from 1: their "step 2" is `design.steps[1]`.
 6. When the code holds two paths for one flow (two publishers, an old relay beside a new
    one), model the one the user names, or ask. If you cannot ask, model the path that
    writes where the consumer reads; if configuration decides, the one the code presents
@@ -69,7 +72,7 @@ as `problem` and `protocol`.
 | `keel_schema` | `{"part": "protocol"}`; parts: `problem`, `protocol`, `evidence`, `properties`, `verdicts`, `candidate_ids`, `workload`, or none for all |
 | `keel_verify` | `{"problem_file": "keel/flow.problem.json", "protocol_file": "keel/flow.design.json", "traces": true}` |
 | `keel_unknowns` | the same files and `"unknowns": ["design.dedup", "failures.lost_acks"]` |
-| `keel_repair` | the same files and `"max_steps"`: the number of steps of the current design; widen only if nothing is found (a wider search can take minutes and gigabytes) |
+| `keel_repair` | the same files and `"max_steps"`: the number of steps of the current design, at most 4 (Keel's limit); widen only if nothing is found (a wider search can take minutes and gigabytes) |
 | `keel_migrate` | the same files and the chosen repair as `"target"` (its protocol JSON), so the repair is not searched again |
 
 ## Procedure
@@ -101,9 +104,10 @@ stacks. Write down the file and lines of each finding:
 - **Recovery**: outbox tables and the jobs that read them; when a relay marks a row sent
   (after the send succeeds, or before); jobs that purge rows, and whether they purge sent
   rows only; change data capture.
-- **Consumer**: how it applies the effect; how it recognizes a copy it already applied;
-  whether that record and the effect commit together; whether every copy of an event
-  carries the same identity.
+- **Consumers**: for each one, how it applies the effect; how it recognizes a copy it
+  already applied; whether that record and the effect commit together; when it
+  acknowledges, including when its handler fails; whether every copy of an event carries
+  the same identity.
 - **Retries and order**: client retries with the same operation id; redelivery; whether
   one aggregate's events must be applied in order, and what keeps them in order.
 - **Preconditions**: what must hold for the flow to run at all, such as a job registered
@@ -126,10 +130,15 @@ Code to design (check the exact fields in `keel_schema`):
 | ... and the transaction inserts an outbox row | ... and `outbox: true` |
 | A connector reads the database's change log (CDC) | `history: true` and worker `history_relay` |
 | The handler sends to a broker, a partner or a file share, with no durable record of the send | `publish` |
+| The handler writes outbox rows in its transaction and publishes them itself after the commit, and no job reads them again | `outbox: true`, then `publish`, and no worker: nothing recovers an unpublished row, and Keel recognizes a direct dual write |
 | A job sends unsent outbox rows and marks each sent once the send succeeds | worker `outbox_relay` (`ordered`, `positional` as the schema describes) |
 | A job deletes outbox rows | worker `outbox_cleanup`, `require_sent: true` only if it deletes sent rows only |
 | The consumer records the event's id and applies the effect in one transaction | `dedup: "atomic"` |
 | Any other duplicate check, or none | `dedup: "none"` |
+
+**Several consumers.** A design has one `dedup`. When the flow's events reach several
+consumers, model the weakest deduplication among those whose effect matters, and say in
+the report which consumer the design stands for.
 
 **Sends and their records.** Keel's relay sends a row and marks it sent in one step, and
 its consumer applies the effect and acknowledges in one step: a crash alone never
@@ -146,6 +155,18 @@ Cases the vocabulary does not express (rule 7):
 - A relay that gives each attempt a new identity (a new message id, a new file name):
   deduplication by id cannot recognize the copies, so model `dedup: "none"`.
 - Deduplication that replaces by key or reads past a watermark: model `dedup: "none"`.
+- A sender that gives up: bounded retries, then the row marked failed and never sent
+  again. Keel assumes that a failure never lasts forever, so its sends eventually
+  succeed: model the send as written, and report that the code loses the event without
+  any crash.
+- A consumer that acknowledges even when its handler fails (an acknowledgement after a
+  catch-all, or in a `finally`): model it as Keel's consumer, and report that a failed
+  effect is lost.
+- A handler that catches an exception and returns normally inside the transaction: what
+  it wrote before the exception commits, such as an outbox row without its effect. Keel
+  commits the effect and the outbox row together: report it.
+- A send that does not wait for the broker's confirmation: a message the broker drops
+  counts as sent. Report it.
 - A file written to a share and picked up on a schedule: the write is a publication, the
   pickup a consumer without acknowledgement, which reads the file again while it stays in
   place (keep `lost_acks`). Ask whether the consumer removes the file, and whether before
@@ -187,9 +208,9 @@ Call `keel_verify` with the problem and the design, traces on. Fix input errors 
 message says. Then read:
 
 - `verdict`, and `violated`: each violated property with its counterexample. Check that
-  the counterexample goes through behavior the code shows. When it goes through an
-  unknown (a partner's acknowledgement, say) and the code proves another route to the
-  same violation, describe the proven route in the report.
+  the counterexample goes through behavior the code shows. When the code proves another
+  route to the same violation, one that avoids an unknown (a partner's acknowledgement,
+  say) or needs fewer faults (no crash at all), describe it in the findings.
 - `unknown_capabilities`: what a CONDITIONAL verdict waits on.
 - `assumptions`: the model's fixed choices, such as "a retried commit is a no-op".
   Compare each with the code; a gap goes under "Outside the model".
@@ -201,8 +222,8 @@ message says. Then read:
 
 Call `keel_unknowns` with the facts you could not settle: `design.dedup` when the
 consumer's deduplication is unclear, `failures.<name>` for each fault you could neither
-confirm nor rule out, `capability.<name>` for capabilities left unknown (Keel adds those
-the design needs). Its `decision` tree orders the questions to ask, with the verdict each
+confirm nor rule out, `capability.<name>` for the capabilities left unknown that the
+design or a likely repair needs (Keel adds those the design needs). Its `decision` tree orders the questions to ask, with the verdict each
 answer leads to; `decisive` lists the facts that can change the verdict, and
 `not_worth_asking` those that never do. A fact the code settles is not a question: leave
 it out and say why.
@@ -218,8 +239,13 @@ every copy shares?".
 Call `keel_repair` bounded as in "Calls", then `keel_migrate` with the chosen repair as
 its target. Translate each repair like the questions: Keel's "dedup none -> atomic"
 assumes that copies share an identity; when they do not, the repair also needs a stable
-identity on the sending side. Present the repairs as options; the decision belongs to the
-team.
+identity on the sending side. A CONDITIONAL repair waits on capabilities: ask about them,
+even when `keel_unknowns` found them not worth asking for the current design.
+
+`keel_migrate` verifies each intermediate design as if deployed on an empty system (its
+`scope` says so). Ask which durable records exist today, such as unsent or failed outbox
+rows, and what the first new step would do with them. Present the repairs as options;
+the decision belongs to the team.
 
 ### 8. Report
 
@@ -235,7 +261,7 @@ keel unknowns --problem keel/flow.problem.json --protocol-file keel/flow.design.
     --unknown design.dedup --unknown failures.lost_acks
 keel repair --problem keel/flow.problem.json --protocol-file keel/flow.design.json
 # keel repair searches up to the problem's "limits": {"max_steps": n}: set n to the
-# number of steps of the design first
+# number of steps of the design first (at most 4)
 ```
 
 `keel verify` prints the evidence after the properties; add `--json` for the full result
