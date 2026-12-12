@@ -156,14 +156,14 @@ Other clients take the same command and argument, for example:
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `keel_verify` | a problem (`problem` inline, `problem_file` or `scenario`); a design (`protocol` inline, `protocol_file`, or `protocol_id`: a catalog id or a synthesized id such as `db:C.ceo\|orelay\|dedup`); `traces` (default true) | The verdict (VERIFIED, CONDITIONAL, REJECTED, INCONCLUSIVE), the violated properties with their counterexample traces, the unknown and unavailable capabilities, every property's verdict, the exploration statistics and the assumptions |
+| `keel_verify` | a problem (`problem` inline, `problem_file` or `scenario`); a design (`protocol` inline, `protocol_file`, or `protocol_id`: a catalog id or a synthesized id such as `db:C.ceo\|orelay\|dedup`); `traces` (default true) | The verdict (VERIFIED, CONDITIONAL, REJECTED, INCONCLUSIVE), the violated properties with their counterexample traces, the unknown and unavailable capabilities, every property's verdict, the exploration statistics, the assumptions and, when the inputs cite evidence, the facts it supports and the claims without evidence |
 | `keel_synthesize` | a problem; `max_steps`; `verbose`; `traces` | The outcome, the minimal verified designs, the minimal conditional designs with their conditions, the minimal relaxations when nothing is valid, and the rejections grouped by property. The pruning rules are included only with `verbose: true` |
 | `keel_repair` | a problem; the current design (`protocol`, `protocol_file` or `protocol_id`); `max_steps`; `slack` (default 0) | The current verdict with its short reasons, the closest verified repairs and, unless the design is already conditional, the closest conditional ones, each with its changes in plain words, recognized pattern and protocol JSON, and the search statistics |
 | `keel_migrate` | a problem; the current design; the target (`target` inline, `target_file` or `target_id`; default: the closest repair); `order` (a plan to check); `max_steps` | The numbered changes, the order found or the plan checked, with each step's verdict, what it fixes and breaks and the verifier's evidence, the changes that cannot go first, a safe order when the plan regresses, and the scope of the check |
 | `keel_unknowns` | a problem; a design; `unknowns` (facts such as `design.dedup`, `failures.lost_acks`, `capability.atomic_deduplication`); `combinations` (default false) | The shortest tree of questions that settles the verdict, each leaf with its verdict and reasons, the decisive facts and those not worth asking, the count per verdict and, on request, every combination |
 | `keel_catalog` | `id` (optional) | The reference protocols with their structure, recognized pattern, tactics and required capabilities, and the scenarios |
 | `keel_compare` | a problem; `max_steps`; `workload` (a preset or an inline object) or `workload_file`; `objectives`; `weights`; `workload_sensitivity`; `include` | Simulated metrics for each verified design, the Pareto frontier, the ranking and the sensitivity analyses (the per-repetition time series stay in `keel simulate --json`) |
-| `keel_schema` | `part` (optional) | The problem and protocol JSON: primitives, workers, dedup, capabilities, the INV and LIV properties with what enables each, the verdicts, the candidate id codes, the workload and the metrics |
+| `keel_schema` | `part` (optional) | The problem and protocol JSON: primitives, workers, dedup, capabilities, the evidence of each fact, the INV and LIV properties with what enables each, the verdicts, the candidate id codes, the workload and the metrics |
 
 Each result is JSON (`structuredContent`, repeated as text with the summary first). The
 examples, scenarios and catalog protocols are also exposed as resources:
@@ -507,6 +507,41 @@ flags leave a transactional outbox with atomic dedup verified in all 16 combinat
 Limits: answers are independent yes/no values; facts that constrain each other are not
 expressed. Only the consumer's deduplication is a design fact for now; other elements
 (a worker, a step flag) are not yet questions.
+
+## Evidence (prototype)
+
+A model of a running system is only as good as the facts it rests on. A problem and a
+design can say, fact by fact, what supports them: a file and its lines, a document, a
+person who confirmed it. Evidence never changes a verdict. The report lists the facts that
+cite evidence and the claims about the system that none supports, so a reviewer knows what
+to check first.
+
+```json
+"evidence": {
+  "design.steps[0]": [{
+    "source": "src/orders/place_order.rs", "line": 42, "end_line": 57,
+    "quote": "insert_order(&tx, &order)?; insert_outbox(&tx, &event)?; tx.commit()?;",
+    "note": "the order and its outbox row commit in one transaction"
+  }],
+  "design.workers[0]": [{ "source": "src/outbox/relay.rs", "line": 18 }]
+}
+```
+
+Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
+`design.workers[i]` and `design.dedup` in a design (indexes from 0); `allowed_authorities`,
+`capability.<name>`, `requirements.<name>` and `failures.<name>` in a problem. Each item
+needs a `source`; `line`, `end_line`, `quote` and `note` are optional. A key that names no
+fact of its document is an input error, with a hint when the fact belongs to the other one.
+
+A design that cites evidence describes a running system, so each of its facts that cites
+none is reported as a claim without evidence. In a problem that cites evidence, the claims
+are the capabilities declared yes or no and the failures declared less likely than Keel's
+defaults (a fault turned off, fewer crashes). An unknown capability claims nothing, and
+requirements are the question, not claims. `keel verify` prints both lists after the
+properties; `keel_verify` returns them under `evidence` (shape: `keel_schema part=evidence`).
+
+Limits: Keel does not open the sources, so a quote that no longer matches its lines goes
+unnoticed. A step's flags share the step's evidence.
 
 ## Simulation and comparison (M4)
 
@@ -918,11 +953,13 @@ src/recognize.rs       Structural pattern signatures (labels only, applied after
 src/repair.rs          Smallest changes from a current design to an admissible one (edit distance)
 src/migrate.rs         Orders of those changes in which no intermediate design regresses
 src/unknowns.rs        Which unknown facts decide the verdict (shortest decision tree)
+src/evidence.rs        What supports each fact of a model; claims without evidence
 tests/acceptance.rs    M1 exit, AC-01..09, AC-12, AC-13, AC-16, determinism, input validation
 tests/synthesis.rs     M2 exit (AC-01/AC-02 by synthesis), no-name rule, AC-12, minimality, determinism
 tests/repair.rs        Edit scripts, closest verified/conditional repairs, repair vs minimal synthesis
 tests/migrate.rs       Safe orders (outbox to CDC, dual write to outbox), rejected plans, regressions
 tests/unknowns.rs      Decisive and idle unknowns, automatic capability questions, limits
+tests/evidence.rs      Evidence keys and items, supported facts and claims, verdicts unchanged
 tests/m3.rs            M3: journal authority, INV-09/INV-10 ordering, aggregate keys, journal simulation
 tests/aggregates.rs    Aggregate groups explored separately agree with the whole model
 validation/            Cases checked against vendor documentation (cases.json, README.md)
@@ -997,3 +1034,5 @@ docs/                  Field reports and the backlog they raise
 - Structured counterexample traces (who acts, on whom, which steps are faults) and
   Mermaid diagrams in `keel adr`: counterexamples as sequences, migration plans as steps
   with their verdicts, the unknowns tree.
+- Checking evidence against a repository: each quote still at its lines, so a model that
+  drifts from its code shows it.

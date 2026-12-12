@@ -387,6 +387,10 @@ pub struct CandidateReport {
     pub exploration: Exploration,
     pub properties: Vec<PropertyResult>,
     pub assumptions: Vec<String>,
+    /// Which facts of the design and the problem cite evidence, and which claims about
+    /// the system none supports. Absent when neither cites any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<crate::evidence::EvidenceSummary>,
 }
 
 pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
@@ -655,6 +659,7 @@ fn report(
         exploration,
         properties,
         assumptions: assumptions(p, proto),
+        evidence: None,
     }
 }
 

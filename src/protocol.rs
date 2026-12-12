@@ -289,6 +289,9 @@ pub struct Protocol {
     pub workers: Vec<Worker>,
     pub dedup: Dedup,
     pub description: String,
+    /// What supports each fact of the design (never used to decide a verdict).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub evidence: crate::evidence::EvidenceMap,
 }
 
 impl Protocol {
@@ -318,6 +321,10 @@ impl Protocol {
                     self.id
                 ));
             }
+        }
+        let errors = crate::evidence::check_design(self);
+        if !errors.is_empty() {
+            return Err(format!("protocol {}: {}", self.id, errors.join("; ")));
         }
         Ok(())
     }

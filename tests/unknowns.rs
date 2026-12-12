@@ -51,6 +51,7 @@ fn job_runner(dedup: Dedup) -> Protocol {
         }],
         dedup,
         description: String::new(),
+        evidence: Default::default(),
     }
 }
 

@@ -218,6 +218,9 @@ pub struct Problem {
     pub failures: FailureModel,
     #[serde(default)]
     pub limits: Limits,
+    /// What supports each fact of the problem (never used to decide a verdict).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub evidence: crate::evidence::EvidenceMap,
 }
 
 impl Problem {
@@ -265,6 +268,7 @@ impl Problem {
         if self.limits.max_states == 0 {
             errors.push("limits.max_states must be positive".into());
         }
+        errors.extend(crate::evidence::check_problem(self));
         if errors.is_empty() {
             Ok(())
         } else {

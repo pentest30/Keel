@@ -12,10 +12,11 @@ use crate::synthesis::{step_code, worker_code};
 use crate::verify::{PropId, properties_for};
 use serde_json::{Map, Value, json};
 
-pub const PARTS: [&str; 7] = [
+pub const PARTS: [&str; 8] = [
     "all",
     "problem",
     "protocol",
+    "evidence",
     "properties",
     "verdicts",
     "candidate_ids",
@@ -34,9 +35,10 @@ pub fn describe(part: &str) -> Result<Value, String> {
             PARTS.join(", ")
         ));
     }
-    let builders: [Part; 6] = [
+    let builders: [Part; 7] = [
         ("problem", problem),
         ("protocol", protocol),
+        ("evidence", evidence),
         ("properties", properties),
         ("verdicts", verdicts),
         ("candidate_ids", candidate_ids),
@@ -206,6 +208,7 @@ fn problem() -> Value {
             "domain": "The finite business domain explored (below).",
             "failures": "Optional; the failures injected (below, with defaults).",
             "limits": "Optional; exploration and search budgets (below, with defaults).",
+            "evidence": "Optional; what supports each fact of the problem (keel_schema part=evidence). Never changes a verdict.",
         },
         "authorities": Authority::ALL.iter().map(|a| json!({
             "value": name_of(a),
@@ -257,6 +260,7 @@ fn needs(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Vec<String> {
         workers,
         dedup,
         description: String::new(),
+        evidence: Default::default(),
     };
     p.required_capabilities().keys().map(name_of).collect()
 }
@@ -425,6 +429,7 @@ fn protocol() -> Value {
             "steps": "Array of 1 to 8 steps, executed in order by the request handler. Each is {\"primitive\": ..., fields}.",
             "workers": "Array of background workers, possibly empty. Each is {\"worker\": ..., fields}.",
             "dedup": "\"none\" | \"atomic\": the consumer's deduplication.",
+            "evidence": "Optional; what supports each fact of the design (keel_schema part=evidence). Never changes a verdict.",
         },
         "commit_point": "The step that commits the decision: the first db_commit (database authority), append (broker) or journal (journal). keel_verify checks any composition and reports what goes wrong; keel_synthesize only builds candidates that have one.",
         "steps": steps,
@@ -437,8 +442,46 @@ fn protocol() -> Value {
             "steps: 1 to 8 entries.",
             "A positional relay requires ordered = true.",
             "A fenced resolver never waits (wait requires fence = false).",
+            "evidence: every key is a fact of this design (design.steps[i] needs a step i).",
         ],
         "example": catalog::get("outbox").expect("the outbox is in the catalog"),
+    })
+}
+
+fn evidence() -> Value {
+    json!({
+        "about": "Optional, in a problem and in a design: what supports each fact of the model, so a reviewer can check it. Evidence never changes a verdict; keel_verify reports the facts that cite evidence and the claims about the system that none supports.",
+        "shape": "Object {fact: [item, ...]}: each list names at least one item, each key a fact of the document that holds the map.",
+        "item": [
+            {"name": "source", "type": "string", "required": true, "meaning": "A repository path, a document, or who confirmed the fact."},
+            {"name": "line", "type": "integer >= 1", "required": false, "meaning": "First line cited in source."},
+            {"name": "end_line", "type": "integer >= line", "required": false, "meaning": "Last line cited, for a range; needs line."},
+            {"name": "quote", "type": "string", "required": false, "meaning": "A short excerpt of source at those lines."},
+            {"name": "note", "type": "string", "required": false, "meaning": "Why the source supports the fact."},
+        ],
+        "design_facts": [
+            "design.authority",
+            "design.steps[i] (i from 0, one per step)",
+            "design.workers[i] (i from 0, one per worker)",
+            "design.dedup",
+        ],
+        "problem_facts": crate::evidence::problem_facts(),
+        "claims": "Reported without evidence when their document cites some: every fact of a design (a design that cites evidence describes a running system); in a problem, each capability declared yes or no and each failure declared less likely than its default (a fault turned off, fewer crashes). Requirements and allowed authorities are the question, not claims. A capability nothing supports should stay unknown.",
+        "names": "The same names as keel_unknowns facts (design.dedup, failures.<name>, capability.<name>).",
+        "example": {
+            "design.steps[0]": [{
+                "source": "src/orders/place_order.rs",
+                "line": 42,
+                "end_line": 57,
+                "quote": "let tx = db.begin()?; insert_order(&tx, &order)?; insert_outbox(&tx, &event)?; tx.commit()?;",
+                "note": "the order and its outbox row commit in one transaction",
+            }],
+            "design.workers[0]": [{
+                "source": "src/outbox/relay.rs",
+                "line": 18,
+                "note": "polls unsent rows and marks them sent once the broker acknowledges",
+            }],
+        },
     })
 }
 

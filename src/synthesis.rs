@@ -706,6 +706,7 @@ pub fn enumerate(p: &Problem, authorities: &[Authority], respect_problem: bool) 
                         dedup,
                         description:
                             "Composed by bounded enumeration over the primitive vocabulary.".into(),
+                        evidence: Default::default(),
                     };
                     if respect_problem {
                         if !p.allowed_authorities.contains(&authority) {

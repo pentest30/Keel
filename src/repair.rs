@@ -300,6 +300,7 @@ impl Diff {
                 self.from.dedup
             },
             description: String::new(),
+            evidence: Default::default(),
         }
     }
 }

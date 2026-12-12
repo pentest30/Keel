@@ -21,6 +21,7 @@ fn design(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Protocol {
         workers,
         dedup,
         description: String::new(),
+        evidence: Default::default(),
     }
 }
 

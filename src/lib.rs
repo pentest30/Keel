@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod compare;
 pub mod control;
 pub mod engine;
+pub mod evidence;
 pub mod explore;
 pub mod liveness;
 pub mod mcp;
@@ -42,7 +43,11 @@ pub struct RunReport {
 pub fn run(problem: &spec::Problem, protocols: &[protocol::Protocol]) -> RunReport {
     let candidates: Vec<verify::CandidateReport> = protocols
         .iter()
-        .map(|p| verify::verify(problem, p))
+        .map(|p| {
+            let mut report = verify::verify(problem, p);
+            report.evidence = evidence::summarize(problem, p);
+            report
+        })
         .collect();
     let admissible = candidates
         .iter()
