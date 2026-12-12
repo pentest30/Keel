@@ -222,3 +222,33 @@ fn the_text_report_shows_sources_and_claims_without_evidence() {
     assert!(claims.contains("design.workers[1]"), "{text}");
     assert!(!claims.contains("design.steps[0]"), "{text}");
 }
+
+#[test]
+fn a_design_without_workers_claims_there_is_none() {
+    let mut design = catalog::get("dual-write-db-first").unwrap();
+    design
+        .evidence
+        .insert("design.authority".into(), cite("a.rs", Some(3), None));
+    let run = keel::run(&db_first_problem(), &[design.clone()]);
+    let e = run.candidates[0].evidence.as_ref().unwrap();
+    let none = e.unsupported.iter().find(|f| f.fact == "design.workers");
+    assert_eq!(none.map(|f| f.value.as_str()), Some("none"), "{e:?}");
+
+    design
+        .evidence
+        .insert("design.workers".into(), cite("jobs/README.md", None, None));
+    let run = keel::run(&db_first_problem(), &[design]);
+    let e = run.candidates[0].evidence.as_ref().unwrap();
+    assert!(facts(&e.supported).contains(&"design.workers"), "{e:?}");
+
+    // A design with workers names each one instead.
+    let mut outbox = catalog::get("outbox").unwrap();
+    outbox
+        .evidence
+        .insert("design.workers".into(), cite("a.rs", None, None));
+    let err = outbox.validate().unwrap_err();
+    assert!(
+        err.contains("'design.workers' is not a fact of the design"),
+        "{err}"
+    );
+}

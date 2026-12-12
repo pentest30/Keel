@@ -7,7 +7,7 @@ use crate::catalog;
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::sim::config::{PRESETS, preset};
 use crate::sim::stats::MetricId;
-use crate::spec::{Authority, Capability, FailureModel, Limits, Problem};
+use crate::spec::{Authority, Capability, FailureModel, Limits, Problem, Tri};
 use crate::synthesis::{step_code, worker_code};
 use crate::verify::{PropId, properties_for};
 use serde_json::{Map, Value, json};
@@ -203,7 +203,7 @@ fn problem() -> Value {
             "schema": "\"keel.problem/0.1\". Optional over MCP (filled in when absent).",
             "name": "Free text. Optional over MCP.",
             "allowed_authorities": "Non-empty array of authorities (below): where the authoritative business decision may be committed.",
-            "capabilities": "Object {capability: \"yes\" | \"no\" | \"unknown\"}. A missing capability is \"unknown\". Keel never assumes one: a design needing an unknown capability is CONDITIONAL, one needing a \"no\" capability is REJECTED.",
+            "capabilities": "Object {capability: \"yes\" | \"no\" | \"unknown\"}. A missing capability is \"unknown\". Keel never assumes one: a design needing an unknown capability is CONDITIONAL, one needing a \"no\" capability is REJECTED. Start from unknown, as the example does; declare yes or no only with evidence.",
             "requirements": "Object of booleans (below). The first five are required.",
             "domain": "The finite business domain explored (below).",
             "failures": "Optional; the failures injected (below, with defaults).",
@@ -246,8 +246,18 @@ fn problem() -> Value {
             {"name": "max_candidates", "type": "integer", "default": l.max_candidates, "meaning": "Candidates verified per synthesis; beyond it the search is truncated."},
             {"name": "explore_product", "type": "boolean", "default": l.explore_product, "meaning": "Explore independent aggregates together instead of separately (same verdicts, more states)."},
         ],
-        "example": catalog::db_first_problem(),
+        "example": example_problem(),
     })
+}
+
+/// The example problem: the db-first scenario with its capabilities unknown, as a model of
+/// a running system starts them (each yes or no needs evidence).
+fn example_problem() -> Problem {
+    let mut p = catalog::db_first_problem();
+    for v in p.capabilities.values_mut() {
+        *v = Tri::Unknown;
+    }
+    p
 }
 
 fn needs(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Vec<String> {
@@ -463,6 +473,7 @@ fn evidence() -> Value {
             "design.authority",
             "design.steps[i] (i from 0, one per step)",
             "design.workers[i] (i from 0, one per worker)",
+            "design.workers (a design without workers: what shows that nothing else does the work, such as no job reading the outbox)",
             "design.dedup",
         ],
         "problem_facts": crate::evidence::problem_facts(),

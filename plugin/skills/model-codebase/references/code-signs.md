@@ -29,6 +29,10 @@ conditional update enforces the rule inside it (`check: true`). A read before th
 transaction that decides whether to write is a `read_check`; a lookup that only finds a
 retried request's earlier record decides how to write, and is not one.
 
+A catch-all inside the transaction that returns normally (a command handler that catches
+every exception and returns false, say) commits what was written before the exception:
+note what each handler writes before the code that can throw.
+
 ## Sends on the request path
 
 - Brokers: Kafka `send` or `Produce`, RabbitMQ `BasicPublish` or `convertAndSend`, Azure
@@ -39,6 +43,8 @@ retried request's earlier record decides how to write, and is not one.
   `WebClient`), webhooks, SFTP uploads, writes to shared folders.
 - In-process notifications (MediatR, Spring application events) are not sends: follow
   them to their handlers.
+- Whether a send waits for the broker's confirmation (RabbitMQ publisher confirms, Kafka
+  `acks`): without it, a message the broker drops counts as sent.
 
 ## Outbox tables and relays
 
@@ -53,8 +59,12 @@ retried request's earlier record decides how to write, and is not one.
 
 For each relay, read: which rows it selects and in what order; when it marks a row sent
 (after the send succeeds, or before), and whether the send and the mark are separate
-steps; what it does when a send fails; whether each attempt reuses the row's identity;
-whether two instances can run at once. For each purge job, read its `WHERE` clause.
+steps; what it does when a send fails, and whether it gives up (a row marked failed and
+never selected again); whether each attempt reuses the row's identity; whether two
+instances can run at once. For each purge job, read its `WHERE` clause.
+
+A handler that publishes its own outbox rows right after the commit is not a relay: look
+for a job that reads the rows it left unpublished.
 
 Jobs registered by configuration (a recurring-job list, a cron table) run only if the
 configuration says so: whether and how often they run is a question.
@@ -73,7 +83,9 @@ streams. The retention setting bounds the history.
   index on a message id; `INSERT ... ON CONFLICT DO NOTHING`; cache checks such as Redis
   `SETNX`. It is atomic only if the record commits in the same transaction as the effect.
 - Acknowledgement: automatic before processing, or manual after the commit
-  (`enable.auto.commit`, `autoAck`, where `BasicAck` or `commitSync` is called).
+  (`enable.auto.commit`, `autoAck`, where `BasicAck` or `commitSync` is called), and
+  whether a delivery whose handler failed is acknowledged anyway (after a catch-all, or
+  in a `finally`).
 - File pickups: whether the consumer removes or moves a file once loaded, and whether
   before or after its own commit; a file left in place can be read again.
 

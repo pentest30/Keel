@@ -747,14 +747,19 @@ fn catalog_schema_compare_and_resources() {
     ] {
         assert!(schema[part].is_object(), "{part}");
     }
-    // The schema's example problem and protocol verify as given.
+    // The schema's example problem and protocol verify as given. The example's capabilities
+    // are unknown, as a model of a running system starts, so the verdict waits on them.
     let (err, v) = s.tool(
         4,
         "keel_verify",
         json!({"problem": schema["problem"]["example"], "protocol": schema["protocol"]["example"]}),
     );
     assert!(!err, "{v}");
-    assert_eq!(v["verdict"], "VERIFIED");
+    assert_eq!(v["verdict"], "CONDITIONAL");
+    assert!(
+        !v["unknown_capabilities"].as_array().unwrap().is_empty(),
+        "{v}"
+    );
 
     let mut problem: Value =
         serde_json::from_str(&std::fs::read_to_string(EXAMPLE_PROBLEM).unwrap()).unwrap();

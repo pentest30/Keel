@@ -543,7 +543,8 @@ to check first.
 ```
 
 Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
-`design.workers[i]` and `design.dedup` in a design (indexes from 0); `allowed_authorities`,
+`design.workers[i]` (`design.workers` for a design without workers) and `design.dedup`
+in a design (indexes from 0); `allowed_authorities`,
 `capability.<name>`, `requirements.<name>` and `failures.<name>` in a problem. Each item
 needs a `source`; `line`, `end_line`, `quote` and `note` are optional. A key that names no
 fact of its document is an input error, with a hint when the fact belongs to the other one.
@@ -1061,6 +1062,9 @@ docs/                  Field reports and the backlog they raise
 - `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
 - `keel_repair`: bound the search to the current design's length by default, or warn
   about its cost.
+- A sender that gives up: bounded retries, then the record marked failed and never sent
+  again. Fairness makes every send in Keel eventually succeed, so today this loss shows
+  only in the report, not in the verdict.
 
 ## License
 
