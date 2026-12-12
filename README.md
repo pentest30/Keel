@@ -1053,3 +1053,11 @@ docs/                  Field reports and the backlog they raise
   with their verdicts, the unknowns tree.
 - Checking evidence against a repository: each quote still at its lines, so a model that
   drifts from its code shows it.
+- A failure between a send and its record (a relay recording its progress, a consumer
+  acknowledging) as a fault of its own, instead of only through `failures.lost_acks`;
+  possibly separate acknowledgements for relays and consumers.
+- The model's fixed assumptions in `keel_schema`, so a modeler can compare them with the
+  code before verifying.
+- `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
+- `keel_repair`: bound the search to the current design's length by default, or warn
+  about its cost.

@@ -19,8 +19,9 @@ consumer's deduplication.> Keel structure: `<signature>`.
 ## Findings
 
 <For each violated property: its code and title, what goes wrong in plain words, the
-counterexample in a few steps, and the code it points to. For CONDITIONAL: the
-capabilities the verdict waits on.>
+counterexample in a few steps, and the code it points to. When the counterexample goes
+through an unknown and the code proves another route to the same violation, describe
+that route too. For CONDITIONAL: the capabilities the verdict waits on.>
 
 ## Evidence
 
@@ -33,21 +34,32 @@ capabilities the verdict waits on.>
 | Fact | Value | What would settle it |
 |---|---|---|
 
+<Also list the facts kept as the conservative choice rather than observed (their note
+says so): they are questions too.>
+
 ## Questions that decide the verdict
 
-<From keel_unknowns, in the order of its decision tree: each question, who can answer it
-(a role, such as the database administrators or the partner), and the verdict each answer
-leads to. Then the facts not worth asking.>
+<From keel_unknowns, in the order of its decision tree, each translated into the domain's
+terms: the question, who can answer it (a role, such as the database administrators or
+the partner), and the verdict each answer leads to. Then the facts not worth asking, and
+the facts the code settles.>
+
+## Questions outside Keel
+
+<Hops and preconditions Keel cannot express, whose answers decide whether the model
+describes the running system: where a file lands, whether a job runs, what a consumer
+does with a partial file. For each: who can answer it and why it matters.>
 
 ## Options
 
-<When the design is not verified: the repairs from keel_repair with their changes in
-plain words, and the order from keel_migrate. Options for the team, not decisions.>
+<When the design is not verified: the repairs from keel_repair, translated into the
+domain's terms with their changes in plain words, and the order from keel_migrate.
+Options for the team, not decisions.>
 
 ## Outside the model
 
 <What the code does that Keel's vocabulary does not express, how it was modeled instead,
-and the paths not modeled.>
+Keel's assumptions the code does not meet, and the paths not modeled.>
 
 ## Scope
 

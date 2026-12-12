@@ -233,7 +233,7 @@ fn problem() -> Value {
         "failures": [
             {"name": "max_crashes", "type": "integer 0..3", "default": f.max_crashes, "meaning": "Application crashes per run (volatile state lost, durable state kept)."},
             {"name": "client_retries", "type": "boolean", "default": f.client_retries, "meaning": "Clients may retry a failed request with the same operation id."},
-            {"name": "lost_acks", "type": "boolean", "default": f.lost_acks, "meaning": "Acknowledgements (broker to relay, consumer to broker) can be lost, causing redelivery."},
+            {"name": "lost_acks", "type": "boolean", "default": f.lost_acks, "meaning": "A send can succeed without its sender recording it, so it is sent again: the acknowledgement is lost, or the sender fails between the send and its record, also when the transport has no acknowledgement (a file drop). Applies to relays (the row is re-sent) and consumers (the copy is redelivered). A crash alone never separates a send from its record: turn this off only if they are atomic."},
             {"name": "db_rollback", "type": "boolean", "default": f.db_rollback, "meaning": "A local database transaction can roll back."},
             {"name": "broker_unavailable", "type": "boolean", "default": f.broker_unavailable, "meaning": "The broker can be temporarily unavailable to the request path."},
             {"name": "journal_unavailable", "type": "boolean", "default": f.journal_unavailable, "meaning": "An independent journal can be temporarily unavailable to the request path."},

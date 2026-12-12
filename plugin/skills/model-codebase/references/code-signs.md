@@ -26,7 +26,8 @@ each hit. A hit is a lead, not evidence; the evidence is the lines you read.
 
 Read what the transaction writes, and whether a unique index, a version column or a
 conditional update enforces the rule inside it (`check: true`). A read before the
-transaction that decides whether to write is a `read_check`.
+transaction that decides whether to write is a `read_check`; a lookup that only finds a
+retried request's earlier record decides how to write, and is not one.
 
 ## Sends on the request path
 
@@ -51,9 +52,12 @@ transaction that decides whether to write is a `read_check`.
   Kubernetes `CronJob`, systemd timers.
 
 For each relay, read: which rows it selects and in what order; when it marks a row sent
-(after the send is acknowledged, or before); what it does when a send fails; whether each
-attempt reuses the row's identity; whether two instances can run at once. For each purge
-job, read its `WHERE` clause.
+(after the send succeeds, or before), and whether the send and the mark are separate
+steps; what it does when a send fails; whether each attempt reuses the row's identity;
+whether two instances can run at once. For each purge job, read its `WHERE` clause.
+
+Jobs registered by configuration (a recurring-job list, a cron table) run only if the
+configuration says so: whether and how often they run is a question.
 
 ## Change data capture
 
@@ -70,6 +74,8 @@ streams. The retention setting bounds the history.
   `SETNX`. It is atomic only if the record commits in the same transaction as the effect.
 - Acknowledgement: automatic before processing, or manual after the commit
   (`enable.auto.commit`, `autoAck`, where `BasicAck` or `commitSync` is called).
+- File pickups: whether the consumer removes or moves a file once loaded, and whether
+  before or after its own commit; a file left in place can be read again.
 
 ## Retries
 
