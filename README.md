@@ -991,3 +991,6 @@ docs/                  Field reports and the backlog they raise
 - Validation against systems Keel's catalog was not written around (for example Marten
   or Axon), to test whether Keel finds failures no one wrote down.
 - Calibrating the simulator's stations and costs against measurements.
+- The backlog from a field case (a file drop over SFTP with scheduled pickup) in
+  [docs/field-report-sftp.md](docs/field-report-sftp.md): relays that re-emit under a new
+  identity, more consumer dedup modes, and the inbox as the next family.
