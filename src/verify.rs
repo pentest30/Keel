@@ -76,6 +76,26 @@ pub enum PropId {
 }
 
 impl PropId {
+    pub const ALL: [PropId; 17] = [
+        PropId::Inv01,
+        PropId::Inv02,
+        PropId::Inv03,
+        PropId::Inv04,
+        PropId::Inv05,
+        PropId::Inv06,
+        PropId::Inv07,
+        PropId::Inv08,
+        PropId::Inv09,
+        PropId::Inv10,
+        PropId::Inv11,
+        PropId::Inv12,
+        PropId::Liv01,
+        PropId::Liv02,
+        PropId::Liv03,
+        PropId::Liv04,
+        PropId::Liv05,
+    ];
+
     pub fn code(self) -> &'static str {
         match self {
             PropId::Inv01 => "INV-01",
@@ -636,6 +656,40 @@ fn report(
         properties,
         assumptions: assumptions(p, proto),
     }
+}
+
+/// Short reasons for a verdict, from the same sources as the verifier's: an authority
+/// the problem forbids, broken properties, unavailable or unknown capabilities,
+/// inconclusive properties. A verdict none of them explains keeps the verifier's reasons.
+pub fn short_reasons(p: &Problem, r: &CandidateReport) -> Vec<String> {
+    let mut out = Vec::new();
+    if !p.allowed_authorities.contains(&r.protocol.authority) {
+        out.push(format!(
+            "authority '{}' not allowed",
+            r.protocol.authority.label()
+        ));
+    }
+    out.extend(
+        r.properties
+            .iter()
+            .filter(|x| x.verdict == Verdict::Rejected)
+            .map(|x| x.id.code().to_string()),
+    );
+    out.extend(r.capabilities.iter().filter_map(|c| match c.declared {
+        Tri::No => Some(format!("{} unavailable", c.capability.label())),
+        Tri::Unknown => Some(format!("{} unknown", c.capability.label())),
+        Tri::Yes => None,
+    }));
+    out.extend(
+        r.properties
+            .iter()
+            .filter(|x| x.verdict == Verdict::Inconclusive)
+            .map(|x| format!("{} inconclusive", x.id.code())),
+    );
+    if out.is_empty() && r.verdict != Verdict::Verified {
+        out.clone_from(&r.reasons);
+    }
+    out
 }
 
 fn check_safety(p: &Problem, g: &Graph, id: PropId) -> PropertyResult {

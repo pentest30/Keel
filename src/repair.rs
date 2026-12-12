@@ -16,7 +16,8 @@
 //! kind), for a change of the consumer deduplication tactic and for a change of authority.
 
 use crate::ENGINE_VERSION;
-use crate::engine::verify_parallel;
+use crate::control::Control;
+use crate::engine::verify_parallel_ctl;
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::recognize::{Recognition, recognize};
 use crate::spec::{Authority, Problem};
@@ -425,6 +426,16 @@ pub struct RepairReport {
 /// Keeps, for each verdict, the repairs whose distance is at most the smallest one plus
 /// `slack`.
 pub fn repair(p: &Problem, current: &Protocol, slack: usize) -> RepairReport {
+    repair_ctl(p, current, slack, &Control::default()).expect("not cancelled")
+}
+
+/// As [`repair`], stopping at the next candidate when cancelled (then `None`).
+pub fn repair_ctl(
+    p: &Problem,
+    current: &Protocol,
+    slack: usize,
+    ctl: &Control,
+) -> Option<RepairReport> {
     let current_report = verify(p, current);
     let max_steps = p
         .limits
@@ -448,7 +459,7 @@ pub fn repair(p: &Problem, current: &Protocol, slack: usize) -> RepairReport {
         search_truncated: false,
     };
     if current_report.verdict == Verdict::Verified {
-        return report;
+        return Some(report);
     }
 
     let authorities: Vec<Authority> = Authority::ALL
@@ -457,7 +468,9 @@ pub fn repair(p: &Problem, current: &Protocol, slack: usize) -> RepairReport {
         .collect();
     let en = enumerate(&space, &authorities, true);
     report.search_truncated = en.truncated;
-    let results = verify_parallel(p, &en.candidates);
+    let results: Vec<(CandidateReport, Option<u64>)> = verify_parallel_ctl(p, &en.candidates, ctl)
+        .into_iter()
+        .collect::<Option<_>>()?;
     report.candidates_verified = results.len();
 
     let mut verified = Vec::new();
@@ -484,7 +497,7 @@ pub fn repair(p: &Problem, current: &Protocol, slack: usize) -> RepairReport {
     } else {
         RepairOutcome::NoRepair
     };
-    report
+    Some(report)
 }
 
 type Ranked = (usize, String, Option<u64>, Vec<Edit>, Protocol);

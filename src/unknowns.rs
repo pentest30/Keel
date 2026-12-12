@@ -16,7 +16,7 @@
 use crate::ENGINE_VERSION;
 use crate::protocol::{Dedup, Protocol};
 use crate::spec::{Capability, Problem, Tri};
-use crate::verify::{CandidateReport, Verdict, verify};
+use crate::verify::{CandidateReport, Verdict, short_reasons, verify};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -178,6 +178,15 @@ impl Fact {
     }
 }
 
+/// Every fact that can be asked: the consumer's deduplication, each failure, each
+/// capability.
+pub fn all_facts() -> Vec<Fact> {
+    let mut out = vec![Fact::Dedup, Fact::MaxCrashes];
+    out.extend(FAILURES.iter().map(|(_, f, _)| *f));
+    out.extend(Capability::ALL.into_iter().map(Fact::Capability));
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Question {
     /// Letter used in the report.
@@ -237,40 +246,6 @@ pub struct UnknownsReport {
     /// The shortest tree of questions that settles the verdict.
     pub decision: Decision,
     pub outcome: UnknownsOutcome,
-}
-
-/// Short reasons for a verdict, from the same sources as the verifier's: an authority
-/// the problem forbids, broken properties, unavailable or unknown capabilities,
-/// inconclusive properties. A verdict none of them explains keeps the verifier's reasons.
-fn reasons(p: &Problem, r: &CandidateReport) -> Vec<String> {
-    let mut out = Vec::new();
-    if !p.allowed_authorities.contains(&r.protocol.authority) {
-        out.push(format!(
-            "authority '{}' not allowed",
-            r.protocol.authority.label()
-        ));
-    }
-    out.extend(
-        r.properties
-            .iter()
-            .filter(|x| x.verdict == Verdict::Rejected)
-            .map(|x| x.id.code().to_string()),
-    );
-    out.extend(r.capabilities.iter().filter_map(|c| match c.declared {
-        Tri::No => Some(format!("{} unavailable", c.capability.label())),
-        Tri::Unknown => Some(format!("{} unknown", c.capability.label())),
-        Tri::Yes => None,
-    }));
-    out.extend(
-        r.properties
-            .iter()
-            .filter(|x| x.verdict == Verdict::Inconclusive)
-            .map(|x| format!("{} inconclusive", x.id.code())),
-    );
-    if out.is_empty() && r.verdict != Verdict::Verified {
-        out.clone_from(&r.reasons);
-    }
-    out
 }
 
 /// Full verification of every (problem, design) case, on all cores, in input order.
@@ -455,7 +430,7 @@ pub fn unknowns(p: &Problem, design: &Protocol, asked: &[Fact]) -> Result<Unknow
         .map(|(answers, ((q, _), r))| Combination {
             answers,
             verdict: r.verdict,
-            reasons: reasons(q, r),
+            reasons: short_reasons(q, r),
         })
         .collect();
 
