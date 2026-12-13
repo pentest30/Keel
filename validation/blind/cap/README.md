@@ -37,3 +37,31 @@ route is discarded and still marked *Succeeded*.
 - **Strongest evidence:** a reproduction against a real RabbitMQ, for example a test with a
   broker that nacks (a queue with `x-max-length` and `x-overflow: reject-publish`). Under
   C2, CAP would record the nacked message as *Succeeded*.
+
+## Results
+
+Predictions were committed in `294e53f`. The search for evidence came afterwards; see
+`scores.json` for quotes and links.
+
+| Id | Score | Evidence |
+|---|---|---|
+| C1 | **confirmed** | [dotnetcore/CAP#1822](https://github.com/dotnetcore/CAP/issues/1822) diagnoses the send path both configurations share: `BasicPublishAsync(..., false, ...) then Success`. |
+| C2 | **confirmed** | The same report: "the channel is created with confirmation tracking disabled", and RabbitMQ.Client 7 "does not then wait for a per-publication broker acknowledgement". A reproduction against a broker that nacks ([comment](https://github.com/dotnetcore/CAP/issues/1822#issuecomment-7672015463)): CAP 10.1.0 records the message *Succeeded* while CAP 8.3.2 records it *Failed*. |
+| O1 | **confirmed** | The same report: "Publication also hardcodes mandatory=false", and "CAP reports Succeeded, although no queue receives the message." |
+
+**Reading the results:**
+
+- **All three confirmed, by one independent report.** It was opened on 2026-10-30 by a
+  user of CAP, with a code-level diagnosis and a reproduction. No maintainer has answered
+  it yet.
+- **The report predates the predictions.** It was not read until after they were
+  committed, but, as for D1 in `../README.md`, the repository can only show that the
+  predictions were recorded before the scores.
+- **Keel's framing adds something.** The report asks for a new option ("opt-in tracked
+  confirms"). The predictions say that the existing option stopped working in v8.3.3, when
+  the upgrade to RabbitMQ.Client 7 dropped the wait for confirmations. The reproduction
+  supports that: 8.3.2 detects the nack, 10.1.0 does not.
+- **The reproduction is not independent.** The author of the predictions ran it, after
+  they were committed. It is evidence of the behavior, not a second report.
+- **C1 is the weakest.** With the default options nothing waits for the broker by design.
+  It is still worth stating, because CAP documents at-least-once delivery.

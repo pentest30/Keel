@@ -1,0 +1,56 @@
+{
+  "schema": "keel.blind-scores/0.1",
+  "predictions_commit": "294e53f",
+  "searched": "2026-12-13, after the predictions commit (11:58 UTC)",
+  "search": "A search of dotnetcore/CAP's issues for the option's name (PublishConfirms), then reading the hits at their source. The strongest evidence the predictions asked for, a reproduction against a real broker that nacks, was run by the author of the predictions after they were committed, and posted on the issue found.",
+  "scores": [
+    {
+      "id": "C1",
+      "score": "confirmed",
+      "strength": "one independent user report with a code-level diagnosis of the send path that both configurations share: the publish returns and the row is marked Succeeded, with nothing waiting for the broker. The report's own scenario uses PublishConfirms = true. With the default options the loss follows from a documented choice (confirms off), not from a regression.",
+      "evidence": [
+        {"url": "https://github.com/dotnetcore/CAP/issues/1822", "title": "[Feature] RabbitMQ: opt-in tracked confirms, mandatory returns and passive exchange checks", "opened": "2026-10-30",
+         "quotes": [
+           "BasicPublishAsync(..., false, ...) then Success; exceptions already become Failed.",
+           "An unroutable publication can be confirmed and discarded while CAP records success."
+         ]}
+      ],
+      "notes": "C1 is the weakest of the three: a reader of the default configuration could expect it. It is still worth stating, because CAP documents at-least-once delivery, and its default does not deliver at least once to the broker."
+    },
+    {
+      "id": "C2",
+      "score": "confirmed",
+      "strength": "one independent user report with a code-level diagnosis and a reproduction, opened before the predictions; no maintainer response yet. A second reproduction, against a broker that nacks, shows the regression: CAP 8.3.2 detects the nack, CAP 10.1.0 records the message as sent. It was run by the author of the predictions, after they were committed: it is evidence, not an independent report.",
+      "evidence": [
+        {"url": "https://github.com/dotnetcore/CAP/issues/1822", "title": "[Feature] RabbitMQ: opt-in tracked confirms, mandatory returns and passive exchange checks", "opened": "2026-10-30",
+         "quotes": [
+           "With CAP 10.0.2, setting PublishConfirms=true selects confirm mode, but the channel is created with confirmation tracking disabled.",
+           "RabbitMQ.Client 7 does not then wait for a per-publication broker acknowledgement inside BasicPublishAsync.",
+           "Inspect the CAP-created channel: confirms enabled, tracking disabled. This is the source-backed evidence for the missing wait, not a timing-only assertion."
+         ]},
+        {"url": "https://github.com/dotnetcore/CAP/issues/1822#issuecomment-7672015463", "posted": "2026-12-13T12:16:03Z",
+         "quotes": [
+           "I reproduced this against a real broker, and it is a regression since v8.3.3, not only a missing feature.",
+           "CAP 10.1.0, `PublishConfirms = true` | `cap.published`: **Succeeded, Retries 0**; message in no queue",
+           "CAP 8.3.2, `PublishConfirms = true` | `cap.published`: **Failed, Retries 3** (nack detected, row stays retryable)"
+         ],
+         "note": "by the author of the predictions, after the predictions commit"}
+      ],
+      "notes": "The independent report frames the behavior as a missing feature (opt-in tracked confirms). The prediction frames it as a regression since v8.3.3, when the upgrade to RabbitMQ.Client 7 dropped the wait for confirmations; the reproduction supports that framing."
+    },
+    {
+      "id": "O1",
+      "score": "confirmed",
+      "strength": "the same independent report, with a minimal reproduction (an exchange with no matching binding).",
+      "evidence": [
+        {"url": "https://github.com/dotnetcore/CAP/issues/1822", "title": "[Feature] RabbitMQ: opt-in tracked confirms, mandatory returns and passive exchange checks", "opened": "2026-10-30",
+         "quotes": [
+           "Publication also hardcodes mandatory=false.",
+           "CAP reports Succeeded, although no queue receives the message."
+         ]}
+      ],
+      "notes": "O1 was recorded outside Keel's model: Keel has no notion of routing. It is scored because it was committed with the predictions."
+    }
+  ],
+  "summary": "The two failure predictions and the observation made outside the model are confirmed by one independent report, which was opened before the predictions but not read until after they were committed; this cannot be shown from the repository alone. A reproduction by the author of the predictions also shows that C2 is a regression since v8.3.3. No maintainer has answered the report yet."
+}

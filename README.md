@@ -324,12 +324,17 @@ See `validation/README.md`, re-checked by `tests/validation.rs`.
 
 That validation is partly circular, because the catalog was written with those failures
 in mind. `validation/blind/` holds predictions for designs that were not in the catalog:
-Dapr's transactional outbox (two modes) and Wolverine's durable outbox. Each was encoded
-from the vendor's mechanism documentation and source only. The predictions were
-committed before any search for evidence, and are scored afterwards. Of four failure predictions, one is confirmed by
-an independent report ([dapr/dapr#11267](https://github.com/dapr/dapr/issues/11267):
-intents of failed transactions are redelivered indefinitely), three have no evidence
-either way, and none is refuted.
+Dapr's transactional outbox (two modes), Wolverine's durable outbox and DotNetCore.CAP's
+RabbitMQ transport. Each was encoded from the vendor's mechanism documentation and source
+only. The predictions were committed before any search for evidence, and are scored
+afterwards. Of six failure predictions, three are confirmed by independent reports, three
+have no evidence either way, and none is refuted:
+- [dapr/dapr#11267](https://github.com/dapr/dapr/issues/11267): intents of failed
+  transactions are redelivered indefinitely;
+- [dotnetcore/CAP#1822](https://github.com/dotnetcore/CAP/issues/1822): CAP marks a message
+  sent without waiting for the broker, even with `PublishConfirms` on. A reproduction
+  shows that this is a regression since v8.3.3, so a message the broker rejects is lost
+  while CAP records it as sent.
 
 ## Results on the reference scenarios
 
