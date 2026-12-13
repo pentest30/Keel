@@ -1,0 +1,98 @@
+{
+  "id": "cap-default",
+  "name": "cap-default",
+  "description": "RabbitMQOptions.PublishConfirms defaults to false (CAP.RabbiMQOptions.cs:70): success is returned once the message is written to the channel",
+  "authority": "database",
+  "steps": [
+    {
+      "primitive": "db_commit",
+      "check": false,
+      "effect": true,
+      "outbox": true,
+      "history": false
+    }
+  ],
+  "workers": [
+    {
+      "worker": "outbox_relay",
+      "ordered": false,
+      "gives_up": true,
+      "unconfirmed": true
+    },
+    {
+      "worker": "outbox_cleanup",
+      "require_sent": true
+    }
+  ],
+  "dedup": "none",
+  "acks_failures": true,
+  "evidence": {
+    "design.authority": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/ICapTransaction.PostgreSql.cs",
+        "line": 41,
+        "end_line": 53,
+        "quote": "await dbTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);",
+        "note": "the decision is the caller's database commit"
+      }
+    ],
+    "design.steps[0]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 168,
+        "end_line": 178,
+        "quote": "transaction.AddToSent(mediumMessage);",
+        "note": "business writes and the published row (status Scheduled) commit together; the message is buffered and dispatched after commit. Nothing in CAP refuses the decision: check false, non-binding domain"
+      }
+    ],
+    "design.workers[1]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 205,
+        "end_line": 218,
+        "quote": "AND \"StatusName\" IN ('Succeeded','Failed')",
+        "note": "the collector deletes expired Succeeded and Failed rows; a Failed row expires at Added + FailedMessageExpiredAfter (15 days), in practice after the 50 retries are exhausted, so modeled require_sent: true (see report)"
+      }
+    ],
+    "design.dedup": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/cap/idempotence.md",
+        "line": 74,
+        "end_line": 87,
+        "quote": "In CAP, the **At Least Once** delivery guarantee is used.",
+        "note": "CAP stores each receipt under a new snowflake id and does not deduplicate; idempotency is left to the subscriber (documented). Modeled for a subscriber that is not idempotent"
+      }
+    ],
+    "design.acks_failures": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IConsumerRegister.Default.cs",
+        "line": 253,
+        "end_line": 260,
+        "quote": "await client.CommitAsync(sender);",
+        "note": "the delivery is acknowledged once stored; execution is retried by CAP and given up after FailedRetryCount (50), documented in cap/messaging.md:161-173. Closest vocabulary: acks_failures (a failure that persists drops the effect)"
+      }
+    ],
+    "design.workers[0]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
+        "line": 57,
+        "end_line": 79,
+        "quote": "var result = await _transport.SendAsync(transportMsg).ConfigureAwait(false);",
+        "note": "the dispatcher sends each committed row and marks it Succeeded when the transport reports success; MessageNeedToRetryProcessor re-sends Scheduled and Failed rows (IDataStorage.PostgreSql.cs:348-353); after FailedRetryCount (50) failures the row stays Failed (IMessageSender.Default.cs:99-123): gives_up"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.RabbitMQ/ITransport.RabbitMQ.cs",
+        "line": 45,
+        "end_line": 49,
+        "quote": "await channel.BasicPublishAsync(_exchange, message.GetName(), false, props, message.Body);",
+        "note": "RabbitMQOptions.PublishConfirms defaults to false (CAP.RabbiMQOptions.cs:70): success is returned once the message is written to the channel"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.RabbitMQ/IConnectionChannelPool.Default.cs",
+        "line": 138,
+        "quote": "model = await GetConnection().CreateChannelAsync(new CreateChannelOptions(_isPublishConfirms, false));",
+        "note": "publisherConfirmationTrackingEnabled is false in every configuration; in RabbitMQ.Client 7.3.0 (rabbitmq/rabbitmq-dotnet-client@04db9997, Impl/Channel.PublisherConfirms.cs:347-361 and 68-75) BasicPublishAsync then creates no confirmation task and does not wait for the broker"
+      }
+    ]
+  }
+}

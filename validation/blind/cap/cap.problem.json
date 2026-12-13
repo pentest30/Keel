@@ -1,0 +1,51 @@
+{
+  "schema": "keel.problem/0.1",
+  "name": "CAP: publish in a CAP transaction, RabbitMQ transport, PostgreSQL storage",
+  "allowed_authorities": [
+    "database"
+  ],
+  "capabilities": {
+    "atomic_local_transaction": "yes",
+    "durable_broker_log": "unknown",
+    "conditional_append": "unknown",
+    "durable_staging": "unknown",
+    "committed_change_history": "unknown",
+    "atomic_deduplication": "unknown"
+  },
+  "requirements": {
+    "db_first_visibility": true,
+    "at_most_once_effect": true,
+    "eventual_publication": true,
+    "eventual_materialization": true,
+    "eventual_consumer_effect": true
+  },
+  "domain": {
+    "stock": 2,
+    "quantities": [
+      1,
+      1
+    ]
+  },
+  "failures": {
+    "max_crashes": 1,
+    "client_retries": true,
+    "lost_acks": true,
+    "db_rollback": true,
+    "broker_unavailable": true
+  },
+  "limits": {
+    "max_states": 500000,
+    "max_steps": 1
+  },
+  "evidence": {
+    "capability.atomic_local_transaction": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 168,
+        "end_line": 178,
+        "quote": "var mediumMessage = await _storage.StoreMessageAsync(name, message, transaction.DbTransaction).ConfigureAwait(false);",
+        "note": "the published row is inserted in the caller's database transaction"
+      }
+    ]
+  }
+}

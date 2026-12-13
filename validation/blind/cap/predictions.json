@@ -1,0 +1,105 @@
+{
+ "schema": "keel.blind-predictions/0.1",
+ "recorded": "2026-12-13",
+ "method": "CAP was encoded from its source code and its mechanism documentation (docs/content/user-guide/en) only, pinned below, plus the source of the RabbitMQ client it depends on. No issue tracker, forum, discussion, blog or troubleshooting page of CAP or of RabbitMQ.Client was read. Keel's findings are recorded here and committed before any search for evidence; scores go in scores.json. This file is not edited after it is committed.",
+ "system": "DotNetCore.CAP, publish inside a CAP transaction, RabbitMQ transport, PostgreSQL storage",
+ "pinned": {
+  "cap": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5 (master after v10.1.0)",
+  "rabbitmq_client": "rabbitmq/rabbitmq-dotnet-client@04db999754ef756a370a63633dee2a75bd44d882 (v7.3.0, the version CAP references)"
+ },
+ "models": {
+  "problem": "cap.problem.json",
+  "designs": [
+   "cap-default.design.json",
+   "cap-publish-confirms.design.json",
+   "cap-8.3.2-publish-confirms.design.json"
+  ]
+ },
+ "not_predictions": {
+  "reason": "Keel also rejects three properties that CAP's own documentation already describes. They are recorded as agreement with the documentation, not as blind predictions.",
+  "items": [
+   {
+    "property": "INV-04",
+    "keel": "a copy is applied more than once",
+    "documented_in": "docs/content/user-guide/en/cap/idempotence.md:74-87 (at least once; idempotency is left to the subscriber)"
+   },
+   {
+    "property": "LIV-01",
+    "keel": "a row whose retries fail during an outage is never sent",
+    "documented_in": "docs/content/user-guide/en/cap/messaging.md:153-159 (sending stops after 50 retries)"
+   },
+   {
+    "property": "LIV-03",
+    "keel": "a failing subscriber's effect is dropped",
+    "documented_in": "docs/content/user-guide/en/cap/messaging.md:161-173 (consumption retries stop at the same threshold)"
+   }
+  ]
+ },
+ "predictions": [
+  {
+   "id": "C1",
+   "configuration": "RabbitMQ transport, default options (PublishConfirms = false), CAP >= 8.3.3",
+   "sources": [
+    {
+     "repo": "dotnetcore/CAP",
+     "commit": "601a52ac251dc971391b0c0da68b5897226563a5",
+     "path": "src/DotNetCore.CAP.RabbitMQ/ITransport.RabbitMQ.cs",
+     "quote": "await channel.BasicPublishAsync(_exchange, message.GetName(), false, props, message.Body);"
+    },
+    {
+     "repo": "dotnetcore/CAP",
+     "commit": "601a52ac251dc971391b0c0da68b5897226563a5",
+     "path": "src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
+     "quote": "var result = await _transport.SendAsync(transportMsg).ConfigureAwait(false);"
+    },
+    {
+     "repo": "dotnetcore/CAP",
+     "commit": "601a52ac251dc971391b0c0da68b5897226563a5",
+     "path": "src/DotNetCore.CAP.RabbitMQ/CAP.RabbiMQOptions.cs",
+     "quote": "public bool PublishConfirms { get; set; }"
+    }
+   ],
+   "encoding": "DB_COMMIT[effect+outbox] (business writes and the cap.published row in the caller's transaction); outbox_relay with gives_up and unconfirmed (marked Succeeded once the client has written the message, retried 50 times then left Failed); outbox_cleanup of Succeeded/Failed rows; consumer without dedup, acks_failures (stored then acknowledged, execution given up after 50 failures).",
+   "keel": "REJECTED, INV-03 (and LIV-01). Counterexample: commit, relay sends without awaiting a confirmation, the broker drops the message, the row is marked sent; nothing durable is left to publish from.",
+   "prediction": "A message that the RabbitMQ client accepts but the broker does not take (connection lost or broker failing after the client wrote the frame, broker failover before the message is persisted) is lost while cap.published records it as Succeeded. CAP does not re-send it and does not invoke FailedThresholdCallback, so nothing signals the loss."
+  },
+  {
+   "id": "C2",
+   "configuration": "RabbitMQ transport with PublishConfirms = true, CAP >= 8.3.3 (since commit d3e90d88, 'Upgrade to support RabbitMQ.Client 7.0. #1645', first released in v8.3.3)",
+   "sources": [
+    {
+     "repo": "dotnetcore/CAP",
+     "commit": "601a52ac251dc971391b0c0da68b5897226563a5",
+     "path": "src/DotNetCore.CAP.RabbitMQ/IConnectionChannelPool.Default.cs",
+     "quote": "model = await GetConnection().CreateChannelAsync(new CreateChannelOptions(_isPublishConfirms, false));"
+    },
+    {
+     "repo": "rabbitmq/rabbitmq-dotnet-client",
+     "commit": "04db999754ef756a370a63633dee2a75bd44d882",
+     "path": "projects/RabbitMQ.Client/Impl/Channel.PublisherConfirms.cs",
+     "quote": "if (_publisherConfirmationTrackingEnabled)"
+    },
+    {
+     "repo": "dotnetcore/CAP",
+     "commit": "d3e90d88",
+     "path": "src/DotNetCore.CAP.RabbitMQ/ITransport.RabbitMQ.cs",
+     "quote": "-            if (channel.NextPublishSeqNo > 0) channel.WaitForConfirmsOrDie(TimeSpan.FromSeconds(5));"
+    }
+   ],
+   "encoding": "Same as C1: the channel enables confirmations but not their tracking, so BasicPublishAsync creates no confirmation task and returns without waiting (unconfirmed). Up to v8.3.2 the same option waited up to 5 s for the confirm (cap-8.3.2-publish-confirms: unconfirmed false).",
+   "keel": "cap-publish-confirms gives the same verdict and the same state space as cap-default (REJECTED, INV-03, 8845 states); cap-8.3.2-publish-confirms has no INV-03 violation (8321 states).",
+   "prediction": "Since v8.3.3, PublishConfirms = true no longer changes CAP's delivery guarantee: a publish that the broker nacks or never confirms is still reported as a success and marked Succeeded. Enabling the option, which up to v8.3.2 made CAP wait for the broker, does not prevent the loss of C1."
+  }
+ ],
+ "observations_outside_the_model": [
+  {
+   "id": "O1",
+   "note": "BasicPublishAsync is called with mandatory = false: a message the exchange cannot route (no queue bound yet for that topic, for example before the subscribing service first starts) is discarded by RabbitMQ, and CAP marks it Succeeded. Keel has no routing; this is recorded as an observation from the code, not as a Keel finding."
+  }
+ ],
+ "limits": [
+  "The author of the encoding is an AI assistant whose training data may include CAP's issue tracker; the choice of what to read cannot be shown to be blind from the repository alone.",
+  "C2 rests on reading RabbitMQ.Client 7.3.0's source: with tracking disabled the client does not await confirms. It has not been run.",
+  "Keel's 'unconfirmed' is triggered by a broker outage in the model; the real triggers (a connection reset after the write, a node failure before the message is persisted) are its closest counterparts."
+ ]
+}
