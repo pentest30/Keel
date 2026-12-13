@@ -61,8 +61,10 @@ repository being modeled. Do not commit them unless asked.
    deduplication mode expresses, model the closest conservative choice and say so under
    "Outside the model" in the report. Never force a fit silently.
 8. Never copy a secret, a credential or personal data into a quote: cite the lines and
-   describe them in the note. In tests and data folders, search for file names first and
-   open only what you need: search results show data too.
+   describe them in the note. Personal data also hides in comments of production code,
+   such as an incident note that names a customer: when the key line of a range holds it,
+   quote another line of the range. In tests and data folders, search for file names
+   first and open only what you need: search results show data too.
 
 ## Calls
 
@@ -74,7 +76,7 @@ as `problem` and `protocol`.
 | `keel_schema` | `{"part": "protocol"}`; parts: `problem`, `protocol`, `evidence`, `properties`, `verdicts`, `candidate_ids`, `workload`, or none for all |
 | `keel_verify` | `{"problem_file": "keel/flow.problem.json", "protocol_file": "keel/flow.design.json", "traces": true}` |
 | `keel_unknowns` | the same files and `"unknowns": ["design.dedup", "failures.lost_acks"]` |
-| `keel_repair` | the same files and `"max_steps"`: the number of steps of the current design, at most 4 (Keel's limit); widen only if nothing is found (a wider search can take minutes and gigabytes) |
+| `keel_repair` | the same files and `"max_steps"`: the number of steps of the current design, at most 4 (Keel's limit); widen only if nothing is found, VERIFIED or CONDITIONAL (a wider search can take minutes and gigabytes) |
 | `keel_migrate` | the same files and the chosen repair as `"target"` (its protocol JSON), so the repair is not searched again |
 
 ## Procedure
@@ -106,10 +108,17 @@ stacks. Write down the file and lines of each finding:
 - **Recovery**: outbox tables and the jobs that read them; when a relay marks a row sent
   (after the send succeeds, or before); jobs that purge rows, and whether they purge sent
   rows only; change data capture.
+- **Failure handling**: what a relay does when a row fails: it retries, undoes what it
+  did, releases what the request reserved, or gives up, and on which errors (an outage
+  only, or any error, a permanent one included); whether one failing row or step stops
+  the whole pass, and what else runs before the relay in the same job; whether the relay
+  checks the decision again before it sends.
 - **Consumers**: for each one, how it applies the effect; how it recognizes a copy it
-  already applied; whether that record and the effect commit together; when it
-  acknowledges, including when its handler fails; whether every copy of an event carries
-  the same identity.
+  already applied (an operation id, a business key); whether that record and the effect
+  commit together; when it acknowledges, including when its handler fails; whether every
+  copy of an event carries the same identity. Look for the consumer's code in the
+  repository before treating it as outside the code: a service called over HTTP often
+  lives next to its caller, and its code settles what it does with a repeat.
 - **Retries and order**: client retries with the same operation id; redelivery; whether
   one aggregate's events must be applied in order, and what keeps them in order.
 - **Preconditions**: what must hold for the flow to run at all, such as a job registered
@@ -127,18 +136,21 @@ Code to design (check the exact fields in `keel_schema`):
 |---|---|
 | The rule is read, then a separate transaction writes | `read_check`, then `db_commit` with `check: false` |
 | One transaction checks the rule and writes the effect | `db_commit` with `check: true`, `effect: true` |
+| The rule is read before the transaction, and the write fails if the row changed since (a version column, a conditional update) | `db_commit` with `check: true`, no `read_check` |
 | No rule can refuse the decision (a delivery, a notification, an export) | `db_commit` with `check: false`, no `read_check` |
 | A lookup that finds a retried request's earlier record | nothing: it decides how to write, not whether, so it is not a `read_check` |
 | ... and the transaction inserts an outbox row | ... and `outbox: true` |
+| ... or a business row in a waiting status (`Pending`, `Planned`) that a job later reads | ... and `outbox: true`: that row is the outbox row |
 | A connector reads the database's change log (CDC) | `history: true` and worker `history_relay` |
 | The handler sends to a broker, a partner or a file share, with no durable record of the send | `publish` |
 | The handler writes outbox rows in its transaction and publishes them itself after the commit, and no job reads them again | `outbox: true`, then `publish`, and no worker: nothing recovers an unpublished row, and Keel recognizes a direct dual write |
 | A job sends unsent outbox rows and marks each sent once the send succeeds | worker `outbox_relay` (`ordered`, `positional` as the schema describes) |
+| ... and calls a partner's API itself, with no broker | the same worker: the partner is the consumer, its response both confirms the send and acknowledges the effect, and the job's next pass is the redelivery |
 | ... and marks a row sent without waiting for the broker's confirmation | ... and `unconfirmed: true` |
 | ... and stops retrying a row after a few failures, marking it failed | ... and `gives_up: true` |
 | A job deletes outbox rows | worker `outbox_cleanup`, `require_sent: true` only if it deletes sent rows only |
 | A failure inside the transaction is caught and the handler returns normally, so the transaction commits what was written before it | `db_commit` with `swallows_errors: true` |
-| The consumer records the event's id and applies the effect in one transaction | `dedup: "atomic"` |
+| The consumer records the event's id, or finds its earlier record by a business key every copy carries, and applies the effect in the same transaction (a unique index on the key counts) | `dedup: "atomic"`; name the key in the note |
 | Any other duplicate check, or none | `dedup: "none"` |
 | The consumer acknowledges a delivery even when its handler fails (after a catch-all, in a `finally`) | `acks_failures: true` |
 
@@ -168,7 +180,12 @@ Cases the vocabulary does not express (rule 7):
   crash between the mark and the send loses the event too.
 - A relay that gives each attempt a new identity (a new message id, a new file name):
   deduplication by id cannot recognize the copies, so model `dedup: "none"`.
-- Deduplication that replaces by key or reads past a watermark: model `dedup: "none"`.
+- A consumer, or a sender, that replaces by key (deletes the existing record, then
+  creates it again): model `dedup: "none"`. Keel then reports INV-04: say in the findings
+  that a repeat redoes the effect rather than adding a second one, unless the replacement
+  can leave two (a window between the delete and the create, a lookup that misses a
+  fresh record).
+- A consumer that reads past a watermark: model `dedup: "none"`.
 - A direct send from the handler that gives up, or does not wait for the broker's
   confirmation: model `publish`, which already loses the event when the broker fails,
   and say so.
@@ -178,6 +195,26 @@ Cases the vocabulary does not express (rule 7):
   pickup a consumer without acknowledgement, which reads the file again while it stays in
   place (keep `lost_acks`). Ask whether the consumer removes the file, and whether before
   or after loading it.
+- One send that reaches several targets in turn (a job that calls a payment provider,
+  then a shipping partner), stopped at the first failure: Keel models one send to one
+  consumer. Model the weakest target ("Several consumers"), and say under "Outside the
+  model" that the model cannot tell whether the work can be left half done.
+- A failed attempt that undoes what it did (a compensation): Keel has no compensation.
+  Report what it undoes, what it cannot (an effect whose identity the sender never
+  received), and what is left when the compensation itself fails, swallows its errors or
+  never runs (a crash).
+- A compensation triggered by an error from the final write, which may have committed
+  anyway: report that it can undo an effect the database records as done.
+- A relay that gives up and then revokes the decision (releases what the request
+  reserved): model `gives_up`, and say that INV-07, decisions are irrevocable, does not
+  hold in the code even when Keel reports it VERIFIED.
+- A relay that gives up on any error, a permanent one included (a poison row): Keel's
+  `gives_up` needs a broker outage. Say that the code gives up without one.
+- A relay whose pass stops at the first failing row, or behind other work in the same
+  job: Keel assumes that every step it can take eventually runs (fairness). Report the
+  head-of-line blocking.
+- Two relay instances that can take the same row (a read without a lock or a conditional
+  claim): Keel runs one relay. Report the duplicate send.
 
 The problem:
 
@@ -192,7 +229,9 @@ The problem:
   belongs to the user. Evidence on a requirement is welcome as context, such as an
   incident a comment records.
 - `domain`: when a rule can refuse the decision (a stock, a balance, a limit), two
-  operations competing for it (`"stock": 100, "quantities": [60, 60]`). When nothing can
+  operations competing for it (`"stock": 100, "quantities": [60, 60]`). A unique resource
+  the request reserves (a seat, a username) is a stock of one:
+  `"stock": 1, "quantities": [1, 1]`. When nothing can
   refuse it, a domain whose capacity never binds (`"stock": 2, "quantities": [1, 1]`):
   otherwise INV-08 reports a capacity violation that does not exist.
 - `failures`: rule 4 and "Sends and their records". `limits`: the defaults.
@@ -215,9 +254,15 @@ Call `keel_verify` with the problem and the design, traces on. Fix input errors 
 message says. Then read:
 
 - `verdict`, and `violated`: each violated property with its counterexample. Check that
-  the counterexample goes through behavior the code shows. When the code proves another
-  route to the same violation, one that avoids an unknown (a partner's acknowledgement,
-  say) or needs fewer faults (no crash at all), describe it in the findings.
+  the counterexample goes through behavior the code shows. Counterexamples speak of a
+  broker and redelivery: when a job calls a partner directly, the partner's response is
+  the acknowledgement and the job's next pass is the redelivery. When the code proves
+  another route to the same violation, one that avoids an unknown (a partner's
+  acknowledgement, say) or needs fewer faults (no crash at all), describe it in the
+  findings.
+- The properties Keel reports VERIFIED: where the code is weaker in a way the model
+  cannot express (a give-up that revokes the decision, a pass that stops at the first
+  failure), a verified property can be false in the code. Say which.
 - `unknown_capabilities`: what a CONDITIONAL verdict waits on.
 - `assumptions`: the model's fixed choices, such as "a retried commit is a no-op".
   Compare each with the code; a gap goes under "Outside the model".
@@ -230,12 +275,16 @@ message says. Then read:
 Call `keel_unknowns` with the facts you could not settle: `design.dedup` when the
 consumer's deduplication is unclear, `design.acks_failures` when nothing shows whether
 it acknowledges a delivery whose handler failed (a consumer outside the code, typically),
-`failures.<name>` for each fault you could neither
-confirm nor rule out, `capability.<name>` for the capabilities left unknown that the
-design or a likely repair needs (Keel adds those the design needs). Its `decision` tree orders the questions to ask, with the verdict each
-answer leads to; `decisive` lists the facts that can change the verdict, and
-`not_worth_asking` those that never do. A fact the code settles is not a question: leave
-it out and say why.
+`failures.<name>` for each fault that depends on something outside the code (whether
+clients retry, say), `capability.<name>` for the capabilities left unknown that the
+design or a likely repair needs (Keel adds those the design needs). Its `decision` tree
+orders the questions to ask, with the verdict each answer leads to; `decisive` lists the
+facts that can change the verdict, and `not_worth_asking` those that never do. A fact the
+code settles is not a question: leave it out and say why.
+
+When `outcome` is `never_verified`, no answer saves the current design: say so under
+"Questions that decide the verdict", then call `keel_unknowns` on the repair that
+`keel_repair` proposes (step 7) and give the questions that decide it.
 
 Keel's questions assume that every copy of an event carries its operation's identity.
 Before asking one, translate it into the domain's terms and check it against what step 3
@@ -249,7 +298,9 @@ Call `keel_repair` bounded as in "Calls", then `keel_migrate` with the chosen re
 its target. Translate each repair like the questions: Keel's "dedup none -> atomic"
 assumes that copies share an identity; when they do not, the repair also needs a stable
 identity on the sending side. A CONDITIONAL repair waits on capabilities: ask about them,
-even when `keel_unknowns` found them not worth asking for the current design.
+even when `keel_unknowns` found them not worth asking for the current design. When the
+design's `dedup` stands for several consumers, check each repair consumer by consumer: an
+effect that lives partly at a third party cannot share a transaction with a record.
 
 `keel_migrate` verifies each intermediate design as if deployed on an empty system (its
 `scope` says so). Ask which durable records exist today, such as unsent or failed outbox
