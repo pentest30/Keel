@@ -169,6 +169,27 @@ fn blind_predictions_reproduce() {
     }
 }
 
+/// Each id is scored once, in order, with an allowed score; confirmations cite evidence.
+fn check_scores(ids: &[&str], scores: &Value) {
+    let scored: Vec<&str> = scores["scores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, scored.as_slice());
+    for s in scores["scores"].as_array().unwrap() {
+        let score = s["score"].as_str().unwrap();
+        assert!(
+            ["confirmed", "refuted", "no evidence found", "not refuted"].contains(&score),
+            "{score}"
+        );
+        if score == "confirmed" || score == "refuted" {
+            assert!(!s["evidence"].as_array().unwrap().is_empty());
+        }
+    }
+}
+
 /// Every blind prediction is scored once, with an allowed score; confirmations cite evidence.
 #[test]
 fn blind_scores_cover_every_prediction() {
@@ -182,21 +203,57 @@ fn blind_scores_cover_every_prediction() {
         .iter()
         .map(|p| p["id"].as_str().unwrap())
         .collect();
-    let scored: Vec<&str> = scores["scores"]
+    check_scores(&ids, &scores);
+}
+
+/// CAP's blind predictions (`validation/blind/cap/`): Keel still finds INV-03 for the two
+/// designs whose relay does not wait for the broker, and not for v8.3.2's, which waits.
+#[test]
+fn blind_cap_predictions_reproduce() {
+    let problem: Problem =
+        serde_json::from_str(include_str!("../validation/blind/cap/cap.problem.json")).unwrap();
+    for (name, design, loses) in [
+        (
+            "cap-default",
+            include_str!("../validation/blind/cap/cap-default.design.json"),
+            true,
+        ),
+        (
+            "cap-publish-confirms",
+            include_str!("../validation/blind/cap/cap-publish-confirms.design.json"),
+            true,
+        ),
+        (
+            "cap-8.3.2-publish-confirms",
+            include_str!("../validation/blind/cap/cap-8.3.2-publish-confirms.design.json"),
+            false,
+        ),
+    ] {
+        let design: Protocol = serde_json::from_str(design).unwrap();
+        let report = verify(&problem, &design);
+        let inv03 = report.properties.iter().any(|p| {
+            p.verdict == Verdict::Rejected && serde_json::to_value(p.id).unwrap() == "INV-03"
+        });
+        assert_eq!(inv03, loses, "{name}");
+        if loses {
+            assert_eq!(report.verdict, Verdict::Rejected, "{name}");
+        }
+    }
+}
+
+/// CAP's predictions and the observation made outside the model are each scored once.
+#[test]
+fn blind_cap_scores_cover_every_prediction() {
+    let preds: Value =
+        serde_json::from_str(include_str!("../validation/blind/cap/predictions.json")).unwrap();
+    let scores: Value =
+        serde_json::from_str(include_str!("../validation/blind/cap/scores.json")).unwrap();
+    let ids: Vec<&str> = preds["predictions"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|s| s["id"].as_str().unwrap())
+        .chain(preds["observations_outside_the_model"].as_array().unwrap())
+        .map(|p| p["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, scored);
-    for s in scores["scores"].as_array().unwrap() {
-        let score = s["score"].as_str().unwrap();
-        assert!(
-            ["confirmed", "refuted", "no evidence found", "not refuted"].contains(&score),
-            "{score}"
-        );
-        if score == "confirmed" || score == "refuted" {
-            assert!(!s["evidence"].as_array().unwrap().is_empty());
-        }
-    }
+    check_scores(&ids, &scores);
 }
