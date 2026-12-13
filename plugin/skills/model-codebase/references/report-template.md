@@ -11,10 +11,15 @@ that would be empty, except "Claims without evidence" and "Outside the model": w
 (<n> concurrent operations, at most <n> crash(es), failures modeled: <list>).
 **Model:** <problem file>, <design file>. Keel <engine_version>.
 
+<The team's question answered in its own words, part by part (can the event be lost?
+applied twice? left half done?), saying which parts the model does not cover.>
+
 ## What the design does
 
 <One paragraph in the team's words: the commit point, the request path, the workers, the
-consumer's deduplication.> Keel structure: `<signature>`.
+consumer's deduplication. When the code has no broker, say how its parts map to Keel's:
+which row is the outbox row, which job the relay, what acknowledges a send.> Keel
+structure: `<signature>`.
 
 ## Findings
 
@@ -42,7 +47,8 @@ says so): they are questions too.>
 <From keel_unknowns, in the order of its decision tree, each translated into the domain's
 terms: the question, who can answer it (a role, such as the database administrators or
 the partner), and the verdict each answer leads to. Then the facts not worth asking, and
-the facts the code settles.>
+the facts the code settles. When no answer can verify the current design, say so, then
+give the questions that decide the proposed repair.>
 
 ## Questions outside Keel
 
