@@ -33,8 +33,9 @@ repository being modeled. Do not commit them unless asked.
    repository root), `line` and `end_line`, a short `quote` copied exactly (for a range,
    its key line), and a `note` in the user's language saying why it supports the fact.
    Never cite a file you did not open; never guess a line number. When a value is the
-   conservative choice rather than something you observed (the consumer is outside the
-   code, say), write "conservative choice, not observed" in the note.
+   conservative choice rather than something you observed (a consumer outside the code
+   gets `dedup: "none"` and `acks_failures: true`, say), write "conservative choice, not
+   observed" in the note.
 3. Start every capability at `unknown`. Declare `yes` or `no` only with evidence (code,
    configuration, the vendor's documentation for the version in use), and cite it. A
    framework's reputation is not evidence. When you cannot open the documentation, cite
@@ -45,8 +46,8 @@ repository being modeled. Do not commit them unless asked.
    transport has no acknowledgement: in Keel it also stands for a send that succeeds
    without its sender recording it (step 4, "Sends and their records").
 5. Name facts as `keel_schema` part `evidence` lists them: `design.authority`,
-   `design.steps[i]`, `design.workers[i]` and `design.dedup` (indexes from 0; the
-   consumer, `acks_failures` included), then
+   `design.steps[i]`, `design.workers[i]`, `design.dedup` and `design.acks_failures`
+   (indexes from 0), then
    `capability.<name>`, `failures.<name>`, `requirements.<name>`, `allowed_authorities`.
    A design without workers has the fact `design.workers`: cite what shows that nothing
    else does the work, such as no job reading the outbox. `keel_repair` and
@@ -227,7 +228,9 @@ message says. Then read:
 ### 6. Find the decisive questions
 
 Call `keel_unknowns` with the facts you could not settle: `design.dedup` when the
-consumer's deduplication is unclear, `failures.<name>` for each fault you could neither
+consumer's deduplication is unclear, `design.acks_failures` when nothing shows whether
+it acknowledges a delivery whose handler failed (a consumer outside the code, typically),
+`failures.<name>` for each fault you could neither
 confirm nor rule out, `capability.<name>` for the capabilities left unknown that the
 design or a likely repair needs (Keel adds those the design needs). Its `decision` tree orders the questions to ask, with the verdict each
 answer leads to; `decisive` lists the facts that can change the verdict, and

@@ -827,11 +827,16 @@ fn evidence_is_reported_and_checked() {
         .collect();
     assert_eq!(
         unsupported,
-        ["design.authority", "design.workers[1]", "design.dedup"]
+        [
+            "design.authority",
+            "design.workers[1]",
+            "design.dedup",
+            "design.acks_failures"
+        ]
     );
     let summary = v["summary"].as_str().unwrap();
     assert!(
-        summary.ends_with("Evidence: 2 fact(s) cited, 3 claim(s) without evidence"),
+        summary.ends_with("Evidence: 2 fact(s) cited, 4 claim(s) without evidence"),
         "{summary}"
     );
 

@@ -6,8 +6,9 @@
 //! supports.
 //!
 //! Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
-//! `design.workers[i]` (`design.workers` when there is none) and `design.dedup` (the
-//! consumer: its deduplication, and whether it acknowledges failures) in a design;
+//! `design.workers[i]` (`design.workers` when there is none), `design.dedup` (the
+//! consumer's deduplication) and `design.acks_failures` (whether the consumer
+//! acknowledges a delivery whose handler failed) in a design;
 //! `allowed_authorities`, `capability.<name>`, `requirements.<name>` and `failures.<name>`
 //! in a problem.
 
@@ -82,6 +83,7 @@ pub fn design_facts(p: &Protocol) -> Vec<String> {
         out.extend((0..p.workers.len()).map(|i| format!("design.workers[{i}]")));
     }
     out.push("design.dedup".into());
+    out.push("design.acks_failures".into());
     out
 }
 
@@ -228,12 +230,9 @@ fn design_value(p: &Protocol, fact: &str) -> String {
     if fact == "design.authority" {
         p.authority.label().to_string()
     } else if fact == "design.dedup" {
-        let dedup = shown(serde_json::to_value(p.dedup).ok().as_ref());
-        if p.acks_failures {
-            format!("{dedup}, acks failures")
-        } else {
-            dedup
-        }
+        shown(serde_json::to_value(p.dedup).ok().as_ref())
+    } else if fact == "design.acks_failures" {
+        p.acks_failures.to_string()
     } else if fact == "design.workers" {
         "none".into()
     } else if let Some(i) = index("design.steps[") {

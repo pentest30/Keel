@@ -7,6 +7,7 @@ use keel::catalog::{self, db_first_problem};
 use keel::protocol::{Protocol, Step, Worker};
 use keel::repair::{Diff, Edit, RepairOutcome, repair};
 use keel::spec::Problem;
+use keel::unknowns::{Decision, Fact, UnknownsOutcome, unknowns};
 use keel::verify::{CandidateReport, Counterexample, PropId, Verdict, verify};
 use serde_json::json;
 
@@ -273,4 +274,52 @@ fn the_repair_of_a_relay_that_gives_up_keeps_retrying() {
         fixes.contains(&"background: RELAY(outbox, gives up) -> RELAY(outbox)".to_string()),
         "{fixes:?}"
     );
+}
+
+#[test]
+fn whether_a_consumer_acknowledges_failures_is_a_question() {
+    let fact = Fact::parse("design.acks_failures").expect("a fact");
+    assert_eq!(fact.id(), "design.acks_failures");
+
+    // It decides the verdict only when a handler can fail.
+    let r = unknowns(&no_crash(), &proto("outbox"), &[fact, Fact::DbRollback]).expect("valid");
+    assert_eq!(r.outcome, UnknownsOutcome::DependsOnAnswers);
+    let Decision::Ask { question, branches } = &r.decision else {
+        panic!("expected a question, got {:?}", r.decision);
+    };
+    assert_eq!(r.questions[*question].fact, "design.acks_failures");
+    assert!(matches!(
+        branches[0],
+        Decision::Verdict {
+            verdict: Verdict::Verified,
+            ..
+        }
+    ));
+    let Decision::Ask { question, branches } = &branches[1] else {
+        panic!("expected a second question, got {:?}", branches[1]);
+    };
+    assert_eq!(r.questions[*question].fact, "failures.db_rollback");
+    assert!(matches!(
+        branches[0],
+        Decision::Verdict {
+            verdict: Verdict::Verified,
+            ..
+        }
+    ));
+    match &branches[1] {
+        Decision::Verdict {
+            verdict, reasons, ..
+        } => assert_eq!(
+            (*verdict, reasons.as_slice()),
+            (Verdict::Rejected, &["LIV-03".to_string()][..])
+        ),
+        other => panic!("expected a verdict, got {other:?}"),
+    }
+
+    // When no transaction can fail, nobody needs to ask it.
+    let mut calm = no_crash();
+    calm.failures.db_rollback = false;
+    let r = unknowns(&calm, &proto("outbox"), &[fact]).expect("valid");
+    assert_eq!(r.outcome, UnknownsOutcome::AlwaysVerified);
+    assert_eq!(r.questions[0].flips, 0);
 }

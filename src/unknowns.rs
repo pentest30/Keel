@@ -2,8 +2,8 @@
 //!
 //! A model of a running system mixes facts that were checked (in the code, the
 //! configuration, the documentation) with facts nobody knows yet: does the consumer
-//! deduplicate, can an acknowledgement be lost after the effect, is a capability
-//! available. Keel never invents an answer. Instead of stopping at CONDITIONAL, it
+//! deduplicate, does it acknowledge a delivery whose handler failed, can an
+//! acknowledgement be lost after the effect, is a capability available. Keel never invents an answer. Instead of stopping at CONDITIONAL, it
 //! verifies the design under every combination of answers and reports which unknowns
 //! change the verdict, as the shortest tree of questions to ask, and which never change
 //! it, so nobody needs to ask them.
@@ -38,6 +38,7 @@ pub enum Fact {
     AppendDedupWindow,
     MaxCrashes,
     Dedup,
+    AcksFailures,
 }
 
 const FAILURES: [(&str, Fact, &str); 7] = [
@@ -91,11 +92,12 @@ fn crash_bound(p: &Problem) -> u8 {
 }
 
 impl Fact {
-    /// `design.dedup`, `failures.<name>` (including `failures.max_crashes`) or
-    /// `capability.<name>`, with the names of the problem JSON.
+    /// `design.dedup`, `design.acks_failures`, `failures.<name>` (including
+    /// `failures.max_crashes`) or `capability.<name>`, with the names of the JSON.
     pub fn parse(s: &str) -> Result<Fact, String> {
         match s {
             "design.dedup" => return Ok(Fact::Dedup),
+            "design.acks_failures" => return Ok(Fact::AcksFailures),
             "failures.max_crashes" => return Ok(Fact::MaxCrashes),
             _ => {}
         }
@@ -112,13 +114,15 @@ impl Fact {
                 .map_err(|_| format!("unknown capability '{name}'"));
         }
         Err(format!(
-            "unknown fact '{s}': use design.dedup, failures.<name> or capability.<name>"
+            "unknown fact '{s}': use design.dedup, design.acks_failures, failures.<name> \
+             or capability.<name>"
         ))
     }
 
     pub fn id(self) -> String {
         match self {
             Fact::Dedup => "design.dedup".into(),
+            Fact::AcksFailures => "design.acks_failures".into(),
             Fact::MaxCrashes => "failures.max_crashes".into(),
             Fact::Capability(c) => format!("capability.{}", capability_name(c)),
             f => format!(
@@ -135,6 +139,10 @@ impl Fact {
         match self {
             Fact::Dedup => {
                 "does the consumer record the operation id with its business effect, atomically?"
+                    .into()
+            }
+            Fact::AcksFailures => {
+                "does the consumer acknowledge a delivery even when its handler fails, so the delivery is dropped?"
                     .into()
             }
             Fact::MaxCrashes => format!(
@@ -174,14 +182,15 @@ impl Fact {
             Fact::AppendDedupWindow => f.append_dedup_window = yes,
             Fact::MaxCrashes => f.max_crashes = if yes { bound } else { 0 },
             Fact::Dedup => d.dedup = if yes { Dedup::Atomic } else { Dedup::None },
+            Fact::AcksFailures => d.acks_failures = yes,
         }
     }
 }
 
-/// Every fact that can be asked: the consumer's deduplication, each failure, each
-/// capability.
+/// Every fact that can be asked: the consumer's deduplication and acknowledgement, each
+/// failure, each capability.
 pub fn all_facts() -> Vec<Fact> {
-    let mut out = vec![Fact::Dedup, Fact::MaxCrashes];
+    let mut out = vec![Fact::Dedup, Fact::AcksFailures, Fact::MaxCrashes];
     out.extend(FAILURES.iter().map(|(_, f, _)| *f));
     out.extend(Capability::ALL.into_iter().map(Fact::Capability));
     out
