@@ -71,9 +71,15 @@ fn a_design_that_cites_evidence_claims_each_of_its_facts() {
     assert_eq!(e.supported[0].value, "DB_COMMIT[check+effect+outbox]");
     assert_eq!(
         facts(&e.unsupported),
-        ["design.authority", "design.workers[1]", "design.dedup"]
+        [
+            "design.authority",
+            "design.workers[1]",
+            "design.dedup",
+            "design.acks_failures"
+        ]
     );
     assert_eq!(e.unsupported[2].value, "atomic");
+    assert_eq!(e.unsupported[3].value, "false");
     // The problem cites nothing, so its declarations are not listed.
     assert!(e.unsupported.iter().all(|f| f.fact.starts_with("design.")));
 }
