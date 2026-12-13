@@ -28,6 +28,7 @@ fn proto(
         steps,
         workers,
         dedup,
+        acks_failures: false,
         description: description.into(),
         evidence: Default::default(),
     }
@@ -38,12 +39,14 @@ const COMMIT: Step = Step::DbCommit {
     effect: true,
     outbox: false,
     history: false,
+    swallows_errors: false,
 };
 const COMMIT_OUTBOX: Step = Step::DbCommit {
     check: true,
     effect: true,
     outbox: true,
     history: false,
+    swallows_errors: false,
 };
 
 pub fn all() -> Vec<Protocol> {
@@ -79,6 +82,8 @@ pub fn all() -> Vec<Protocol> {
                 Worker::OutboxRelay {
                     ordered: false,
                     positional: false,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup { require_sent: true },
             ],
@@ -95,6 +100,8 @@ pub fn all() -> Vec<Protocol> {
                 Worker::OutboxRelay {
                     ordered: false,
                     positional: false,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup { require_sent: true },
             ],
@@ -111,6 +118,8 @@ pub fn all() -> Vec<Protocol> {
                 Worker::OutboxRelay {
                     ordered: false,
                     positional: false,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup {
                     require_sent: false,
@@ -131,12 +140,15 @@ pub fn all() -> Vec<Protocol> {
                     effect: true,
                     outbox: true,
                     history: false,
+                    swallows_errors: false,
                 },
             ],
             vec![
                 Worker::OutboxRelay {
                     ordered: false,
                     positional: false,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup { require_sent: true },
             ],
@@ -213,6 +225,7 @@ pub fn all() -> Vec<Protocol> {
                 effect: true,
                 outbox: false,
                 history: true,
+                swallows_errors: false,
             }],
             vec![
                 Worker::HistoryRelay {
@@ -236,6 +249,7 @@ pub fn all() -> Vec<Protocol> {
                 effect: true,
                 outbox: false,
                 history: true,
+                swallows_errors: false,
             }],
             vec![
                 Worker::HistoryRelay {
@@ -260,6 +274,8 @@ pub fn all() -> Vec<Protocol> {
                 Worker::OutboxRelay {
                     ordered: true,
                     positional: false,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup { require_sent: true },
             ],
@@ -276,6 +292,8 @@ pub fn all() -> Vec<Protocol> {
                 Worker::OutboxRelay {
                     ordered: true,
                     positional: false,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup { require_sent: true },
             ],
@@ -292,6 +310,8 @@ pub fn all() -> Vec<Protocol> {
                 Worker::OutboxRelay {
                     ordered: true,
                     positional: true,
+                    unconfirmed: false,
+                    gives_up: false,
                 },
                 Worker::OutboxCleanup { require_sent: true },
             ],
@@ -308,6 +328,7 @@ pub fn all() -> Vec<Protocol> {
                 effect: true,
                 outbox: false,
                 history: true,
+                swallows_errors: false,
             }],
             vec![
                 Worker::HistoryRelay {

@@ -6,9 +6,10 @@
 //! supports.
 //!
 //! Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
-//! `design.workers[i]` (`design.workers` when there is none) and `design.dedup` in a
-//! design; `allowed_authorities`, `capability.<name>`, `requirements.<name>` and
-//! `failures.<name>` in a problem.
+//! `design.workers[i]` (`design.workers` when there is none) and `design.dedup` (the
+//! consumer: its deduplication, and whether it acknowledges failures) in a design;
+//! `allowed_authorities`, `capability.<name>`, `requirements.<name>` and `failures.<name>`
+//! in a problem.
 
 use crate::protocol::Protocol;
 use crate::spec::{Capability, FailureModel, Problem, Tri};
@@ -227,7 +228,12 @@ fn design_value(p: &Protocol, fact: &str) -> String {
     if fact == "design.authority" {
         p.authority.label().to_string()
     } else if fact == "design.dedup" {
-        shown(serde_json::to_value(p.dedup).ok().as_ref())
+        let dedup = shown(serde_json::to_value(p.dedup).ok().as_ref());
+        if p.acks_failures {
+            format!("{dedup}, acks failures")
+        } else {
+            dedup
+        }
     } else if fact == "design.workers" {
         "none".into()
     } else if let Some(i) = index("design.steps[") {

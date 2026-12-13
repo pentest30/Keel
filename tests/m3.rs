@@ -406,6 +406,8 @@ fn positional_relays_must_be_ordered() {
     p.workers[0] = keel::protocol::Worker::OutboxRelay {
         ordered: false,
         positional: true,
+        unconfirmed: false,
+        gives_up: false,
     };
     assert!(p.validate().is_err());
 }

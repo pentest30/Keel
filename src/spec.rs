@@ -140,15 +140,23 @@ impl Domain {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct FailureModel {
-    /// Application-process crashes per run (volatile state lost, durable state kept).
+    /// Crashes per run (volatile state lost, durable state kept): of the application
+    /// process, or of a relay or consumer between a send and its record.
     pub max_crashes: u8,
     /// Clients may retry a failed/crashed request with the same operation id.
     pub client_retries: bool,
-    /// Acknowledgements (broker -> relay, consumer -> broker) can be lost.
+    /// A send can succeed without its sender recording it, without any crash: the
+    /// acknowledgement (broker -> relay, consumer -> broker) is lost, or the write that
+    /// records the send fails. A crash between a send and its record does the same even
+    /// with this off, within `max_crashes`.
     pub lost_acks: bool,
-    /// A local database transaction can roll back.
+    /// A local database transaction can fail and roll back: the request's commit, or a
+    /// consumer's effect. A commit that swallows errors keeps the writes made before the
+    /// failure; a consumer that acknowledges failures drops the delivery.
     pub db_rollback: bool,
-    /// The broker can be temporarily unavailable to the request path.
+    /// The broker can be temporarily unavailable: a send on the request path fails, a
+    /// relay that gives up stops retrying a row, and a relay that does not wait for
+    /// confirmation counts a dropped message as sent.
     pub broker_unavailable: bool,
     /// An independent journal can be temporarily unavailable to the request path.
     pub journal_unavailable: bool,

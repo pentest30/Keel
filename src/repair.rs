@@ -69,6 +69,11 @@ pub enum Edit {
         from: Dedup,
         to: Dedup,
     },
+    /// Whether the consumer acknowledges a delivery its handler failed on.
+    ChangeAcksFailures {
+        from: bool,
+        to: bool,
+    },
 }
 
 impl Edit {
@@ -95,6 +100,16 @@ impl Edit {
             Edit::ChangeDedup { .. } => {
                 "consumer: drop deduplication (dedup atomic -> none)".into()
             }
+            Edit::ChangeAcksFailures { to: false, .. } => {
+                "consumer: acknowledge a delivery only once its effect is applied, so a failed \
+                 one is delivered again (acks_failures true -> false)"
+                    .into()
+            }
+            Edit::ChangeAcksFailures { .. } => {
+                "consumer: acknowledge deliveries even when the handler fails (acks_failures \
+                 false -> true)"
+                    .into()
+            }
         }
     }
 }
@@ -114,6 +129,7 @@ enum Part {
     /// A matched pair of background workers.
     Worker(usize),
     Dedup,
+    AcksFailures,
 }
 
 /// Aligned difference between two designs. Every element of either design appears once,
@@ -213,6 +229,15 @@ impl Diff {
                 },
             ));
         }
+        if from.acks_failures != to.acks_failures {
+            changes.push((
+                Part::AcksFailures,
+                Edit::ChangeAcksFailures {
+                    from: from.acks_failures,
+                    to: to.acks_failures,
+                },
+            ));
+        }
         Diff {
             from: from.clone(),
             to: to.clone(),
@@ -298,6 +323,11 @@ impl Diff {
                 self.to.dedup
             } else {
                 self.from.dedup
+            },
+            acks_failures: if on(Part::AcksFailures) {
+                self.to.acks_failures
+            } else {
+                self.from.acks_failures
             },
             description: String::new(),
             evidence: Default::default(),

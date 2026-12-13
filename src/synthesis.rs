@@ -24,6 +24,7 @@ pub fn step_vocabulary() -> Vec<Step> {
             effect: bits & 2 != 0,
             outbox: bits & 4 != 0,
             history: bits & 8 != 0,
+            swallows_errors: false,
         });
     }
     v.push(Step::Append { guard: false });
@@ -61,6 +62,8 @@ fn worker_kinds() -> Vec<(Input, Vec<Worker>)> {
                 .map(|(ordered, positional)| Worker::OutboxRelay {
                     ordered,
                     positional,
+                    unconfirmed: false,
+                    gives_up: false,
                 })
                 .collect(),
         ),
@@ -161,12 +164,17 @@ pub fn step_code(s: &Step) -> String {
             effect,
             outbox,
             history,
+            swallows_errors,
         } => {
             let mut c = String::from("C.");
             for (on, ch) in [(check, 'c'), (effect, 'e'), (outbox, 'o'), (history, 'h')] {
                 if on {
                     c.push(ch);
                 }
+            }
+            // A weaker commit, never synthesized.
+            if swallows_errors {
+                c.push('!');
             }
             c
         }
@@ -178,16 +186,35 @@ pub fn step_code(s: &Step) -> String {
     }
 }
 
-/// Short code of a worker; `#` marks an ordered (head-of-line) variant.
-pub fn worker_code(w: &Worker) -> &'static str {
+/// Short code of a worker; `#` marks an ordered (head-of-line) variant. The weaker relays,
+/// never synthesized, add `!u` (unconfirmed) and `!g` (gives up).
+pub fn worker_code(w: &Worker) -> String {
+    let weaker = match *w {
+        Worker::OutboxRelay {
+            unconfirmed,
+            gives_up,
+            ..
+        } => format!(
+            "{}{}",
+            if unconfirmed { "!u" } else { "" },
+            if gives_up { "!g" } else { "" }
+        ),
+        _ => String::new(),
+    };
+    format!("{}{weaker}", base_worker_code(w))
+}
+
+fn base_worker_code(w: &Worker) -> &'static str {
     match *w {
         Worker::OutboxRelay {
             ordered: false,
             positional: false,
+            ..
         } => "orelay",
         Worker::OutboxRelay {
             ordered: true,
             positional: false,
+            ..
         } => "orelay#",
         Worker::OutboxRelay {
             positional: true, ..
@@ -281,7 +308,7 @@ pub fn candidate_id(
 ) -> String {
     let a = authority_code(authority);
     let s: Vec<String> = steps.iter().map(step_code).collect();
-    let w: Vec<&str> = workers.iter().map(worker_code).collect();
+    let w: Vec<String> = workers.iter().map(worker_code).collect();
     let d = match dedup {
         Dedup::Atomic => "dedup",
         Dedup::None => "nodedup",
@@ -704,6 +731,7 @@ pub fn enumerate(p: &Problem, authorities: &[Authority], respect_problem: bool) 
                         steps: steps.clone(),
                         workers: workers.clone(),
                         dedup,
+                        acks_failures: false,
                         description:
                             "Composed by bounded enumeration over the primitive vocabulary.".into(),
                         evidence: Default::default(),
@@ -813,14 +841,16 @@ fn step_le(a: &Step, b: &Step) -> bool {
                 effect: e1,
                 outbox: o1,
                 history: h1,
+                swallows_errors: s1,
             },
             Step::DbCommit {
                 check: c2,
                 effect: e2,
                 outbox: o2,
                 history: h2,
+                swallows_errors: s2,
             },
-        ) => (!c1 || c2) && (!e1 || e2) && (!o1 || o2) && (!h1 || h2),
+        ) => s1 == s2 && (!c1 || c2) && (!e1 || e2) && (!o1 || o2) && (!h1 || h2),
         (Step::Append { guard: g1 }, Step::Append { guard: g2 })
         | (Step::Journal { guard: g1 }, Step::Journal { guard: g2 }) => !g1 || g2,
         (x, y) => x == y,
@@ -840,8 +870,19 @@ fn relay_rank(w: &Worker) -> u8 {
 /// after projection).
 fn worker_le(a: &Worker, b: &Worker) -> bool {
     match (*a, *b) {
-        (Worker::OutboxRelay { .. }, Worker::OutboxRelay { .. })
-        | (Worker::HistoryRelay { .. }, Worker::HistoryRelay { .. }) => {
+        (
+            Worker::OutboxRelay {
+                unconfirmed: u1,
+                gives_up: g1,
+                ..
+            },
+            Worker::OutboxRelay {
+                unconfirmed: u2,
+                gives_up: g2,
+                ..
+            },
+        ) => u1 == u2 && g1 == g2 && relay_rank(a) <= relay_rank(b),
+        (Worker::HistoryRelay { .. }, Worker::HistoryRelay { .. }) => {
             relay_rank(a) <= relay_rank(b)
         }
         (

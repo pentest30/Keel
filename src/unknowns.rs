@@ -49,17 +49,17 @@ const FAILURES: [(&str, Fact, &str); 7] = [
     (
         "lost_acks",
         Fact::LostAcks,
-        "can a send succeed without its sender recording it (a lost acknowledgement, or a failure between the send and its record)?",
+        "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?",
     ),
     (
         "db_rollback",
         Fact::DbRollback,
-        "can a local transaction roll back?",
+        "can a local transaction fail and roll back?",
     ),
     (
         "broker_unavailable",
         Fact::BrokerUnavailable,
-        "can the broker be unavailable to the request path?",
+        "can the broker be unavailable for a while (to the request path, or to a relay)?",
     ),
     (
         "journal_unavailable",
@@ -138,7 +138,7 @@ impl Fact {
                     .into()
             }
             Fact::MaxCrashes => format!(
-                "can the application crash during a run (up to {} time(s))?",
+                "can the application, a relay or a consumer crash during a run (up to {} time(s))?",
                 crash_bound(p)
             ),
             Fact::Capability(c) => format!("is {} available?", c.label()),

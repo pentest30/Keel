@@ -20,6 +20,7 @@ fn design(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Protocol {
         steps,
         workers,
         dedup,
+        acks_failures: false,
         description: String::new(),
         evidence: Default::default(),
     }
@@ -30,10 +31,13 @@ const COMMIT_OUTBOX: Step = Step::DbCommit {
     effect: true,
     outbox: true,
     history: false,
+    swallows_errors: false,
 };
 const RELAY: Worker = Worker::OutboxRelay {
     ordered: false,
     positional: false,
+    unconfirmed: false,
+    gives_up: false,
 };
 
 /// Scheduled jobs: the job row is committed in the database, a worker runs an external

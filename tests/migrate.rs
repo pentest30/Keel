@@ -198,6 +198,7 @@ fn large_migrations_are_refused_before_any_verification() {
         steps,
         workers,
         dedup: Dedup::Atomic,
+        acks_failures: false,
         description: String::new(),
         evidence: Default::default(),
     };
@@ -208,6 +209,8 @@ fn large_migrations_are_refused_before_any_verification() {
             Worker::OutboxRelay {
                 ordered: false,
                 positional: false,
+                unconfirmed: false,
+                gives_up: false,
             },
             Worker::OutboxCleanup { require_sent: true },
             Worker::Projector,

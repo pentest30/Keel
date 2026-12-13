@@ -7,7 +7,8 @@ use keel::unknowns::{Decision, Fact, UnknownsOutcome, unknowns};
 use keel::verify::Verdict;
 
 /// Scheduled jobs: the job row is committed in the database, a worker runs an external
-/// program and then marks the job done. Atomic deduplication is not known to be available.
+/// program and then marks the job done, so a crash between the two runs the program again.
+/// Atomic deduplication is not known to be available.
 fn scheduled_jobs_problem() -> Problem {
     serde_json::from_str(
         r#"{
@@ -44,12 +45,16 @@ fn job_runner(dedup: Dedup) -> Protocol {
             effect: true,
             outbox: true,
             history: false,
+            swallows_errors: false,
         }],
         workers: vec![Worker::OutboxRelay {
             ordered: false,
             positional: false,
+            unconfirmed: false,
+            gives_up: false,
         }],
         dedup,
+        acks_failures: false,
         description: String::new(),
         evidence: Default::default(),
     }
@@ -91,7 +96,7 @@ fn facts_are_named_as_in_the_problem_json() {
 }
 
 #[test]
-fn scheduled_jobs_hinge_on_consumer_dedup_and_lost_acks() {
+fn scheduled_jobs_hinge_on_consumer_dedup_then_on_what_runs_a_job_twice() {
     let asked = [
         Fact::Dedup,
         Fact::LostAcks,
@@ -107,19 +112,26 @@ fn scheduled_jobs_hinge_on_consumer_dedup_and_lost_acks() {
     assert_eq!(cap.fact, "capability.atomic_deduplication");
     assert!(cap.automatic);
 
-    // Dedup first; without it, the verdict hinges on lost acknowledgements.
+    // Dedup first. Without it, the verdict hinges on what runs a job twice: a lost
+    // acknowledgement, or else a crash between the run and its record.
     let (first, by_dedup) = ask(&r.decision);
     assert_eq!(r.questions[first].fact, "design.dedup");
     let (second, by_ack) = ask(&by_dedup[0]);
     assert_eq!(r.questions[second].fact, "failures.lost_acks");
-    assert_eq!(leaf(&by_ack[0]).0, Verdict::Verified);
     assert_eq!(
         leaf(&by_ack[1]),
         (Verdict::Rejected, vec!["INV-04".to_string()])
     );
+    let (third, by_crash) = ask(&by_ack[0]);
+    assert_eq!(r.questions[third].fact, "failures.max_crashes");
+    assert_eq!(leaf(&by_crash[0]).0, Verdict::Verified);
+    assert_eq!(
+        leaf(&by_crash[1]),
+        (Verdict::Rejected, vec!["INV-04".to_string()])
+    );
     // With dedup, only the capability matters.
-    let (third, by_cap) = ask(&by_dedup[1]);
-    assert_eq!(third, 5);
+    let (fourth, by_cap) = ask(&by_dedup[1]);
+    assert_eq!(fourth, 5);
     assert_eq!(leaf(&by_cap[0]).0, Verdict::Verified);
     assert_eq!(leaf(&by_cap[1]).0, Verdict::Rejected);
 
@@ -131,11 +143,7 @@ fn scheduled_jobs_hinge_on_consumer_dedup_and_lost_acks() {
         .collect();
     assert_eq!(
         idle,
-        vec![
-            "failures.client_retries",
-            "failures.db_rollback",
-            "failures.max_crashes"
-        ]
+        vec!["failures.client_retries", "failures.db_rollback"]
     );
     // Every verdict other than VERIFIED comes with its reasons.
     assert!(

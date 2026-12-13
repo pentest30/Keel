@@ -17,11 +17,16 @@ pub enum Step {
     /// DB_COMMIT: one local transaction. `check` re-validates the domain invariant inside
     /// the transaction; `effect` writes the business effect (D); `outbox` writes a
     /// recoverable event record; `history` makes the change visible to CDC.
+    /// `swallows_errors`: the handler catches a failure inside the transaction and goes on,
+    /// so the transaction commits the writes made before the failure. Weaker than a commit
+    /// should be: Keel models it to show what it loses and never synthesizes it.
     DbCommit {
         check: bool,
         effect: bool,
         outbox: bool,
         history: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        swallows_errors: bool,
     },
     /// APPEND to the broker log, making the event visible. `guard` = conditional append
     /// (expected version re-validated atomically with the append).
@@ -46,6 +51,7 @@ impl Step {
                 effect,
                 outbox,
                 history,
+                swallows_errors,
             } => {
                 let mut parts = Vec::new();
                 if check {
@@ -60,7 +66,12 @@ impl Step {
                 if history {
                     parts.push("history");
                 }
-                format!("DB_COMMIT[{}]", parts.join("+"))
+                let swallows = if swallows_errors {
+                    ", swallows errors"
+                } else {
+                    ""
+                };
+                format!("DB_COMMIT[{}{swallows}]", parts.join("+"))
             }
             Step::Append { guard } => {
                 if guard {
@@ -92,11 +103,19 @@ pub enum Worker {
     /// `ordered`) = progress is one recorded position per aggregate: a row is confirmed
     /// only once every earlier row is, and after a lost ACK everything from the recorded
     /// position is sent again, in order (log-tailing connectors such as CDC).
+    /// Two weaker relays, which Keel models to show what they lose and never synthesizes:
+    /// `unconfirmed` marks a row sent without waiting for the broker's confirmation, so a
+    /// message the broker drops counts as sent; `gives_up` stops retrying a row once its
+    /// retries fail and marks it failed, so it is never sent again.
     OutboxRelay {
         #[serde(default)]
         ordered: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         positional: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unconfirmed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        gives_up: bool,
     },
     /// EXPIRE outbox records; `require_sent` = only after a confirmed send.
     OutboxCleanup { require_sent: bool },
@@ -183,7 +202,14 @@ impl Worker {
             Worker::OutboxRelay {
                 ordered,
                 positional,
-            } => format!("RELAY(outbox{})", relay_mode(ordered, positional)),
+                unconfirmed,
+                gives_up,
+            } => format!(
+                "RELAY(outbox{}{}{})",
+                relay_mode(ordered, positional),
+                if unconfirmed { ", unconfirmed" } else { "" },
+                if gives_up { ", gives up" } else { "" }
+            ),
             Worker::OutboxCleanup { require_sent } => {
                 format!(
                     "EXPIRE(outbox, {})",
@@ -288,6 +314,11 @@ pub struct Protocol {
     pub steps: Vec<Step>,
     pub workers: Vec<Worker>,
     pub dedup: Dedup,
+    /// The consumer acknowledges a delivery even when its handler fails, so the failed
+    /// effect is never applied. Weaker than a consumer should be: Keel models it to show
+    /// what it loses and never synthesizes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acks_failures: bool,
     pub description: String,
     /// What supports each fact of the design (never used to decide a verdict).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -342,6 +373,7 @@ impl Protocol {
                     effect,
                     outbox,
                     history,
+                    ..
                 } => {
                     let writes = effect as u8 + outbox as u8 + history as u8;
                     if writes > 1 || check {
@@ -413,6 +445,9 @@ impl Protocol {
             s.push_str(&format!(" | workers: {}", workers.join(", ")));
         }
         s.push_str(&format!(" | dedup={:?}", self.dedup));
+        if self.acks_failures {
+            s.push_str(", acks failures");
+        }
         s
     }
 }

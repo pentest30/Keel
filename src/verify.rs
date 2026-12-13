@@ -844,8 +844,21 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     if f.db_rollback {
         failures.push("database rollback");
     }
+    let weaker_relay = proto.has_worker(|w| {
+        matches!(
+            w,
+            Worker::OutboxRelay {
+                unconfirmed: true,
+                ..
+            } | Worker::OutboxRelay { gives_up: true, .. }
+        )
+    });
     if f.broker_unavailable {
-        failures.push("broker unavailable on the request path");
+        failures.push(if weaker_relay {
+            "broker unavailable (on the request path and to the relay)"
+        } else {
+            "broker unavailable on the request path"
+        });
     }
     if f.journal_unavailable && uses_journal {
         failures.push("journal unavailable on the request path");
@@ -864,12 +877,15 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     }
     a.push(
         if f.lost_acks {
-            "A lost ACK also stands for a failure between a send and its record (a relay recording its progress, a consumer acknowledging): a crash alone never separates them."
+            "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included."
+        } else if f.max_crashes > 0 {
+            "No acknowledgement is lost, but a relay or consumer can crash between a send and its record (recording its progress, acknowledging), so the send is made again; such a crash counts toward the run's crashes."
         } else {
-            "Every send is recorded in the same step: with lost ACKs off, relays record their progress and consumers acknowledge atomically with the send or the effect, so not even a crash causes a re-send."
+            "Every send is recorded with it: no acknowledgement is lost and nothing crashes."
         }
         .into(),
     );
+    a.extend(weaker_assumptions(f, proto));
     if proto.dedup == Dedup::Atomic && !f.dedup_expiry {
         a.push(
             "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
@@ -927,5 +943,58 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
         );
     }
     a.push("Results hold for this abstract model only, not for an unbounded system or a deployed implementation.".into());
+    a
+}
+
+/// How the weaker variants in a design lose work, and whether the failure that makes them
+/// lose it is modeled: without it, they behave like the variant a design should use.
+fn weaker_assumptions(f: &crate::spec::FailureModel, proto: &Protocol) -> Vec<String> {
+    let mut a = Vec::new();
+    for (i, s) in proto.steps.iter().enumerate() {
+        if matches!(
+            s,
+            Step::DbCommit {
+                swallows_errors: true,
+                ..
+            }
+        ) {
+            a.push(if f.db_rollback {
+                format!("Step {} swallows errors: when a write fails inside its transaction, the writes made before it commit and the handler goes on. Any of them may be the one that fails.", i + 1)
+            } else {
+                format!("Step {} swallows errors, but no transaction fails here (database rollback is off): it always commits all its writes.", i + 1)
+            });
+        }
+    }
+    for w in &proto.workers {
+        let Worker::OutboxRelay {
+            unconfirmed,
+            gives_up,
+            ..
+        } = *w
+        else {
+            continue;
+        };
+        if unconfirmed {
+            a.push(if f.broker_unavailable {
+                "The relay does not wait for the broker's confirmation: a message the broker drops while it is unavailable is marked sent."
+            } else {
+                "The relay does not wait for the broker's confirmation, but the broker is always available here (broker unavailable is off): it drops nothing."
+            }.into());
+        }
+        if gives_up {
+            a.push(if f.broker_unavailable {
+                "The relay gives up on a row when its retries fail while the broker is unavailable: it marks the row failed and never sends it again."
+            } else {
+                "The relay gives up after failed retries, but the broker is always available here (broker unavailable is off): it never gives up."
+            }.into());
+        }
+    }
+    if proto.acks_failures {
+        a.push(if f.db_rollback {
+            "The consumer acknowledges a delivery even when its handler fails: the copy is dropped and its effect never applied."
+        } else {
+            "The consumer acknowledges failed deliveries, but no handler fails here (database rollback is off)."
+        }.into());
+    }
     a
 }
