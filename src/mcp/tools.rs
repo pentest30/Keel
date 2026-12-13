@@ -150,7 +150,7 @@ pub(super) fn definitions() -> Vec<Value> {
     let mut unknowns_in = problem_inputs();
     unknowns_in.extend(design_in(current, "The design", one_current));
     unknowns_in.extend([
-        ("unknowns", json!({"type": "array", "items": {"type": "string", "enum": fact_ids}, "description": "Facts nobody knows yet, named as in the JSON: design.dedup (does the consumer deduplicate), failures.<name> (failures.max_crashes: \"yes\" is the declared bound, at least 1) and capability.<name>. Capabilities the problem declares unknown and the design needs are added automatically."})),
+        ("unknowns", json!({"type": "array", "items": {"type": "string", "enum": fact_ids}, "description": "Facts nobody knows yet, named as in the JSON: design.dedup (does the consumer deduplicate), design.acks_failures (does it acknowledge a delivery whose handler failed), failures.<name> (failures.max_crashes: \"yes\" is the declared bound, at least 1) and capability.<name>. Capabilities the problem declares unknown and the design needs are added automatically."})),
         ("combinations", json!({"type": "boolean", "default": false, "description": "Also return the verdict and reasons of every combination of answers."})),
     ]);
     let metric_keys: Vec<&str> = MetricId::ALL.iter().map(|m| m.key()).collect();

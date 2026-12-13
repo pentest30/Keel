@@ -505,7 +505,8 @@ cargo run --release -- unknowns --problem p.json --protocol-file current.json \
     --unknown design.dedup --unknown failures.lost_acks --unknown failures.max_crashes
 ```
 
-Facts are named as in the JSON: `design.dedup`, `failures.<name>` (every failure flag and
+Facts are named as in the JSON: `design.dedup`, `design.acks_failures` (does the consumer
+acknowledge a delivery whose handler failed), `failures.<name>` (every failure flag and
 `failures.max_crashes`, whose "yes" is the declared bound) and `capability.<name>`.
 Capabilities the problem declares unknown are asked automatically when the design needs
 them under some answer. Every combination is verified (at most 256); the tree has the
@@ -543,8 +544,8 @@ to check first.
 ```
 
 Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
-`design.workers[i]` (`design.workers` for a design without workers) and `design.dedup`
-in a design (indexes from 0); `allowed_authorities`,
+`design.workers[i]` (`design.workers` for a design without workers), `design.dedup` and
+`design.acks_failures` in a design (indexes from 0); `allowed_authorities`,
 `capability.<name>`, `requirements.<name>` and `failures.<name>` in a problem. Each item
 needs a `source`; `line`, `end_line`, `quote` and `note` are optional. A key that names no
 fact of its document is an input error, with a hint when the fact belongs to the other one.
@@ -850,7 +851,8 @@ relay's results do not depend on the aggregate count.
   - a `RELAY` that does not wait for the broker's confirmation (`unconfirmed`), or that
     gives up on a row after failed retries and marks it failed (`gives_up`);
   - a consumer that acknowledges a delivery even when its handler fails
-    (`acks_failures`).
+    (`acks_failures`). When nobody knows what a consumer does, `keel unknowns` asks it as
+    `design.acks_failures`.
 
   Each loses work only through a failure the model already has: a rollback for the
   commit and the consumer, a broker outage for the relays. With that failure turned off,

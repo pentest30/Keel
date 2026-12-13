@@ -487,11 +487,12 @@ fn evidence() -> Value {
             "design.steps[i] (i from 0, one per step)",
             "design.workers[i] (i from 0, one per worker)",
             "design.workers (a design without workers: what shows that nothing else does the work, such as no job reading the outbox)",
-            "design.dedup (the consumer: how it deduplicates, and whether it acknowledges failed deliveries)",
+            "design.dedup (how the consumer deduplicates)",
+            "design.acks_failures (whether the consumer acknowledges a delivery whose handler failed: where it acknowledges, and what a failure does before that)",
         ],
         "problem_facts": crate::evidence::problem_facts(),
         "claims": "Reported without evidence when their document cites some: every fact of a design (a design that cites evidence describes a running system); in a problem, each capability declared yes or no and each failure declared less likely than its default (a fault turned off, fewer crashes). Requirements and allowed authorities are the question, not claims. A capability nothing supports should stay unknown.",
-        "names": "The same names as keel_unknowns facts (design.dedup, failures.<name>, capability.<name>).",
+        "names": "The same names as keel_unknowns facts (design.dedup, design.acks_failures, failures.<name>, capability.<name>).",
         "example": {
             "design.steps[0]": [{
                 "source": "src/orders/place_order.rs",

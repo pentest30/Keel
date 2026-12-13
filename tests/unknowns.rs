@@ -80,6 +80,7 @@ fn ask(d: &Decision) -> (usize, &[Decision]) {
 fn facts_are_named_as_in_the_problem_json() {
     for name in [
         "design.dedup",
+        "design.acks_failures",
         "failures.lost_acks",
         "failures.max_crashes",
         "capability.atomic_deduplication",

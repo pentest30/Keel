@@ -22,7 +22,8 @@ USAGE:
                 [--unknown <fact>]... [--json]
                                     Which unknown facts decide the verdict: shortest tree of
                                     questions, and the ones not worth asking. Facts:
-                                    design.dedup, failures.<name>, capability.<name>
+                                    design.dedup, design.acks_failures, failures.<name>,
+                                    capability.<name>
   keel show <candidate-id> [--scenario <name> | --problem <file.json>]
                                     Verify one synthesized candidate and print its evidence
   keel simulate [--scenario <name> | --problem <file.json>]
