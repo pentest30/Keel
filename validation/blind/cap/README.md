@@ -62,6 +62,7 @@ Predictions were committed in `294e53f`. The search for evidence came afterwards
   the upgrade to RabbitMQ.Client 7 dropped the wait for confirmations. The reproduction
   supports that: 8.3.2 detects the nack, 10.1.0 does not.
 - **The reproduction is not independent.** The author of the predictions ran it, after
-  they were committed. It is evidence of the behavior, not a second report.
+  they were committed. It is evidence of the behavior, not a second report. Its code,
+  set-up and results are in [`repro/`](repro/README.md).
 - **C1 is the weakest.** With the default options nothing waits for the broker by design.
   It is still worth stating, because CAP documents at-least-once delivery.
