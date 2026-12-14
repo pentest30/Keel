@@ -235,7 +235,9 @@ cargo run --release -- verify --problem examples/db-first.json --json
 ```
 
 A design that is not in the catalog can be checked from a protocol JSON file, in the
-format `--json` prints:
+format `keel_schema` part `protocol` describes. `keel verify` runs the hypothesis
+ablation for each design (about thirty verifications each), so checking the whole
+catalog takes about half a minute:
 
 ```bash
 cargo run --release -- verify --scenario db-first --protocol-file my-design.json
@@ -973,7 +975,14 @@ takes the worst case, in one of two ways:
 | `relay_loses_only_in_outage` | yes | a relay that gives up or skips confirmation loses rows without an outage |
 | `consumer_dedup_kept` | yes | dedup records can expire (as `failures.dedup_expiry`) |
 | `consumer_redelivers_failures` | yes | a consumer can acknowledge a failed delivery (as `acks_failures`) |
-| `serializable_check`, `stable_operation_ids`, `broker_keeps_accepted`, `release_exactly_once`, `single_relay_instance`, `workers_keep_no_volatile_state`, `projector_checkpoint_atomic`, `resolver_reads_consistently`, `expiry_reads_current_state`, `single_consumer`, `fifo_per_key_consumer`, `fair_progress` | no | the properties each affects are UNKNOWN |
+| `serializable_check`, `stable_operation_ids`, `broker_keeps_accepted`, `release_exactly_once`, `workers_keep_no_volatile_state`, `projector_checkpoint_atomic`, `resolver_reads_consistently`, `expiry_reads_current_state`, `fifo_per_key_consumer`, `fair_progress`, `single_instance(<component>)` | no | the properties each affects are UNKNOWN |
+
+`single_instance(<component>)` is one hypothesis per component: `handler` (a retry
+never runs alongside the first attempt), `outbox_relay`, `outbox_cleanup`, `projector`,
+`log_expiry`, `history_relay`, `history_expiry`, `resolver`, `journal_projector`,
+`journal_relay`, `journal_expiry` and `consumer`. Keel runs each component as one
+instance, so several instances are the default: what they could break is UNKNOWN until
+the hypothesis is established. Components are named by kind: a design has one of each.
 
 `keel_schema` part `problem` gives each hypothesis's statement and the properties it
 affects. The reference scenarios assert every hypothesis, which keeps their verdicts;
@@ -1002,6 +1011,38 @@ recorded debit (INV-12), and passes it above, so the account is debited twice (I
 `domain.stock_max` makes the initial stock any value from `stock` to `stock_max` (at most
 32 values), each explored, so one model covers every regime; a counterexample names the
 stock it starts from.
+
+### The main verdict rests on the ablation
+
+`keel verify` (MCP `keel_verify`) decides its verdict from the ablation, not from the
+problem's `assumes`. With every hypothesis asserted, a property that fails is REJECTED.
+Otherwise each hypothesis it may need is a *premise*: one whose withdrawal rejects it
+(`needed`), leaves it inconclusive, or makes it UNKNOWN (`unmodeled`), and each pair of
+modeled hypotheses withdrawn together that rejects it (either one excludes the trace).
+The problem says what supports each premise:
+
+- a **source**: `evidence["assumes.<name>"]`, a case sentence, a `file:line`, a
+  documentation URL;
+- a **contradiction**: `contradicted_by: {"<name>": [evidence items]}`, what shows the
+  hypothesis false;
+- or nothing.
+
+| Premises of a property that holds with every hypothesis | Verdict |
+|---|---|
+| each has a source | `VERIFIED`, `depends_on` lists them |
+| one has none | `CONDITIONAL`, listing those without a source |
+| a needed one is contradicted | `REJECTED`, with the trace it excluded |
+| an unmodeled one is contradicted | `UNKNOWN` |
+
+The worst case, every hypothesis withdrawn, is reported beside it as information
+(`worst_case`). `keel synthesize`, `keel repair`, `keel ablate`'s columns and the library's
+`verify` keep verifying under the hypotheses the problem asserts.
+
+The reference scenarios assert every hypothesis without citing a source: their designs
+are CONDITIONAL in `keel verify`, never VERIFIED, until a source is cited. Benchmark 2's
+case 3.1 as encoded is CONDITIONAL, with `relay_marks_only_sent_rows` among the premises
+of INV-03 without a source; citing the case's range `UPDATE` in `contradicted_by` makes it
+REJECTED with the row the update marks sent without sending it.
 
 INV-13, `G(db_applied(e) ≤ 1)`, is checked for every design: the database transaction
 of a decision, or its projection, is applied at most once.

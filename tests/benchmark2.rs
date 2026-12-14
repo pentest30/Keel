@@ -8,7 +8,9 @@
 //! hypothesis), and with every hypothesis asserted except the one the case contradicts,
 //! to show that the flaw itself is found, not only another worst-case trace.
 
-use keel::hypotheses::Hypothesis;
+use keel::ablation::{Support, judge};
+use keel::evidence::Evidence;
+use keel::hypotheses::{Component, Hypothesis};
 use keel::protocol::Protocol;
 use keel::spec::Problem;
 use keel::verify::{CandidateReport, Counterexample, PropId, PropertyResult, Verdict, verify};
@@ -398,5 +400,129 @@ fn a_stock_of_one_hides_the_double_effect_in_4_5() {
         inv08.detail.starts_with("with stock 1:"),
         "{}",
         inv08.detail
+    );
+}
+
+/// Case 4.4: two processor instances can own a partition during a rebalance, and a paused
+/// one can resume. Keel models one projector instance, so without
+/// `single_instance(projector)` what it can affect is UNKNOWN, never VERIFIED.
+#[test]
+fn case_4_4_needs_a_single_projector_instance_to_be_verified() {
+    let (_, p, d, _, _) = CASES[9];
+    let (p, d) = (problem(p), design(d));
+    let h = Hypothesis::SingleInstance(Component::Projector);
+    assert!(h.applies(&p, &d));
+    let r = verify(&all_but(&p, &[h]), &d);
+    for id in [PropId::Inv06, PropId::Inv13, PropId::Liv02] {
+        let x = prop(&r, id);
+        assert_eq!(x.verdict, Verdict::Unknown, "{}", id.code());
+        assert!(
+            x.detail.contains("single_instance(projector)"),
+            "{}",
+            x.detail
+        );
+    }
+    let r = verify(&all_but(&p, &[]), &d);
+    assert!(
+        prop(&r, PropId::Inv13)
+            .depends_on
+            .iter()
+            .any(|h| h == "assumes.single_instance(projector)")
+    );
+}
+
+fn cite(line: u32, quote: &str) -> Vec<Evidence> {
+    vec![Evidence {
+        source: "validation/benchmark/architecture-2/cases/series-3.md".into(),
+        line: Some(line),
+        end_line: None,
+        quote: Some(quote.into()),
+        note: None,
+    }]
+}
+
+/// Main verdict, case 3.1 as encoded: no hypothesis has a source, so nothing is VERIFIED;
+/// the relay's range marking shows only once the case text is cited against it.
+#[test]
+fn case_3_1_main_verdict_follows_the_case_text() {
+    let (mut p, d) = c31();
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Conditional, "{:?}", j.reasons);
+    assert_eq!(j.worst_case.verdict, Verdict::Rejected);
+    let inv03 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv03)
+        .unwrap();
+    assert!(
+        inv03
+            .premises
+            .iter()
+            .any(|m| m.hypotheses == [Hypothesis::RelayMarksOnlySentRows]
+                && m.support == Support::Unsourced),
+        "{:?}",
+        inv03.premises
+    );
+
+    // What the case says, cited: the range UPDATE contradicts the relay hypothesis.
+    p.contradicted_by.insert(
+        Hypothesis::RelayMarksOnlySentRows,
+        cite(
+            39,
+            "UPDATE outbox SET sent = true WHERE sent = false AND id <= <largest id in the batch>",
+        ),
+    );
+    p.evidence.insert(
+        "assumes.single_instance(outbox_relay)".into(),
+        cite(34, "A single relay process loops"),
+    );
+    p.evidence.insert(
+        "assumes.consumer_dedup_kept".into(),
+        cite(42, "keeps the ids forever"),
+    );
+    assert!(p.validate().is_ok(), "{:?}", p.validate());
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Rejected);
+    let inv03 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv03)
+        .unwrap();
+    assert_eq!(inv03.verdict, Verdict::Rejected);
+    assert!(inv03.detail.contains("series-3.md:39"), "{}", inv03.detail);
+    let Some(Counterexample::Safety { trace, .. }) = &inv03.counterexample else {
+        panic!("no safety counterexample: {:?}", inv03.counterexample);
+    };
+    assert!(
+        trace
+            .iter()
+            .any(|s| s.action.contains("the range it marks sent also covers")),
+        "{trace:?}"
+    );
+}
+
+/// Main verdict, case 4.3 as encoded: the replayed commit is a premise of INV-12 (either
+/// hypothesis of the pair excludes it), without a source: CONDITIONAL, not VERIFIED.
+#[test]
+fn case_4_3_main_verdict_names_the_replay_pair() {
+    let (p, d) = c43();
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Conditional, "{:?}", j.reasons);
+    assert_eq!(j.worst_case.verdict, Verdict::Rejected);
+    let inv12 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv12)
+        .unwrap();
+    assert_eq!(inv12.verdict, Verdict::Conditional);
+    assert!(
+        inv12.premises.iter().any(|m| m.hypotheses
+            == [
+                Hypothesis::CommitReplayIsNoop,
+                Hypothesis::CommitOutcomeKnown
+            ]
+            && m.support == Support::Unsourced),
+        "{:?}",
+        inv12.premises
     );
 }

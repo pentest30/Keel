@@ -7,6 +7,7 @@
 
 use super::{RpcError, schema};
 use crate::ENGINE_VERSION;
+use crate::ablation::{JudgedProperty, Judgement, Premise, Support};
 use crate::catalog;
 use crate::compare::{ComparisonReport, ComparisonRequest, compare_designs, validate_request};
 use crate::control::Control;
@@ -21,9 +22,7 @@ use crate::spec::{
     Authority, Capability, Domain, FailureModel, Limits, PROBLEM_SCHEMA, Problem, Requirements, Tri,
 };
 use crate::unknowns::{Decision, Fact, UnknownsOutcome, UnknownsReport, all_facts, unknowns};
-use crate::verify::{
-    CandidateReport, CapabilityFinding, Counterexample, PropertyResult, Verdict, short_reasons,
-};
+use crate::verify::{CandidateReport, CapabilityFinding, Counterexample, Verdict, short_reasons};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -176,10 +175,10 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "keel_verify",
             "title": "Verify one design",
-            "description": "Model-check ONE design (protocol) against a problem, exploring every interleaving of a finite model with crashes, retries, rollbacks and lost acknowledgements. Returns the verdict: VERIFIED (every checked property holds in the model), CONDITIONAL (holds only if the capabilities in unknown_capabilities, declared 'unknown', are confirmed), REJECTED (violated[] names the property, e.g. INV-04, with its shortest counterexample trace; or a needed capability is declared 'no', or the authority is not allowed), UNKNOWN (unknown[]: holds in the model, but rests on a hypothesis the problem does not assert in assumes and Keel cannot model, or on a mechanism declared outside_model) or INCONCLUSIVE (state budget reached). Each verified property gives depends_on: the hypotheses, capabilities and turned-off failures it holds under. Also returns every property's verdict, the capabilities the design needs, exploration statistics and the modelling assumptions. Problem: one of problem / problem_file / scenario. Design: one of protocol / protocol_file / protocol_id. JSON shapes: keel_schema.",
+            "description": "Model-check ONE design (protocol) against a problem, exploring every interleaving of a finite model with crashes, retries, rollbacks and lost acknowledgements. The verdict comes from a hypothesis ablation: the design is verified with every hypothesis asserted, then with each one withdrawn, and each pair of modeled ones; a hypothesis a property may need is a premise, supported by a source (problem evidence['assumes.<name>']), contradicted (problem contradicted_by) or neither. Verdicts: VERIFIED (every checked property holds and each of its premises has a source), CONDITIONAL (holds, but conditional[] lists premises without a source, or a capability in unknown_capabilities is declared 'unknown'), REJECTED (violated[] names the property, e.g. INV-04, with its counterexample: it fails with every hypothesis, or it needs one the sources contradict; or a needed capability is declared 'no', or the authority is not allowed), UNKNOWN (unknown[]: a mechanism declared outside_model, or a contradicted hypothesis Keel does not model) or INCONCLUSIVE (state budget reached). worst_case gives the verdict with every hypothesis withdrawn, as information. Each verified property gives depends_on: its sourced premises, capabilities and turned-off failures. Also returns every property's verdict, the capabilities the design needs, exploration statistics and the modelling assumptions. Problem: one of problem / problem_file / scenario. Design: one of protocol / protocol_file / protocol_id. JSON shapes: keel_schema.",
             "inputSchema": input_schema(verify_in),
             "outputSchema": output_schema(
-                &[("engine_version", "string"), ("problem", "string"), ("summary", "string"), ("verdict", "string"), ("reasons", "array"), ("candidate", "object"), ("violated", "array"), ("unknown_capabilities", "array"), ("unavailable_capabilities", "array"), ("inconclusive", "array"), ("properties", "array"), ("capabilities", "array"), ("exploration", "object"), ("assumptions", "array")],
+                &[("engine_version", "string"), ("problem", "string"), ("summary", "string"), ("verdict", "string"), ("reasons", "array"), ("candidate", "object"), ("violated", "array"), ("unknown_capabilities", "array"), ("unavailable_capabilities", "array"), ("inconclusive", "array"), ("properties", "array"), ("conditional", "array"), ("depends_on", "array"), ("worst_case", "object"), ("capabilities", "array"), ("exploration", "object"), ("ablation_runs", "integer"), ("assumptions", "array")],
                 &[],
             ),
             "annotations": read_only(),
@@ -575,9 +574,9 @@ fn verify_tool(a: &Args) -> ToolResult {
     let traces = a.flag("traces", true)?;
     let problem = load_problem(a)?;
     let proto = load_protocol(a, &problem)?;
-    let mut report = crate::verify::verify(&problem, &proto);
-    report.evidence = crate::evidence::summarize(&problem, &proto);
-    Ok(verify_view(&problem, &report, traces))
+    let j = crate::ablation::judge(&problem, &proto);
+    let evidence = crate::evidence::summarize(&problem, &proto);
+    Ok(verify_view(&problem, &proto, &j, evidence, traces))
 }
 
 fn trace_length(cx: &Counterexample) -> usize {
@@ -585,22 +584,6 @@ fn trace_length(cx: &Counterexample) -> usize {
         Counterexample::Safety { trace, .. } => trace.len(),
         Counterexample::Liveness { prefix, cycle, .. } => prefix.len() + cycle.len(),
     }
-}
-
-fn violation(x: &PropertyResult, traces: bool) -> Value {
-    let mut v = json!({
-        "property": x.id,
-        "title": x.title,
-        "formula": x.formula,
-        "detail": x.detail,
-    });
-    if let Some(cx) = &x.counterexample {
-        v["trace_length"] = json!(trace_length(cx));
-        if traces {
-            v["counterexample"] = serde_json::to_value(cx).expect("traces serialize");
-        }
-    }
-    v
 }
 
 fn capability(c: &CapabilityFinding) -> Value {
@@ -620,16 +603,25 @@ fn capabilities_declared(r: &CandidateReport, t: Tri) -> Vec<Value> {
         .collect()
 }
 
-fn verify_summary(r: &CandidateReport) -> String {
-    let mut s = match r.verdict {
+fn verify_summary(j: &Judgement, evidence: &Option<crate::evidence::EvidenceSummary>) -> String {
+    let mut s = match j.verdict {
         Verdict::Verified => format!(
-            "VERIFIED (model scope): every checked property holds in the {} reachable states, depending on: {}",
-            r.exploration.states,
-            r.depends_on.join(", ")
+            "VERIFIED (model scope): every checked property holds with every hypothesis, and each hypothesis it may need has a source; depending on: {}",
+            j.depends_on.join(", ")
         ),
-        v => format!("{}: {}", v.label(), r.reasons.join("; ")),
+        v => format!("{}: {}", v.label(), j.reasons.join("; ")),
     };
-    if let Some(e) = &r.evidence {
+    let rejected: Vec<&str> = j.worst_case.rejected.iter().map(|id| id.code()).collect();
+    s.push_str(&format!(
+        ". Worst case, every hypothesis withdrawn (information): {}{}",
+        j.worst_case.verdict.label(),
+        if rejected.is_empty() {
+            String::new()
+        } else {
+            format!(" on {}", rejected.join(", "))
+        }
+    ));
+    if let Some(e) = evidence {
         s.push_str(&format!(
             ". Evidence: {} fact(s) cited, {} claim(s) without evidence",
             e.supported.len(),
@@ -639,46 +631,104 @@ fn verify_summary(r: &CandidateReport) -> String {
     s
 }
 
-fn verify_view(p: &Problem, r: &CandidateReport, traces: bool) -> Value {
-    let rec = recognize(&r.protocol);
-    let with = |v: Verdict| r.properties.iter().filter(move |x| x.verdict == v);
+fn premise(m: &Premise, traces: bool) -> Value {
+    let mut v = json!({
+        "hypotheses": m.hypotheses.iter().map(|h| h.key()).collect::<Vec<_>>(),
+        "need": m.need,
+        "support": m.support,
+    });
+    if !m.evidence.is_empty() {
+        v["evidence"] = json!(m.evidence);
+    }
+    if let Some(x) = &m.violation {
+        v["violation_without_it"] = json!(x);
+    }
+    if traces && let Some(cx) = &m.counterexample {
+        v["counterexample"] = serde_json::to_value(cx).expect("traces serialize");
+    }
+    v
+}
+
+fn judged_violation(x: &JudgedProperty, traces: bool) -> Value {
+    let mut v = json!({"property": x.property, "title": x.title, "detail": x.detail});
+    if let Some(cx) = &x.counterexample {
+        v["trace_length"] = json!(trace_length(cx));
+        if traces {
+            v["counterexample"] = serde_json::to_value(cx).expect("traces serialize");
+        }
+    }
+    v
+}
+
+fn verify_view(
+    p: &Problem,
+    proto: &Protocol,
+    j: &Judgement,
+    evidence: Option<crate::evidence::EvidenceSummary>,
+    traces: bool,
+) -> Value {
+    let rec = recognize(proto);
+    let with = |v: Verdict| j.properties.iter().filter(move |x| x.verdict == v);
+    let brief =
+        |x: &JudgedProperty| json!({"property": x.property, "title": x.title, "detail": x.detail});
+    let declared = |t: Tri| {
+        j.capabilities
+            .iter()
+            .filter(|c| c.declared == t)
+            .map(capability)
+            .collect::<Vec<_>>()
+    };
     json!({
         "engine_version": ENGINE_VERSION,
         "problem": p.name,
-        "summary": verify_summary(r),
-        "verdict": r.verdict,
-        "reasons": r.reasons,
+        "summary": verify_summary(j, &evidence),
+        "verdict": j.verdict,
+        "reasons": j.reasons,
         "candidate": {
-            "id": r.protocol.id,
-            "name": r.protocol.name,
-            "pattern": r.protocol.pattern,
-            "signature": r.signature,
+            "id": proto.id,
+            "name": proto.name,
+            "pattern": proto.pattern,
+            "signature": proto.signature(),
             "recognized": rec.label(),
             "tactics": rec.tactics,
         },
-        "violated": with(Verdict::Rejected).map(|x| violation(x, traces)).collect::<Vec<_>>(),
-        "unknown_capabilities": capabilities_declared(r, Tri::Unknown),
-        "unavailable_capabilities": capabilities_declared(r, Tri::No),
-        "inconclusive": with(Verdict::Inconclusive)
-            .map(|x| json!({"property": x.id, "title": x.title, "detail": x.detail}))
+        "violated": with(Verdict::Rejected).map(|x| judged_violation(x, traces)).collect::<Vec<_>>(),
+        "conditional": with(Verdict::Conditional)
+            .map(|x| json!({
+                "property": x.property,
+                "title": x.title,
+                "without_source": x.premises.iter()
+                    .filter(|m| m.support == Support::Unsourced)
+                    .map(Premise::name)
+                    .collect::<Vec<_>>(),
+            }))
             .collect::<Vec<_>>(),
-        "unknown": with(Verdict::Unknown)
-            .map(|x| json!({"property": x.id, "title": x.title, "detail": x.detail}))
-            .collect::<Vec<_>>(),
-        "properties": r.properties.iter()
+        "unknown_capabilities": declared(Tri::Unknown),
+        "unavailable_capabilities": declared(Tri::No),
+        "inconclusive": with(Verdict::Inconclusive).map(brief).collect::<Vec<_>>(),
+        "unknown": with(Verdict::Unknown).map(brief).collect::<Vec<_>>(),
+        "properties": j.properties.iter()
             .map(|x| {
-                let mut v = json!({"property": x.id, "title": x.title, "verdict": x.verdict, "detail": x.detail});
+                let mut v = json!({
+                    "property": x.property,
+                    "title": x.title,
+                    "verdict": x.verdict,
+                    "detail": x.detail,
+                    "premises": x.premises.iter().map(|m| premise(m, traces)).collect::<Vec<_>>(),
+                });
                 if x.verdict == Verdict::Verified {
                     v["depends_on"] = json!(x.depends_on);
                 }
                 v
             })
             .collect::<Vec<_>>(),
-        "depends_on": r.depends_on,
-        "capabilities": r.capabilities.iter().map(capability).collect::<Vec<_>>(),
-        "exploration": r.exploration,
-        "assumptions": r.assumptions,
-        "evidence": r.evidence,
+        "depends_on": j.depends_on,
+        "worst_case": j.worst_case,
+        "capabilities": j.capabilities.iter().map(capability).collect::<Vec<_>>(),
+        "exploration": j.exploration,
+        "ablation_runs": j.ablation.runs.len(),
+        "assumptions": j.assumptions,
+        "evidence": evidence,
     })
 }
 
@@ -1519,7 +1569,9 @@ mod unit {
             json!({"scenario": "db-first", "protocol_id": "db:C.ceo|orelay|dedup", "traces": false}),
         )
         .unwrap();
-        assert_eq!(v["verdict"], "VERIFIED");
+        // The scenario asserts its hypotheses without sources: CONDITIONAL on them.
+        assert_eq!(v["verdict"], "CONDITIONAL");
+        assert!(v["violated"].as_array().unwrap().is_empty());
     }
 
     #[test]

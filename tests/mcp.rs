@@ -259,7 +259,7 @@ fn handshake_list_and_verify_match_the_cli() {
         "outbox-no-dedup",
         "--json",
     ]);
-    let c = &cli["candidates"][0];
+    let c = &cli[0];
     assert_eq!(v["verdict"], c["verdict"]);
     assert_eq!(v["verdict"], "REJECTED");
     assert_eq!(v["violated"][0]["property"], "INV-04");
@@ -287,10 +287,7 @@ fn handshake_list_and_verify_match_the_cli() {
             protocol_id,
             "--json",
         ]);
-        assert_eq!(
-            v["verdict"], cli["candidates"][0]["verdict"],
-            "{protocol_id}"
-        );
+        assert_eq!(v["verdict"], cli[0]["verdict"], "{protocol_id}");
         assert!(
             v["violated"]
                 .as_array()
@@ -329,7 +326,7 @@ fn unknown_capabilities_make_a_design_conditional() {
         "outbox",
         "--json",
     ]);
-    assert_eq!(v["verdict"], cli["candidates"][0]["verdict"]);
+    assert_eq!(v["verdict"], cli[0]["verdict"]);
     let _ = std::fs::remove_file(file);
 }
 
@@ -385,14 +382,17 @@ fn synthesis_returns_minimal_designs_or_relaxations() {
         .collect();
     assert!(groups.contains(&"INV-04"), "{groups:?}");
 
-    // A synthesized design can be handed back to keel_verify.
+    // A synthesized design can be handed back to keel_verify. The scenario asserts its
+    // hypotheses without citing a source, so the main verdict is CONDITIONAL on them.
     let design = v["minimal_verified"][0]["protocol"].clone();
     let (_, again) = s.tool(
         3,
         "keel_verify",
         json!({"scenario": "db-first", "protocol": design}),
     );
-    assert_eq!(again["verdict"], "VERIFIED");
+    assert_eq!(again["verdict"], "CONDITIONAL");
+    assert!(again["violated"].as_array().unwrap().is_empty());
+    assert!(!again["conditional"].as_array().unwrap().is_empty());
 
     let (_, verbose) = s.tool(
         4,
@@ -669,7 +669,7 @@ fn model_errors_are_tool_errors_and_the_server_keeps_serving() {
         json!({"scenario": "db-first", "protocol_id": "outbox", "traces": false}),
     );
     assert!(!err);
-    assert_eq!(v["verdict"], "VERIFIED");
+    assert_eq!(v["verdict"], "CONDITIONAL");
 }
 
 #[test]
@@ -697,7 +697,7 @@ fn modern_clients_are_served_per_request() {
                "arguments": {"scenario": "event-first", "protocol_id": "listen-to-yourself"}}),
     );
     assert_eq!(r["result"]["resultType"], "complete");
-    assert_eq!(r["result"]["structuredContent"]["verdict"], "VERIFIED");
+    assert_eq!(r["result"]["structuredContent"]["verdict"], "CONDITIONAL");
     assert_eq!(
         r["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         "keel"
@@ -734,7 +734,7 @@ fn a_cancelled_synthesis_stops_and_sends_nothing() {
         json!({"scenario": "db-first", "protocol_id": "outbox", "traces": false}),
     );
     assert!(!err);
-    assert_eq!(v["verdict"], "VERIFIED");
+    assert_eq!(v["verdict"], "CONDITIONAL");
     match s.messages.recv_timeout(Duration::from_millis(500)) {
         Ok(m) => panic!("unexpected message after cancellation: {m}"),
         Err(RecvTimeoutError::Timeout) => {}
@@ -778,16 +778,17 @@ fn catalog_schema_compare_and_resources() {
         assert!(schema[part].is_object(), "{part}");
     }
     // The schema's example problem and protocol verify as given. The example's capabilities
-    // are unknown and it asserts no hypothesis, as a model of a running system starts: in
-    // the worst case the outbox is rejected (a replayed commit), and still needs its
-    // capabilities.
+    // are unknown and it cites no source, as a model of a running system starts: the
+    // outbox is CONDITIONAL on its capabilities and hypotheses, and in the worst case
+    // (information) it is rejected by a replayed commit.
     let (err, v) = s.tool(
         4,
         "keel_verify",
         json!({"problem": schema["problem"]["example"], "protocol": schema["protocol"]["example"]}),
     );
     assert!(!err, "{v}");
-    assert_eq!(v["verdict"], "REJECTED");
+    assert_eq!(v["verdict"], "CONDITIONAL");
+    assert_eq!(v["worst_case"]["verdict"], "REJECTED");
     assert!(
         !v["unknown_capabilities"].as_array().unwrap().is_empty(),
         "{v}"
@@ -842,7 +843,7 @@ fn evidence_is_reported_and_checked() {
         json!({"scenario": "db-first", "protocol": design}),
     );
     assert!(!err, "{v}");
-    assert_eq!(v["verdict"], "VERIFIED");
+    assert_eq!(v["verdict"], "CONDITIONAL");
     let e = &v["evidence"];
     assert_eq!(e["supported"][0]["fact"], "design.steps[0]");
     assert_eq!(e["supported"][0]["evidence"][0]["line"], 42);

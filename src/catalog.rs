@@ -477,6 +477,7 @@ pub fn db_first_problem() -> Problem {
         // The reference scenarios state every hypothesis, which keeps the catalog's
         // verdicts; each verified property lists the ones it depends on.
         assumes: Hypothesis::ALL.into_iter().collect(),
+        contradicted_by: Default::default(),
         evidence: Default::default(),
     }
 }

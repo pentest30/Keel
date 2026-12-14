@@ -49,9 +49,11 @@ const INSTRUCTIONS: &str = "Keel validates architecture choices by model checkin
 Describe the problem (requirements, infrastructure capabilities yes/no/unknown, failures) and a design \
 (request-path steps, background workers, consumer dedup), and Keel explores every interleaving of a finite \
 model. Start with keel_schema to learn the JSON shapes, keel_catalog for reference designs. keel_verify checks \
-one design (VERIFIED with the hypotheses it depends on, CONDITIONAL on unknown capabilities, REJECTED with a \
-counterexample trace, UNKNOWN when it rests on a hypothesis the problem does not assert and Keel cannot model, or \
-INCONCLUSIVE). Every exclusion is a hypothesis the problem asserts in assumes; without it Keel takes the worst case. keel_synthesize derives the minimal designs from the problem alone, or the minimal relaxations \
+one design; its verdict comes from a hypothesis ablation: VERIFIED when every hypothesis a property may need has a \
+source (problem evidence assumes.<name>), CONDITIONAL on hypotheses without one or on unknown capabilities, \
+REJECTED with a counterexample trace (also when it needs a hypothesis the problem's contradicted_by cites), UNKNOWN \
+for a mechanism declared outside_model, or INCONCLUSIVE; the worst case, every hypothesis withdrawn, comes as \
+information. Every exclusion is a hypothesis, including single_instance(<component>) for any component. keel_synthesize derives the minimal designs from the problem alone, or the minimal relaxations \
 when none exists. For a design that already runs: keel_repair finds the smallest changes that make it admissible, \
 keel_migrate orders those changes so that no intermediate deployment breaks what held before, and keel_unknowns \
 tells which unknown facts decide its verdict (the questions worth asking, and those that are not); keel_ablate \
