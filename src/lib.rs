@@ -2,6 +2,7 @@
 //!
 //! The core has no dependency on UI, HTTP or persistence.
 
+pub mod ablation;
 pub mod bundle;
 pub mod catalog;
 pub mod compare;

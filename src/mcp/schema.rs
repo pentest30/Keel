@@ -235,6 +235,7 @@ fn problem() -> Value {
         "requirements": requirements,
         "domain": [
             {"name": "stock", "type": "integer 0..255", "required": true, "meaning": "Units available on each aggregate (e.g. stock)."},
+            {"name": "stock_max", "type": "integer 0..255", "required": false, "meaning": "Makes the initial stock any value from stock to stock_max (at most 32 values), each explored: a verdict that depends on the stock, such as a replayed debit refused below twice the amount and accepted above, then covers every regime. Costs one exploration per value."},
             {"name": "quantities", "type": "array of 1 to 3 integers >= 1", "required": true, "meaning": "Units requested by each concurrent operation: one entry per operation (op1, op2, ...)."},
             {"name": "keys", "type": "array of integers 0..2, one per operation", "required": false, "meaning": "Aggregate targeted by each operation; capacity and ordering apply per aggregate. Omit for a single aggregate."},
         ],

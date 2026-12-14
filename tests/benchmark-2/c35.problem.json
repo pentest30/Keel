@@ -1,0 +1,69 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "3.5 consumer ordering with gap timeout",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "atomic_deduplication": "yes",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ],
+  "keys": [
+   0,
+   0
+  ]
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": true,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": true
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md",
+    "line": 15,
+    "note": "a relational database: local transactions are atomic",
+    "end_line": 17,
+    "quote": "The database is a relational database with READ COMMITTED isolation."
+   },
+   {
+    "source": "cases.md",
+    "line": 109,
+    "note": "one transaction",
+    "quote": "assigned in the business transaction"
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md",
+    "line": 113,
+    "note": "last is a per-key watermark committed with the effect",
+    "end_line": 115,
+    "quote": "The consumer keeps `last` per customer, in the same transaction as each effect"
+   }
+  ]
+ }
+}

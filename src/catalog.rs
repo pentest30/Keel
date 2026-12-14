@@ -468,6 +468,7 @@ pub fn db_first_problem() -> Problem {
         },
         domain: Domain {
             stock: 100,
+            stock_max: None,
             quantities: vec![60, 60],
             keys: vec![],
         },

@@ -234,3 +234,37 @@ fn a_non_atomic_projector_checkpoint_leaves_materialization_unknown() {
         }
     }
 }
+
+/// A stock range is explored value by value: a property is violated in the range exactly
+/// when it is violated at one of its stocks.
+#[test]
+fn a_stock_range_is_the_union_of_its_stocks() {
+    let mut p = all_but(&[
+        Hypothesis::CommitReplayIsNoop,
+        Hypothesis::CommitOutcomeKnown,
+    ]);
+    p.failures.max_crashes = 0;
+    p.domain.quantities = vec![30];
+    // 30 at stock 30 to 59 (one debit fits), twice at 60 and above.
+    p.domain.stock = 58;
+    let low = verify(&p, &proto("outbox"));
+    assert_eq!(prop(&low, PropId::Inv13), Verdict::Verified);
+    p.domain.stock_max = Some(60);
+    let range = verify(&p, &proto("outbox"));
+    let inv13 = range
+        .properties
+        .iter()
+        .find(|x| x.id == PropId::Inv13)
+        .unwrap();
+    assert_eq!(inv13.verdict, Verdict::Rejected);
+    assert!(
+        inv13.detail.starts_with("with stock 60:"),
+        "{}",
+        inv13.detail
+    );
+    assert_eq!(range.exploration.groups, 3);
+    for (max, ok) in [(Some(57), false), (Some(89), true), (Some(90), false)] {
+        p.domain.stock_max = max;
+        assert_eq!(p.validate().is_ok(), ok, "{max:?}");
+    }
+}

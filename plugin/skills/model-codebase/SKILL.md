@@ -11,8 +11,8 @@ says. This skill builds the model from the code, one fact at a time, and keeps e
 linked to the lines that show it, so a reviewer can check the model instead of trusting
 it.
 
-Tools: Keel's MCP tools (`keel_schema`, `keel_verify`, `keel_unknowns`, `keel_repair`,
-`keel_migrate`), served by `keel mcp`. Without them, use the CLI (last section).
+Tools: Keel's MCP tools (`keel_schema`, `keel_verify`, `keel_unknowns`, `keel_ablate`,
+`keel_repair`, `keel_migrate`), served by `keel mcp`. Without them, use the CLI (last section).
 
 ## Output
 
@@ -86,6 +86,7 @@ as `problem` and `protocol`.
 | `keel_schema` | `{"part": "protocol"}`; parts: `problem`, `protocol`, `evidence`, `properties`, `verdicts`, `candidate_ids`, `workload`, or none for all |
 | `keel_verify` | `{"problem_file": "keel/flow.problem.json", "protocol_file": "keel/flow.design.json", "traces": true}` |
 | `keel_unknowns` | the same files and `"unknowns": ["design.dedup", "failures.lost_acks"]` |
+| `keel_ablate` | the same files |
 | `keel_repair` | the same files and `"max_steps"`: the number of steps of the current design, at most 4 (Keel's limit); widen only if nothing is found, VERIFIED or CONDITIONAL (a wider search can take minutes and gigabytes) |
 | `keel_migrate` | the same files and the chosen repair as `"target"` (its protocol JSON), so the repair is not searched again |
 
@@ -279,7 +280,13 @@ message says. Then read:
   findings.
 - The properties Keel reports VERIFIED, each with `depends_on`: the hypotheses asserted,
   the capabilities and the faults turned off it holds under. Check each against the
-  code; one the code does not guarantee goes back out of `assumes`.
+  code; one the code does not guarantee goes back out of `assumes`. `depends_on` lists
+  what *can* matter; `keel_ablate` tells what does: each hypothesis it marks `needed`
+  comes with the trace it excludes, and `joint` lists the traces that need two
+  hypotheses withdrawn together. Look for those traces in the code first.
+- When a verdict could depend on the amounts (a check that refuses below a threshold),
+  set `domain.stock_max` so the stock covers each regime: a replayed debit is refused
+  below twice its amount and applied twice above it.
 - `unknown`: the properties that hold in the model but rest on a hypothesis Keel cannot
   model, or on a mechanism declared `outside_model`. Report each as unproven, with what
   would settle it.

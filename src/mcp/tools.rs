@@ -49,6 +49,7 @@ pub(super) fn call(
         "keel_repair" => repair_tool(&a, ctl),
         "keel_migrate" => migrate_tool(&a, ctl),
         "keel_unknowns" => unknowns_tool(&a),
+        "keel_ablate" => ablate_tool(&a),
         "keel_catalog" => catalog_tool(&a),
         "keel_compare" => compare_tool(&a, ctl),
         "keel_schema" => schema_tool(&a),
@@ -153,6 +154,12 @@ pub(super) fn definitions() -> Vec<Value> {
         ("unknowns", json!({"type": "array", "items": {"type": "string", "enum": fact_ids}, "description": "Facts nobody knows yet, named as in the JSON: design.dedup (does the consumer deduplicate), design.acks_failures (does it acknowledge a delivery whose handler failed), failures.<name> (failures.max_crashes: \"yes\" is the declared bound, at least 1) and capability.<name>. Capabilities the problem declares unknown and the design needs are added automatically."})),
         ("combinations", json!({"type": "boolean", "default": false, "description": "Also return the verdict and reasons of every combination of answers."})),
     ]);
+    let mut ablate_in = problem_inputs();
+    ablate_in.extend(design_in(current, "The design", one_current));
+    ablate_in.push((
+        "pairs",
+        json!({"type": "boolean", "default": true, "description": "Also withdraw every pair of modeled hypotheses, to find the violations that need two exclusions lifted together (a commit whose response is lost and that a retry commits again). Up to 36 more verifications."}),
+    ));
     let metric_keys: Vec<&str> = MetricId::ALL.iter().map(|m| m.key()).collect();
     let mut compare_in = problem_inputs();
     compare_in.extend([
@@ -218,6 +225,17 @@ pub(super) fn definitions() -> Vec<Value> {
             "outputSchema": output_schema(
                 &[("engine_version", "string"), ("problem", "string"), ("design", "string"), ("summary", "string"), ("outcome", "string"), ("decision", "object"), ("decisive", "array"), ("not_worth_asking", "array"), ("questions", "array"), ("counts", "object")],
                 &[("combinations", "array")],
+            ),
+            "annotations": read_only(),
+        }),
+        json!({
+            "name": "keel_ablate",
+            "title": "Find which hypotheses each property needs",
+            "description": "Verify one design with every hypothesis asserted, then once with each applicable hypothesis withdrawn (the others asserted) and, by default, once with each pair of modeled hypotheses withdrawn. Returns a table property x hypothesis: needed (REJECTED without it, with the counterexample: the trace the hypothesis excluded), not_needed (still VERIFIED), inconclusive (budget reached), unmodeled (UNKNOWN: Keel does not model the hypothesis, so it cannot tell), fails_anyway (the property fails even with every hypothesis). joint lists the violations that need a pair withdrawn, neither alone. The problem's own assumes is ignored; its bounds, failures and capabilities are kept. Use it on a VERIFIED design to see which hypotheses the verdict really rests on, and which deserve evidence.",
+            "inputSchema": input_schema(ablate_in),
+            "outputSchema": output_schema(
+                &[("engine_version", "string"), ("problem", "string"), ("design", "string"), ("summary", "string"), ("hypotheses", "array"), ("not_applicable", "array"), ("rows", "array"), ("pairs_checked", "boolean"), ("joint", "array"), ("runs", "array")],
+                &[],
             ),
             "annotations": read_only(),
         }),
@@ -1261,6 +1279,44 @@ fn migrate_view(r: &MigrationReport) -> Value {
 }
 
 // ------------------------------------------------------------------------------ unknowns
+
+fn ablate_tool(a: &Args) -> ToolResult {
+    a.only(&[
+        "problem",
+        "problem_file",
+        "scenario",
+        "protocol",
+        "protocol_file",
+        "protocol_id",
+        "pairs",
+    ])?;
+    let pairs = a.flag("pairs", true)?;
+    let problem = load_problem(a)?;
+    let design = load_protocol(a, &problem)?;
+    let r = crate::ablation::ablate(&problem, &design, pairs);
+    let needed: usize = r
+        .rows
+        .iter()
+        .flat_map(|x| &x.cells)
+        .filter(|c| c.need == crate::ablation::Need::Needed)
+        .count();
+    let summary = format!(
+        "{} hypothesis(es) apply; {} property x hypothesis cell(s) needed, {} violation(s) need a pair withdrawn{}",
+        r.hypotheses.len(),
+        needed,
+        r.joint.len(),
+        if r.pairs_checked {
+            ""
+        } else {
+            " (pairs not checked)"
+        }
+    );
+    let mut v = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+    let o = v.as_object_mut().expect("object");
+    o.insert("engine_version".into(), json!(ENGINE_VERSION));
+    o.insert("summary".into(), json!(summary));
+    Ok(v)
+}
 
 fn unknowns_tool(a: &Args) -> ToolResult {
     a.only(&[

@@ -24,6 +24,12 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel ablate (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
+              [--no-pairs] [--json]
+                                    Which hypotheses each property needs: every hypothesis
+                                    asserted, then each withdrawn on its own, with the
+                                    counterexample when one is needed; pairs of
+                                    modeled hypotheses too, unless --no-pairs
   keel show <candidate-id> [--scenario <name> | --problem <file.json>]
                                     Verify one synthesized candidate and print its evidence
   keel simulate [--scenario <name> | --problem <file.json>]
@@ -59,6 +65,7 @@ fn main() -> ExitCode {
         Some("repair") => repair(&args[1..]),
         Some("migrate") => migrate(&args[1..]),
         Some("unknowns") => unknowns(&args[1..]),
+        Some("ablate") => ablate(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -158,18 +165,7 @@ fn verify(args: &[String]) -> ExitCode {
             "--protocol" => ids.push(it.next().cloned().unwrap_or_default()),
             "--protocol-file" => {
                 let path = it.next().map(String::as_str).unwrap_or("");
-                let parsed = std::fs::read_to_string(path)
-                    .map_err(|e| format!("cannot read {path}: {e}"))
-                    .and_then(|t| {
-                        serde_json::from_str::<keel::protocol::Protocol>(&t)
-                            .map_err(|e| format!("invalid protocol JSON in {path}: {e}"))
-                    })
-                    .and_then(|p| {
-                        p.validate()
-                            .map(|_| p)
-                            .map_err(|e| format!("invalid protocol in {path}: {e:?}"))
-                    });
-                match parsed {
+                match load_design("--protocol-file", path) {
                     Ok(p) => files.push(p),
                     Err(e) => {
                         eprintln!("{e}");
@@ -748,11 +744,7 @@ fn repair(args: &[String]) -> ExitCode {
             }
             "--protocol-file" => {
                 it.next();
-                match read_json::<keel::protocol::Protocol>(value, "protocol").and_then(|p| {
-                    p.validate()
-                        .map(|_| p)
-                        .map_err(|e| format!("invalid protocol in {value}: {e}"))
-                }) {
+                match load_design("--protocol-file", value) {
                     Ok(p) => current = Some(p),
                     Err(e) => return fail(e),
                 }
@@ -793,11 +785,26 @@ fn repair(args: &[String]) -> ExitCode {
 /// A design given by catalog id (`--protocol`, `--to`) or by file (`--protocol-file`, `--to-file`).
 fn load_design(option: &str, value: &str) -> Result<keel::protocol::Protocol, String> {
     if option.ends_with("-file") {
-        read_json::<keel::protocol::Protocol>(value, "protocol").and_then(|p| {
-            p.validate()
-                .map(|_| p)
-                .map_err(|e| format!("invalid protocol in {value}: {e}"))
-        })
+        // As keel_verify reads it: id, name and description may be omitted.
+        read_json::<serde_json::Value>(value, "protocol")
+            .and_then(|mut v| {
+                if let Some(o) = v.as_object_mut() {
+                    let id = o
+                        .entry("id")
+                        .or_insert_with(|| serde_json::json!("custom"))
+                        .clone();
+                    o.entry("name").or_insert(id);
+                    o.entry("description")
+                        .or_insert_with(|| serde_json::json!(""));
+                }
+                serde_json::from_value::<keel::protocol::Protocol>(v)
+                    .map_err(|e| format!("invalid protocol JSON in {value}: {e}"))
+            })
+            .and_then(|p| {
+                p.validate()
+                    .map(|_| p)
+                    .map_err(|e| format!("invalid protocol in {value}: {e}"))
+            })
     } else {
         catalog::get(value)
             .ok_or_else(|| format!("unknown protocol '{value}' (see `keel catalog`)"))
@@ -894,6 +901,48 @@ fn migrate(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn ablate(args: &[String]) -> ExitCode {
+    let (problem, rest) = match load_problem(args) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let fail = |msg: String| {
+        eprintln!("{msg}");
+        ExitCode::from(1)
+    };
+    let mut design = None;
+    let (mut json, mut pairs) = (false, true);
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--no-pairs" => pairs = false,
+            "--protocol" | "--protocol-file" => {
+                let Some(value) = it.next() else {
+                    return fail(format!("{a} expects a value\n\n{USAGE}"));
+                };
+                match load_design(a, value) {
+                    Ok(p) => design = Some(p),
+                    Err(e) => return fail(e),
+                }
+            }
+            other => return fail(format!("unknown option '{other}'\n\n{USAGE}")),
+        }
+    }
+    let Some(design) = design else {
+        return fail(format!(
+            "ablate needs the design: --protocol <id> or --protocol-file <file.json>\n\n{USAGE}"
+        ));
+    };
+    let r = keel::ablation::ablate(&problem, &design, pairs);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", keel::ablation::render_text(&r));
+    }
+    ExitCode::SUCCESS
 }
 
 fn unknowns(args: &[String]) -> ExitCode {

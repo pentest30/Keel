@@ -431,7 +431,74 @@ fn groups_for(p: &Problem, proto: &Protocol) -> Option<Vec<Vec<usize>>> {
     if crosses { None } else { aggregate_groups(p) }
 }
 
+/// The problem at one initial stock, when the stock ranges over several values.
+fn at_stock(p: &Problem, stock: u8) -> Problem {
+    let mut q = p.clone();
+    q.domain.stock = stock;
+    q.domain.stock_max = None;
+    q
+}
+
+/// Names the stock in what a run found, so a counterexample says which regime it is in.
+fn tag_stock(mut part: GroupResult, stock: u8) -> GroupResult {
+    for x in &mut part.properties {
+        if matches!(x.verdict, Verdict::Rejected | Verdict::Inconclusive) {
+            x.detail = format!("with stock {stock}: {}", x.detail);
+        }
+    }
+    part
+}
+
+/// A stock that ranges over several values: one exploration per value (and per group),
+/// combined as the groups are. The runs of the model are the union of the runs from each
+/// initial stock, so a property is violated exactly when it is violated from one of them.
+/// `stop`, if given, ends the search at the first run that violates a safety property.
+type StopAt<'a> = &'a dyn Fn(&Problem, &State) -> bool;
+
+fn stock_parts(p: &Problem, proto: &Protocol, stop: Option<StopAt>) -> Vec<GroupResult> {
+    let mut parts = Vec::new();
+    for s in p.domain.stocks() {
+        let q = at_stock(p, s);
+        let groups = groups_for(&q, proto).unwrap_or_else(|| vec![Vec::new()]);
+        for grp in &groups {
+            let scope = (!grp.is_empty()).then(|| mask(&q, grp));
+            let g = match stop {
+                Some(f) => explore_scoped(
+                    &q,
+                    proto,
+                    q.limits.max_states,
+                    &|st| f(&q, st),
+                    scope.as_deref(),
+                ),
+                None => {
+                    explore_scoped(&q, proto, q.limits.max_states, &|_| false, scope.as_deref())
+                }
+            };
+            let part = tag_stock(group_result(&q, &g), s);
+            let stopped = part.stopped_at_violation;
+            parts.push(part);
+            if stopped && stop.is_some() {
+                return parts;
+            }
+        }
+    }
+    parts
+}
+
+/// How many explorations a full verification of `p` runs.
+fn stock_part_count(p: &Problem, proto: &Protocol) -> usize {
+    p.domain
+        .stocks()
+        .into_iter()
+        .map(|s| groups_for(&at_stock(p, s), proto).map_or(1, |g| g.len()))
+        .sum()
+}
+
 pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
+    if p.domain.stocks().len() > 1 {
+        let parts = stock_parts(p, proto, None);
+        return combine(p, proto, &parts, parts.len());
+    }
     let Some(groups) = groups_for(p, proto) else {
         let g = explore(p, proto, p.limits.max_states);
         return verify_graph(p, proto, &g);
@@ -550,6 +617,22 @@ pub fn verify_screening(p: &Problem, proto: &Protocol) -> (CandidateReport, Opti
         .into_iter()
         .filter(|x| !x.is_liveness())
         .collect();
+    if p.domain.stocks().len() > 1 {
+        let violates =
+            |q: &Problem, s: &State| safety.iter().any(|id| id.violation(q, s).is_some());
+        let parts = stock_parts(p, proto, Some(&violates));
+        let total = stock_part_count(p, proto);
+        let fp = if parts.len() == total && parts.iter().all(|x| x.complete) {
+            let mut h = Fnv::default();
+            for x in &parts {
+                x.fingerprint.hash(&mut h);
+            }
+            Some(h.finish())
+        } else {
+            None
+        };
+        return (combine(p, proto, &parts, total), fp);
+    }
     let stop = |s: &State| safety.iter().any(|id| id.violation(p, s).is_some());
     let Some(groups) = groups_for(p, proto) else {
         let g = explore_until(p, proto, p.limits.max_states, &stop);
@@ -877,7 +960,7 @@ fn bounds(p: &Problem) -> String {
     format!(
         "bounds: {} operation(s), stock {}, at most {} crash(es) per run, one event per operation, counters saturate at 2",
         p.domain.quantities.len(),
-        p.domain.stock,
+        p.domain.stock_label(),
         p.failures.max_crashes
     )
 }
@@ -948,7 +1031,7 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
         format!(
             "Finite model: {} concurrent operation(s) on one aggregate, stock {}, quantities {:?}.",
             p.domain.quantities.len(),
-            p.domain.stock,
+            p.domain.stock_label(),
             p.domain.quantities
         )
     } else {
@@ -956,7 +1039,7 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
             "Finite model: {} concurrent operation(s) on aggregates {:?}, stock {} per aggregate, quantities {:?}; capacity checks and guards apply per aggregate.",
             p.domain.quantities.len(),
             p.domain.keys,
-            p.domain.stock,
+            p.domain.stock_label(),
             p.domain.quantities
         )
     };

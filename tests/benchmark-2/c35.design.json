@@ -1,0 +1,58 @@
+{
+ "id": "c35-current",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "dedup": "atomic",
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 109,
+    "note": "db commit point",
+    "end_line": 110,
+    "quote": "assigned in the business transaction"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 109,
+    "note": "outbox row in the business transaction",
+    "end_line": 110,
+    "quote": "published by a correct confirmed outbox relay"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 110,
+    "note": "unordered confirmed relay",
+    "end_line": 111,
+    "quote": "without any ordering guarantee"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 113,
+    "note": "watermark committed with the effect; the skill says a watermark reader is dedup none, but here last only advances by +1 or by the give-up, so copies of applied events are discarded: modeled atomic; the resequencing buffer and the give-up are outside the model",
+    "end_line": 115,
+    "quote": "an event with number `\u2264 last` is a duplicate or stale, and is discarded"
+   }
+  ]
+ }
+}

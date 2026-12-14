@@ -225,6 +225,7 @@ fn handshake_list_and_verify_match_the_cli() {
             "keel_repair",
             "keel_migrate",
             "keel_unknowns",
+            "keel_ablate",
             "keel_catalog",
             "keel_compare",
             "keel_schema"
@@ -532,6 +533,31 @@ fn repair_migrate_and_unknowns_match_the_cli() {
     );
     assert_eq!(v["not_worth_asking"], json!(["failures.client_retries"]));
     assert!(v.get("combinations").is_none());
+
+    // Ablation: the outbox with every hypothesis asserted needs consumer_dedup_kept for
+    // INV-04, with the counterexample; nothing needs a pair withdrawn.
+    let (err, v) = s.tool(
+        51,
+        "keel_ablate",
+        json!({"scenario": "db-first", "protocol_id": "outbox"}),
+    );
+    assert!(!err, "{v}");
+    check_output_schema(&tools, "keel_ablate", &v);
+    let inv04 = v["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["property"] == "INV-04")
+        .unwrap();
+    let cell = inv04["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["hypothesis"] == "consumer_dedup_kept")
+        .unwrap();
+    assert_eq!(cell["need"], "needed", "{cell}");
+    assert!(cell["counterexample"].is_object(), "{cell}");
+    assert_eq!(v["pairs_checked"], true);
 
     // Errors name what to correct, and the server keeps serving.
     let (err, e) = s.tool(

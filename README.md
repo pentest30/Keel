@@ -980,6 +980,29 @@ affects. The reference scenarios assert every hypothesis, which keeps their verd
 a model of a running system starts with none and asserts each one only with evidence
 (`assumes.<name>`). `keel unknowns` can ask whether a hypothesis holds.
 
+`depends_on` lists every asserted hypothesis that *can* affect a property. To know which
+ones it actually needs, `keel ablate` (MCP `keel_ablate`) verifies the design with every
+hypothesis asserted, then with each one withdrawn alone, the others still asserted, and by
+default with each pair of modeled hypotheses withdrawn. It prints a table property ×
+hypothesis: `needed` (REJECTED without it, with the trace it excluded), `-` (still
+VERIFIED), `INCONCLUSIVE` (budget reached), `unmodeled` (UNKNOWN: Keel does not model the
+hypothesis and cannot tell) or `n/a` (fails even with every hypothesis). Some flaws need
+two exclusions lifted together: the replayed debit of benchmark 2 case 4.3 needs both a
+lost commit response (`commit_outcome_known`) and a replay that commits again
+(`commit_replay_is_noop`), and withdrawing either alone shows nothing. Triples are not
+tried.
+
+```bash
+cargo run --release -- ablate --problem p.json --protocol-file design.json
+```
+
+A verdict can also hinge on the domain's constants. A replayed debit fails the balance
+check when the balance is below twice the amount, so the client is told "refused" for a
+recorded debit (INV-12), and passes it above, so the account is debited twice (INV-13).
+`domain.stock_max` makes the initial stock any value from `stock` to `stock_max` (at most
+32 values), each explored, so one model covers every regime; a counterexample names the
+stock it starts from.
+
 INV-13, `G(db_applied(e) ≤ 1)`, is checked for every design: the database transaction
 of a decision, or its projection, is applied at most once.
 

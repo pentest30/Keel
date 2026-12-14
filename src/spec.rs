@@ -124,6 +124,12 @@ impl Requirements {
 pub struct Domain {
     /// Units available on each aggregate (e.g. stock).
     pub stock: u8,
+    /// When set, the initial stock is not a constant: it is any value from `stock` to
+    /// `stock_max`, and every value is explored. A verdict that depends on the stock
+    /// (a replayed debit refused below twice the amount, accepted above) then covers
+    /// both regimes. At most 32 values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_max: Option<u8>,
     /// Units requested by each concurrent operation (1 to 3 operations).
     pub quantities: Vec<u8>,
     /// Aggregate key of each operation (0 to 2). Empty means every operation targets
@@ -135,6 +141,22 @@ pub struct Domain {
 impl Domain {
     pub fn key(&self, e: usize) -> u8 {
         self.keys.get(e).copied().unwrap_or(0)
+    }
+
+    /// The initial stocks to explore: `stock`, or `stock` to `stock_max`.
+    pub fn stocks(&self) -> Vec<u8> {
+        match self.stock_max {
+            Some(max) if max > self.stock => (self.stock..=max).collect(),
+            _ => vec![self.stock],
+        }
+    }
+
+    /// The stock as the reports state it.
+    pub fn stock_label(&self) -> String {
+        match self.stock_max {
+            Some(max) if max > self.stock => format!("any of {} to {}", self.stock, max),
+            _ => self.stock.to_string(),
+        }
     }
 }
 
@@ -276,6 +298,13 @@ impl Problem {
             errors.push(format!(
                 "domain.quantities must describe 1 to 3 concurrent operations, found {n}"
             ));
+        }
+        if let Some(max) = self.domain.stock_max {
+            if max < self.domain.stock {
+                errors.push("domain.stock_max must be at least domain.stock".into());
+            } else if max - self.domain.stock >= 32 {
+                errors.push("domain.stock to domain.stock_max spans more than 32 values".into());
+            }
         }
         if self.domain.quantities.contains(&0) {
             errors.push("every requested quantity must be at least 1".into());

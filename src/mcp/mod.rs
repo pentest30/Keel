@@ -54,7 +54,8 @@ counterexample trace, UNKNOWN when it rests on a hypothesis the problem does not
 INCONCLUSIVE). Every exclusion is a hypothesis the problem asserts in assumes; without it Keel takes the worst case. keel_synthesize derives the minimal designs from the problem alone, or the minimal relaxations \
 when none exists. For a design that already runs: keel_repair finds the smallest changes that make it admissible, \
 keel_migrate orders those changes so that no intermediate deployment breaks what held before, and keel_unknowns \
-tells which unknown facts decide its verdict (the questions worth asking, and those that are not). keel_compare \
+tells which unknown facts decide its verdict (the questions worth asking, and those that are not); keel_ablate \
+tells which hypotheses each property really needs, with the counterexample each one excludes. keel_compare \
 simulates the verified designs under a workload. Verdicts hold for the finite model only, under the assumptions \
 each result lists.";
 
