@@ -1,0 +1,68 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "4.3 cross-shard transfer, debit hop (shard 1 -> shard 2)",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "atomic_deduplication": "yes",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 100,
+  "quantities": [
+   60,
+   60
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true,
+  "dedup_expiry": false
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": true,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": false
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md",
+    "line": 61,
+    "quote": "On shard 1, in one transaction: debit A",
+    "note": "debit and outbox row commit together",
+    "end_line": 62
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md",
+    "line": 64,
+    "quote": "On shard 2, in one transaction: record the transfer id (unique, kept forever) and credit",
+    "note": "shard 2 records the id and credits atomically",
+    "end_line": 65
+   }
+  ],
+  "failures.dedup_expiry": [
+   {
+    "source": "cases.md",
+    "line": 64,
+    "quote": "record the transfer id (unique, kept forever)",
+    "note": "the dedup record never expires"
+   }
+  ]
+ }
+}

@@ -100,9 +100,9 @@ fn a_verified_property_never_rests_on_an_unasserted_unmodeled_hypothesis() {
     }
 }
 
-/// Benchmark 2, case 4.3 (reconstruction, to be replaced by the case itself): a debit
-/// whose commit is not keyed by operation id. The commit succeeds, the handler sees a
-/// failure, the client retries, and the account is debited twice.
+/// A debit whose commit is not keyed by operation id. The commit succeeds, the handler
+/// sees a failure, the client retries, and the account is debited twice. Benchmark 2's
+/// case 4.3, as encoded during the run, is in `tests/benchmark2.rs`.
 #[test]
 fn a_replayed_commit_debits_twice() {
     let mut p = all_but(&[
@@ -151,9 +151,9 @@ fn a_crash_then_a_retry_replays_the_commit() {
     assert_eq!(prop(&r, PropId::Inv13), Verdict::Verified);
 }
 
-/// Benchmark 2, case 3.1 (reconstruction, to be replaced by the case itself): a relay
-/// that marks a range of rows sent. A row committed late falls inside the range without
-/// having been sent: it is lost.
+/// A relay that marks a range of rows sent. A row committed late falls inside the range
+/// without having been sent: it is lost. Benchmark 2's case 3.1, as encoded during the
+/// run, is in `tests/benchmark2.rs`.
 #[test]
 fn a_relay_that_marks_a_range_loses_a_row() {
     let mut p = all_but(&[Hypothesis::RelayMarksOnlySentRows]);
