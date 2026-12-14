@@ -351,13 +351,9 @@ fn ordered_idempotent_synthesis() {
         .iter()
         .find(|d| d.report.protocol.dedup == keel::protocol::Dedup::None)
         .unwrap();
-    assert!(
-        gated
-            .report
-            .assumptions
-            .iter()
-            .any(|a| a.starts_with("RELEASE consumes the staged event atomically"))
-    );
+    assert!(gated.report.assumptions.iter().any(|a| a.starts_with(
+        "Assumed (assumes.release_exactly_once): RELEASE consumes the staged event atomically"
+    )));
 }
 
 /// Convergence alone admits a positional relay without dedup; a single-record re-send

@@ -3,6 +3,7 @@
 //! These are baseline models and negative controls, composed from the same primitives
 //! that synthesis (M2) will enumerate. Pattern names are labels, never validity rules.
 
+use crate::hypotheses::Hypothesis;
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{
     Authority, Capability, Domain, FailureModel, Limits, PROBLEM_SCHEMA, Problem, Requirements, Tri,
@@ -29,6 +30,7 @@ fn proto(
         workers,
         dedup,
         acks_failures: false,
+        outside_model: Vec::new(),
         description: description.into(),
         evidence: Default::default(),
     }
@@ -471,6 +473,9 @@ pub fn db_first_problem() -> Problem {
         },
         failures: FailureModel::default(),
         limits: Limits::default(),
+        // The reference scenarios state every hypothesis, which keeps the catalog's
+        // verdicts; each verified property lists the ones it depends on.
+        assumes: Hypothesis::ALL.into_iter().collect(),
         evidence: Default::default(),
     }
 }

@@ -156,7 +156,7 @@ Other clients take the same command and argument, for example:
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `keel_verify` | a problem (`problem` inline, `problem_file` or `scenario`); a design (`protocol` inline, `protocol_file`, or `protocol_id`: a catalog id or a synthesized id such as `db:C.ceo\|orelay\|dedup`); `traces` (default true) | The verdict (VERIFIED, CONDITIONAL, REJECTED, INCONCLUSIVE), the violated properties with their counterexample traces, the unknown and unavailable capabilities, every property's verdict, the exploration statistics, the assumptions and, when the inputs cite evidence, the facts it supports and the claims without evidence |
+| `keel_verify` | a problem (`problem` inline, `problem_file` or `scenario`); a design (`protocol` inline, `protocol_file`, or `protocol_id`: a catalog id or a synthesized id such as `db:C.ceo\|orelay\|dedup`); `traces` (default true) | The verdict (VERIFIED, CONDITIONAL, REJECTED, UNKNOWN, INCONCLUSIVE), the violated properties with their counterexample traces, the unknown and unavailable capabilities, every property's verdict, the exploration statistics, the assumptions and, when the inputs cite evidence, the facts it supports and the claims without evidence |
 | `keel_synthesize` | a problem; `max_steps`; `verbose`; `traces` | The outcome, the minimal verified designs, the minimal conditional designs with their conditions, the minimal relaxations when nothing is valid, and the rejections grouped by property. The pruning rules are included only with `verbose: true` |
 | `keel_repair` | a problem; the current design (`protocol`, `protocol_file` or `protocol_id`); `max_steps`; `slack` (default 0) | The current verdict with its short reasons, the closest verified repairs and, unless the design is already conditional, the closest conditional ones, each with its changes in plain words, recognized pattern and protocol JSON, and the search statistics |
 | `keel_migrate` | a problem; the current design; the target (`target` inline, `target_file` or `target_id`; default: the closest repair); `order` (a plan to check); `max_steps` | The numbered changes, the order found or the plan checked, with each step's verdict, what it fixes and breaks and the verifier's evidence, the changes that cannot go first, a safe order when the plan regresses, and the scope of the check |
@@ -939,8 +939,49 @@ repeating cycle (a lasso), or a "stops here" marker.
   capability is declared `no`.
 - `CONDITIONAL`: a required capability is `unknown`. Unknown capabilities are never
   assumed to be available.
+- `UNKNOWN`: the model finds no violation, but it leaves out traces the system may take
+  and that Keel cannot represent. Either a hypothesis that Keel does not model is not
+  asserted, or the design declares a mechanism outside the vocabulary (`outside_model`).
 - `INCONCLUSIVE`: the state budget was reached. In that case liveness is never reported
   as passed.
+
+Every `VERIFIED` property lists what it depends on (`depends_on`): the hypotheses
+asserted that can affect it, the capabilities the design needs, the failures turned off,
+and the model's bounds.
+
+## Hypotheses: the worst case by default
+
+For safety, the model must hold at least every trace the real system can take. Each
+primitive excludes some traces: a replayed commit does nothing, a relay marks only the
+rows it sent, one consumer handles one copy at a time, and so on. Each exclusion is a
+named hypothesis that the problem asserts in `assumes`. Without the hypothesis, Keel
+takes the worst case, in one of two ways:
+
+- **Modeled hypotheses** add the traces they excluded, so a design that needs them is
+  `REJECTED` with a counterexample.
+- **Unmodeled hypotheses** have no worst-case semantics in Keel. The properties they
+  affect are `UNKNOWN` wherever the model finds no violation.
+
+| Hypothesis | Modeled | Without it |
+|---|---|---|
+| `commit_replay_is_noop` | yes | a replayed commit commits again (INV-13, double effect) |
+| `commit_outcome_known` | yes | a commit can succeed while the handler sees a failure |
+| `commit_errors_propagate` | yes | a write can fail while the others commit (when rollbacks are possible) |
+| `send_outcome_known` | yes | an accepted publish or append can be reported as failed |
+| `append_dedup_unbounded` | yes | a late retry is appended again (as `failures.append_dedup_window`) |
+| `relay_marks_only_sent_rows` | yes | marking a row sent can mark another pending row, never sent |
+| `relay_loses_only_in_outage` | yes | a relay that gives up or skips confirmation loses rows without an outage |
+| `consumer_dedup_kept` | yes | dedup records can expire (as `failures.dedup_expiry`) |
+| `consumer_redelivers_failures` | yes | a consumer can acknowledge a failed delivery (as `acks_failures`) |
+| `serializable_check`, `stable_operation_ids`, `broker_keeps_accepted`, `release_exactly_once`, `single_relay_instance`, `workers_keep_no_volatile_state`, `projector_checkpoint_atomic`, `resolver_reads_consistently`, `expiry_reads_current_state`, `single_consumer`, `fifo_per_key_consumer`, `fair_progress` | no | the properties each affects are UNKNOWN |
+
+`keel_schema` part `problem` gives each hypothesis's statement and the properties it
+affects. The reference scenarios assert every hypothesis, which keeps their verdicts;
+a model of a running system starts with none and asserts each one only with evidence
+(`assumes.<name>`). `keel unknowns` can ask whether a hypothesis holds.
+
+INV-13, `G(db_applied(e) ≤ 1)`, is checked for every design: the database transaction
+of a decision, or its projection, is applied at most once.
 
 ## Additions to spec v0.1 (proposed for v0.2)
 
@@ -956,6 +997,7 @@ repeating cycle (a lasso), or a "stops here" marker.
 | INV-12 | `G(Rejected(e) → ¬A(e))` | No client is told "rejected" for a decision that is recorded. |
 | LIV-04 | `G(newest_k(e) → F last_applied_k = e)` | Per-aggregate convergence for an order-sensitive consumer (`per_key_convergence`). |
 | LIV-05 | `G(staged(e) → F ¬staged(e))` | Every staged event is eventually released or discarded, so no intent is redelivered or retained forever. |
+| INV-13 | `G(db_applied(e) ≤ 1)` | A replayed commit or projection must not apply a decision twice (a double debit). |
 
 **INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
 rejected right after its commit, before any crash happens. The liveness lasso shows the
@@ -1079,8 +1121,6 @@ docs/                  Field reports and the backlog they raise
   drifts from its code shows it.
 - Separate acknowledgement failures for relays and consumers: `failures.lost_acks`
   covers both today.
-- The model's fixed assumptions in `keel_schema`, so a modeler can compare them with the
-  code before verifying.
 - `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
 - `keel_repair`: bound the search to the current design's length by default, or warn
   about its cost.

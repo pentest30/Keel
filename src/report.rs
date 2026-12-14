@@ -103,6 +103,31 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
             }
         );
     }
+    if c.properties.iter().any(|p| p.verdict == Verdict::Verified) {
+        let _ = writeln!(out, "Verified properties depend on:");
+        for p in c
+            .properties
+            .iter()
+            .filter(|p| p.verdict == Verdict::Verified)
+        {
+            let deps = if p.depends_on.is_empty() {
+                "nothing beyond the model's bounds".to_string()
+            } else {
+                p.depends_on.join(", ")
+            };
+            let _ = writeln!(out, "  {:<7} {deps}", p.id.code());
+        }
+        if let Some(b) = c.depends_on.last() {
+            let _ = writeln!(out, "  and the model's {b}");
+        }
+    }
+    for p in c
+        .properties
+        .iter()
+        .filter(|p| p.verdict == Verdict::Unknown)
+    {
+        let _ = writeln!(out, "  {} UNKNOWN: {}", p.id.code(), p.detail);
+    }
     if opt.traces {
         for p in &c.properties {
             if p.verdict != Verdict::Rejected {
@@ -221,8 +246,8 @@ pub fn render_synthesis(r: &crate::engine::SynthesisReport, opt: &TextOptions) -
     let c = &r.counts;
     let _ = writeln!(
         out,
-        "Results : {} verified, {} conditional, {} inconclusive, {} rejected (distinct models)",
-        c.verified, c.conditional, c.inconclusive, c.rejected
+        "Results : {} verified, {} conditional, {} inconclusive, {} unknown, {} rejected (distinct models)",
+        c.verified, c.conditional, c.inconclusive, c.unknown, c.rejected
     );
     let _ = writeln!(
         out,
@@ -232,7 +257,8 @@ pub fn render_synthesis(r: &crate::engine::SynthesisReport, opt: &TextOptions) -
             Outcome::ConditionalOnly =>
                 "only CONDITIONAL designs (unknown capabilities must be confirmed)",
             Outcome::NoValidSolution => "NO VALID SOLUTION",
-            Outcome::Inconclusive => "INCONCLUSIVE (budget reached)",
+            Outcome::Inconclusive =>
+                "INCONCLUSIVE (budget reached, or designs UNKNOWN: hypotheses not asserted)",
         }
     );
 

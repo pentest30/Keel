@@ -2,11 +2,12 @@
 //! admissibility checks on authority and capabilities.
 
 use crate::explore::{Fnv, Graph, TraceStep, explore, explore_scoped, explore_until};
+use crate::hypotheses::Hypothesis;
 use crate::liveness::find_fair_lasso;
 use crate::model::{State, op_name};
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Capability, Problem, Tri};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -20,6 +21,10 @@ pub enum Verdict {
     Conditional,
     /// Budget reached, unsupported check or insufficient information.
     Inconclusive,
+    /// Holds in the model, but the model excludes traces the system may take and that
+    /// Keel cannot represent: a hypothesis it does not model is not asserted, or the
+    /// design has a mechanism outside its vocabulary.
+    Unknown,
     /// Property-level only: not checked because screening stopped at an earlier
     /// safety violation that already rejects the candidate.
     NotEvaluated,
@@ -32,12 +37,13 @@ impl Verdict {
             Verdict::Rejected => "REJECTED",
             Verdict::Conditional => "CONDITIONAL",
             Verdict::Inconclusive => "INCONCLUSIVE",
+            Verdict::Unknown => "UNKNOWN",
             Verdict::NotEvaluated => "not evaluated",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PropId {
     #[serde(rename = "INV-01")]
     Inv01,
@@ -63,6 +69,8 @@ pub enum PropId {
     Inv11,
     #[serde(rename = "INV-12")]
     Inv12,
+    #[serde(rename = "INV-13")]
+    Inv13,
     #[serde(rename = "LIV-01")]
     Liv01,
     #[serde(rename = "LIV-02")]
@@ -76,7 +84,7 @@ pub enum PropId {
 }
 
 impl PropId {
-    pub const ALL: [PropId; 17] = [
+    pub const ALL: [PropId; 18] = [
         PropId::Inv01,
         PropId::Inv02,
         PropId::Inv03,
@@ -89,6 +97,7 @@ impl PropId {
         PropId::Inv10,
         PropId::Inv11,
         PropId::Inv12,
+        PropId::Inv13,
         PropId::Liv01,
         PropId::Liv02,
         PropId::Liv03,
@@ -110,6 +119,7 @@ impl PropId {
             PropId::Inv10 => "INV-10",
             PropId::Inv11 => "INV-11",
             PropId::Inv12 => "INV-12",
+            PropId::Inv13 => "INV-13",
             PropId::Liv01 => "LIV-01",
             PropId::Liv02 => "LIV-02",
             PropId::Liv03 => "LIV-03",
@@ -131,6 +141,7 @@ impl PropId {
             PropId::Inv10 => "Per-aggregate delivery order (every physical copy)",
             PropId::Inv11 => "At most one authoritative record per decision",
             PropId::Inv12 => "No rejection reported for a recorded decision",
+            PropId::Inv13 => "Database effect applied at most once per decision",
             PropId::Liv01 => "Eventual visible publication",
             PropId::Liv02 => "Eventual database materialization",
             PropId::Liv03 => "Eventual consumer business effect",
@@ -151,6 +162,7 @@ impl PropId {
             PropId::Inv09 => "G((key(e) = key(f) and A(e) before A(f) and P(f)) -> P(e))",
             PropId::Inv11 => "G(records(e) <= 1)",
             PropId::Inv12 => "G(Rejected(e) -> not A(e))",
+            PropId::Inv13 => "G(db_applied(e) <= 1)",
             PropId::Inv10 => {
                 "G((key(e) = key(f) and A(e) before A(f) and copy(e) published after P(f)) -> copy discarded by dedup)"
             }
@@ -170,6 +182,7 @@ impl PropId {
             PropId::Inv09 => "proposed v0.2 (FR-01 ordering)",
             PropId::Inv10 => "proposed v0.2 (FR-01 ordering, physical deliveries)",
             PropId::Inv11 | PropId::Inv12 => "proposed v0.2 (append deduplication window)",
+            PropId::Inv13 => "proposed v0.3 (replayed commits and projections)",
             _ => "spec v0.1",
         }
     }
@@ -252,6 +265,9 @@ impl PropId {
                 PropId::Inv12 => (d.authorized
                     && s.volatile[e].status == crate::model::HandlerStatus::Rejected)
                     .then_some("the client was told the operation was rejected, but its decision is recorded"),
+                PropId::Inv13 => (d.db_applied > 1).then_some(
+                    "the decision's database transaction or projection was applied twice (a double effect, such as a double debit)",
+                ),
                 PropId::Inv10 => d.stale_delivery.then_some(
                     "a copy was published after a later event of the same aggregate and will be applied out of order",
                 ),
@@ -299,8 +315,13 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     }
     v.push(PropId::Inv07);
     v.push(PropId::Inv08);
-    if p.failures.append_dedup_window {
+    v.push(PropId::Inv13);
+    if p.append_window() {
         v.push(PropId::Inv11);
+    }
+    // A late append retry, or a replayed commit whose check now fails, can tell the
+    // client "rejected" for a decision already recorded.
+    if p.append_window() || !p.assumes(Hypothesis::CommitReplayIsNoop) {
         v.push(PropId::Inv12);
     }
     if r.per_key_order {
@@ -349,6 +370,12 @@ pub struct PropertyResult {
     pub verdict: Verdict,
     pub detail: String,
     pub counterexample: Option<Counterexample>,
+    /// For a VERIFIED property: what it holds under, beyond the model's bounds. The
+    /// hypotheses the problem asserts that can affect it (`assumes.<name>`), the
+    /// capabilities the design needs (`capability.<name>`) and the failures the problem
+    /// turns off (`failures.<name>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -386,6 +413,9 @@ pub struct CandidateReport {
     pub capabilities: Vec<CapabilityFinding>,
     pub exploration: Exploration,
     pub properties: Vec<PropertyResult>,
+    /// What the verified properties hold under (the union of their `depends_on`), and
+    /// last the model's bounds.
+    pub depends_on: Vec<String>,
     pub assumptions: Vec<String>,
     /// Which facts of the design and the problem cite evidence, and which claims about
     /// the system none supports. Absent when neither cites any.
@@ -393,8 +423,16 @@ pub struct CandidateReport {
     pub evidence: Option<crate::evidence::EvidenceSummary>,
 }
 
+/// Aggregate groups for this design: none when a relay can mark another aggregate's row
+/// (`relay_marks_only_sent_rows` not assumed), since operations then interact.
+fn groups_for(p: &Problem, proto: &Protocol) -> Option<Vec<Vec<usize>>> {
+    let crosses = !p.assumes(Hypothesis::RelayMarksOnlySentRows)
+        && proto.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
+    if crosses { None } else { aggregate_groups(p) }
+}
+
 pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
-    let Some(groups) = aggregate_groups(p) else {
+    let Some(groups) = groups_for(p, proto) else {
         let g = explore(p, proto, p.limits.max_states);
         return verify_graph(p, proto, &g);
     };
@@ -513,7 +551,7 @@ pub fn verify_screening(p: &Problem, proto: &Protocol) -> (CandidateReport, Opti
         .filter(|x| !x.is_liveness())
         .collect();
     let stop = |s: &State| safety.iter().any(|id| id.violation(p, s).is_some());
-    let Some(groups) = aggregate_groups(p) else {
+    let Some(groups) = groups_for(p, proto) else {
         let g = explore_until(p, proto, p.limits.max_states, &stop);
         let fp = g.complete.then(|| g.fingerprint());
         return (verify_graph(p, proto, &g), fp);
@@ -572,9 +610,10 @@ pub fn verify_graph(p: &Problem, proto: &Protocol, g: &Graph) -> CandidateReport
 fn report(
     p: &Problem,
     proto: &Protocol,
-    properties: Vec<PropertyResult>,
+    mut properties: Vec<PropertyResult>,
     exploration: Exploration,
 ) -> CandidateReport {
+    honest(p, proto, &mut properties);
     let capabilities: Vec<CapabilityFinding> = proto
         .required_capabilities()
         .into_iter()
@@ -592,7 +631,8 @@ fn report(
             Verdict::Verified => 0,
             Verdict::Conditional => 1,
             Verdict::Inconclusive => 2,
-            Verdict::Rejected => 3,
+            Verdict::Unknown => 3,
+            Verdict::Rejected => 4,
             Verdict::NotEvaluated => 0,
         };
         if rank(v) > rank(verdict) {
@@ -646,9 +686,25 @@ fn report(
                 format!("{} {}: {}", r.id.code(), r.title, r.detail),
                 &mut reasons,
             ),
+            Verdict::Unknown => demote(
+                Verdict::Unknown,
+                format!("{} {} unknown: {}", r.id.code(), r.title, r.detail),
+                &mut reasons,
+            ),
             _ => {}
         }
     }
+
+    let mut depends_on: Vec<String> = Vec::new();
+    for r in properties.iter().filter(|r| r.verdict == Verdict::Verified) {
+        for x in &r.depends_on {
+            if !depends_on.contains(x) {
+                depends_on.push(x.clone());
+            }
+        }
+    }
+    depends_on.sort();
+    depends_on.push(bounds(p));
 
     CandidateReport {
         protocol: proto.clone(),
@@ -658,6 +714,7 @@ fn report(
         capabilities,
         exploration,
         properties,
+        depends_on,
         assumptions: assumptions(p, proto),
         evidence: None,
     }
@@ -690,6 +747,12 @@ pub fn short_reasons(p: &Problem, r: &CandidateReport) -> Vec<String> {
             .iter()
             .filter(|x| x.verdict == Verdict::Inconclusive)
             .map(|x| format!("{} inconclusive", x.id.code())),
+    );
+    out.extend(
+        r.properties
+            .iter()
+            .filter(|x| x.verdict == Verdict::Unknown)
+            .map(|x| format!("{} unknown", x.id.code())),
     );
     if out.is_empty() && r.verdict != Verdict::Verified {
         out.clone_from(&r.reasons);
@@ -805,6 +868,77 @@ fn result(
         verdict,
         detail,
         counterexample: cx,
+        depends_on: Vec::new(),
+    }
+}
+
+/// The model's bounds, which every verdict holds within.
+fn bounds(p: &Problem) -> String {
+    format!(
+        "bounds: {} operation(s), stock {}, at most {} crash(es) per run, one event per operation, counters saturate at 2",
+        p.domain.quantities.len(),
+        p.domain.stock,
+        p.failures.max_crashes
+    )
+}
+
+/// Turns a VERIFIED property that rests on an exclusion Keel cannot model into UNKNOWN,
+/// and records what every other VERIFIED property depends on.
+fn honest(p: &Problem, proto: &Protocol, properties: &mut [PropertyResult]) {
+    let applicable: Vec<Hypothesis> = Hypothesis::ALL
+        .into_iter()
+        .filter(|h| h.applies(p, proto))
+        .collect();
+    let capabilities: Vec<String> = proto
+        .required_capabilities()
+        .into_keys()
+        .map(|c| format!("capability.{}", crate::evidence::capability_key(c)))
+        .collect();
+    let f = &p.failures;
+    let off: Vec<String> = [
+        ("client_retries", f.client_retries),
+        ("lost_acks", f.lost_acks),
+        ("db_rollback", f.db_rollback),
+        ("broker_unavailable", f.broker_unavailable),
+        ("journal_unavailable", f.journal_unavailable),
+        ("max_crashes", f.max_crashes > 0),
+    ]
+    .into_iter()
+    .filter(|(_, on)| !on)
+    .map(|(n, _)| format!("failures.{n} off"))
+    .collect();
+    for r in properties.iter_mut() {
+        if r.verdict != Verdict::Verified {
+            continue;
+        }
+        let missing: Vec<String> = applicable
+            .iter()
+            .filter(|h| !h.modeled() && !p.assumes(**h) && h.affects().contains(&r.id))
+            .map(|h| format!("assumes.{} not asserted", h.key()))
+            .chain(
+                proto
+                    .outside_model
+                    .iter()
+                    .filter(|o| o.affects(r.id))
+                    .map(|o| format!("outside the model: {}", o.mechanism)),
+            )
+            .collect();
+        if !missing.is_empty() {
+            r.verdict = Verdict::Unknown;
+            r.detail = format!(
+                "holds in the model, but the model leaves out traces the system may take: {}",
+                missing.join("; ")
+            );
+            continue;
+        }
+        let mut deps: Vec<String> = applicable
+            .iter()
+            .filter(|h| p.assumes(**h) && h.affects().contains(&r.id))
+            .map(|h| format!("assumes.{}", h.key()))
+            .collect();
+        deps.extend(capabilities.iter().cloned());
+        deps.extend(off.iter().cloned());
+        r.depends_on = deps;
     }
 }
 
@@ -833,7 +967,7 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     let mut a = vec![
         scope,
         format!("At most {} application crash(es) per run; durable state survives a crash.", f.max_crashes),
-        "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.".into(),
+        "Liveness is checked under fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever. A liveness property verified this way depends on assumes.fair_progress.".into(),
         "Client retries are possible but never relied upon for liveness.".into(),
         "Copy and effect counters saturate at 2 (2 means 'more than once').".into(),
     ];
@@ -866,10 +1000,10 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
     if f.client_retries {
         failures.push("client retries with stable operation ids");
     }
-    if f.append_dedup_window && (proto.uses_append() || uses_journal) {
+    if p.append_window() && (proto.uses_append() || uses_journal) {
         failures.push("append deduplication only within a window (late client retries)");
     }
-    if f.dedup_expiry && proto.dedup == Dedup::Atomic {
+    if p.dedup_expires() && proto.dedup == Dedup::Atomic {
         failures.push("consumer dedup records expiring while redeliveries are possible");
     }
     if !failures.is_empty() {
@@ -885,39 +1019,16 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
         }
         .into(),
     );
-    a.extend(weaker_assumptions(f, proto));
-    if proto.dedup == Dedup::Atomic && !f.dedup_expiry {
-        a.push(
-            "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
-                .into(),
-        );
-    }
-    if proto.uses_append() {
-        a.push(
-            if f.append_dedup_window {
-                "The broker deduplicates appends by operation id only within a window; a later retry is a new append."
-            } else {
-                "The broker deduplicates appends by operation id for as long as the operation can be retried (no deduplication window)."
-            }
-                .into(),
-        );
-    }
-    if proto.has_worker(|w| matches!(w, Worker::Projector | Worker::JournalProjector)) {
-        a.push("The projector applies the effect and its checkpoint atomically.".into());
-    }
+    a.extend(weaker_assumptions(p, proto));
     if uses_journal {
         a.push(
-            if f.append_dedup_window {
-                "The journal is durable, deduplicates appends by operation id only within a window (a later retry is a new append) and evaluates the expected-version guard per aggregate stream."
-            } else {
-                "The journal is durable, deduplicates appends by operation id for as long as the operation can be retried (no deduplication window) and evaluates the expected-version guard per aggregate stream."
-            }
-            .into(),
+            "The journal is durable and evaluates the expected-version guard per aggregate stream."
+                .into(),
         );
     }
     if p.requirements.per_key_order {
         a.push(
-            "INV-09 checks the order in which events become visible; INV-10 checks every physical copy, including copies re-sent after a lost acknowledgement. Consumers are assumed to read one aggregate's copies in log order (a per-key FIFO partition) and to redeliver an unacknowledged copy before the next one; consumer-side reordering is not modeled."
+            "INV-09 checks the order in which events become visible; INV-10 checks every physical copy, including copies re-sent after a lost acknowledgement. Consumer-side reordering is not modeled (see assumes.fifo_per_key_consumer)."
                 .into(),
         );
         if proto.ordered_workers() {
@@ -927,20 +1038,39 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
             );
         }
     }
-    if proto.steps.iter().any(|s| matches!(s, Step::Stage)) {
-        a.push(
-            "RELEASE consumes the staged event atomically: it becomes visible exactly once, and a retried release (after a lost acknowledgement or a crash) is a no-op."
-                .into(),
-        );
+    for h in Hypothesis::ALL.into_iter().filter(|h| h.applies(p, proto)) {
+        let affects: Vec<&str> = h.affects().iter().map(|x| x.code()).collect();
+        a.push(if p.assumes(h) {
+            format!("Assumed (assumes.{}): {}", h.key(), h.statement())
+        } else if h.modeled() {
+            format!(
+                "Not assumed (assumes.{}), worst case modeled: {}.",
+                h.key(),
+                h.worst_case()
+            )
+        } else {
+            format!(
+                "Not assumed (assumes.{}) and not modeled: {} {} UNKNOWN where the model finds no violation.",
+                h.key(),
+                affects.join(", "),
+                if affects.len() == 1 { "is" } else { "are" }
+            )
+        });
     }
-    if proto
-        .steps
-        .iter()
-        .any(|s| matches!(s, Step::DbCommit { .. }))
-    {
-        a.push(
-            "The local transaction is keyed by operation id (a retried commit is a no-op).".into(),
-        );
+    for o in &proto.outside_model {
+        let affects = if o.affects.is_empty() {
+            "every property".to_string()
+        } else {
+            o.affects
+                .iter()
+                .map(|x| x.code())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        a.push(format!(
+            "Outside the model: {} ({affects} UNKNOWN where the model finds no violation).",
+            o.mechanism
+        ));
     }
     a.push("Results hold for this abstract model only, not for an unbounded system or a deployed implementation.".into());
     a
@@ -948,7 +1078,11 @@ fn assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
 
 /// How the weaker variants in a design lose work, and whether the failure that makes them
 /// lose it is modeled: without it, they behave like the variant a design should use.
-fn weaker_assumptions(f: &crate::spec::FailureModel, proto: &Protocol) -> Vec<String> {
+fn weaker_assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
+    let f = &p.failures;
+    // The failures that make the weaker variants lose work, or the hypothesis that would
+    // have excluded the loss without them.
+    let relay_loses = f.broker_unavailable || !p.assumes(Hypothesis::RelayLosesOnlyInOutage);
     let mut a = Vec::new();
     for (i, s) in proto.steps.iter().enumerate() {
         if matches!(
@@ -975,14 +1109,14 @@ fn weaker_assumptions(f: &crate::spec::FailureModel, proto: &Protocol) -> Vec<St
             continue;
         };
         if unconfirmed {
-            a.push(if f.broker_unavailable {
+            a.push(if relay_loses {
                 "The relay does not wait for the broker's confirmation: a message the broker drops while it is unavailable is marked sent."
             } else {
                 "The relay does not wait for the broker's confirmation, but the broker is always available here (broker unavailable is off): it drops nothing."
             }.into());
         }
         if gives_up {
-            a.push(if f.broker_unavailable {
+            a.push(if relay_loses {
                 "The relay gives up on a row when its retries fail while the broker is unavailable: it marks the row failed and never sends it again."
             } else {
                 "The relay gives up after failed retries, but the broker is always available here (broker unavailable is off): it never gives up."

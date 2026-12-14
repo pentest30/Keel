@@ -169,7 +169,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "keel_verify",
             "title": "Verify one design",
-            "description": "Model-check ONE design (protocol) against a problem, exploring every interleaving of a finite model with crashes, retries, rollbacks and lost acknowledgements. Returns the verdict: VERIFIED (every checked property holds in the model), CONDITIONAL (holds only if the capabilities in unknown_capabilities, declared 'unknown', are confirmed), REJECTED (violated[] names the property, e.g. INV-04, with its shortest counterexample trace; or a needed capability is declared 'no', or the authority is not allowed) or INCONCLUSIVE (state budget reached). Also returns every property's verdict, the capabilities the design needs, exploration statistics and the modelling assumptions. Problem: one of problem / problem_file / scenario. Design: one of protocol / protocol_file / protocol_id. JSON shapes: keel_schema.",
+            "description": "Model-check ONE design (protocol) against a problem, exploring every interleaving of a finite model with crashes, retries, rollbacks and lost acknowledgements. Returns the verdict: VERIFIED (every checked property holds in the model), CONDITIONAL (holds only if the capabilities in unknown_capabilities, declared 'unknown', are confirmed), REJECTED (violated[] names the property, e.g. INV-04, with its shortest counterexample trace; or a needed capability is declared 'no', or the authority is not allowed), UNKNOWN (unknown[]: holds in the model, but rests on a hypothesis the problem does not assert in assumes and Keel cannot model, or on a mechanism declared outside_model) or INCONCLUSIVE (state budget reached). Each verified property gives depends_on: the hypotheses, capabilities and turned-off failures it holds under. Also returns every property's verdict, the capabilities the design needs, exploration statistics and the modelling assumptions. Problem: one of problem / problem_file / scenario. Design: one of protocol / protocol_file / protocol_id. JSON shapes: keel_schema.",
             "inputSchema": input_schema(verify_in),
             "outputSchema": output_schema(
                 &[("engine_version", "string"), ("problem", "string"), ("summary", "string"), ("verdict", "string"), ("reasons", "array"), ("candidate", "object"), ("violated", "array"), ("unknown_capabilities", "array"), ("unavailable_capabilities", "array"), ("inconclusive", "array"), ("properties", "array"), ("capabilities", "array"), ("exploration", "object"), ("assumptions", "array")],
@@ -605,8 +605,9 @@ fn capabilities_declared(r: &CandidateReport, t: Tri) -> Vec<Value> {
 fn verify_summary(r: &CandidateReport) -> String {
     let mut s = match r.verdict {
         Verdict::Verified => format!(
-            "VERIFIED (model scope): every checked property holds in the {} reachable states",
-            r.exploration.states
+            "VERIFIED (model scope): every checked property holds in the {} reachable states, depending on: {}",
+            r.exploration.states,
+            r.depends_on.join(", ")
         ),
         v => format!("{}: {}", v.label(), r.reasons.join("; ")),
     };
@@ -643,9 +644,19 @@ fn verify_view(p: &Problem, r: &CandidateReport, traces: bool) -> Value {
         "inconclusive": with(Verdict::Inconclusive)
             .map(|x| json!({"property": x.id, "title": x.title, "detail": x.detail}))
             .collect::<Vec<_>>(),
-        "properties": r.properties.iter()
-            .map(|x| json!({"property": x.id, "title": x.title, "verdict": x.verdict, "detail": x.detail}))
+        "unknown": with(Verdict::Unknown)
+            .map(|x| json!({"property": x.id, "title": x.title, "detail": x.detail}))
             .collect::<Vec<_>>(),
+        "properties": r.properties.iter()
+            .map(|x| {
+                let mut v = json!({"property": x.id, "title": x.title, "verdict": x.verdict, "detail": x.detail});
+                if x.verdict == Verdict::Verified {
+                    v["depends_on"] = json!(x.depends_on);
+                }
+                v
+            })
+            .collect::<Vec<_>>(),
+        "depends_on": r.depends_on,
         "capabilities": r.capabilities.iter().map(capability).collect::<Vec<_>>(),
         "exploration": r.exploration,
         "assumptions": r.assumptions,
@@ -687,6 +698,7 @@ fn design(d: &Design) -> Value {
         "extensions": d.extensions,
         "equivalents": d.equivalents,
         "protocol": r.protocol,
+        "depends_on": r.depends_on,
     });
     if r.verdict == Verdict::Conditional {
         v["conditions"] = json!(r.reasons);
@@ -1363,6 +1375,7 @@ fn unknowns_view(r: &UnknownsReport, combinations: bool) -> Value {
             "rejected": count(Verdict::Rejected),
             "conditional": count(Verdict::Conditional),
             "inconclusive": count(Verdict::Inconclusive),
+            "unknown": count(Verdict::Unknown),
         },
     });
     if combinations {

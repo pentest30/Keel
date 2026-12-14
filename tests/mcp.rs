@@ -752,14 +752,16 @@ fn catalog_schema_compare_and_resources() {
         assert!(schema[part].is_object(), "{part}");
     }
     // The schema's example problem and protocol verify as given. The example's capabilities
-    // are unknown, as a model of a running system starts, so the verdict waits on them.
+    // are unknown and it asserts no hypothesis, as a model of a running system starts: in
+    // the worst case the outbox is rejected (a replayed commit), and still needs its
+    // capabilities.
     let (err, v) = s.tool(
         4,
         "keel_verify",
         json!({"problem": schema["problem"]["example"], "protocol": schema["protocol"]["example"]}),
     );
     assert!(!err, "{v}");
-    assert_eq!(v["verdict"], "CONDITIONAL");
+    assert_eq!(v["verdict"], "REJECTED");
     assert!(
         !v["unknown_capabilities"].as_array().unwrap().is_empty(),
         "{v}"

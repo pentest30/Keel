@@ -2,8 +2,9 @@
 //!
 //! Unknown capabilities stay `Unknown`: the engine never invents an infrastructure guarantee.
 
+use crate::hypotheses::Hypothesis;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROBLEM_SCHEMA: &str = "keel.problem/0.1";
 
@@ -161,11 +162,13 @@ pub struct FailureModel {
     /// An independent journal can be temporarily unavailable to the request path.
     pub journal_unavailable: bool,
     /// A consumer dedup record can expire (retention lapses) while copies of its event
-    /// can still be redelivered. Off by default: dedup records are then kept forever.
+    /// can still be redelivered. Also on whenever the problem does not assume
+    /// `consumer_dedup_kept` (see `Problem::dedup_expires`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dedup_expiry: bool,
     /// Broker and journal appends are deduplicated by operation id only within a window:
-    /// a client retry that arrives after it is treated as a new append. Off by default.
+    /// a client retry that arrives after it is treated as a new append. Also on whenever
+    /// the problem does not assume `append_dedup_unbounded` (see `Problem::append_window`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub append_dedup_window: bool,
 }
@@ -226,6 +229,10 @@ pub struct Problem {
     pub failures: FailureModel,
     #[serde(default)]
     pub limits: Limits,
+    /// Hypotheses the problem asserts. Each one excludes traces that the model holds
+    /// otherwise (the worst case), or that Keel cannot model (UNKNOWN without it).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub assumes: BTreeSet<Hypothesis>,
     /// What supports each fact of the problem (never used to decide a verdict).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub evidence: crate::evidence::EvidenceMap,
@@ -234,6 +241,21 @@ pub struct Problem {
 impl Problem {
     pub fn capability(&self, c: Capability) -> Tri {
         self.capabilities.get(&c).copied().unwrap_or_default()
+    }
+
+    /// The problem asserts hypothesis `h`.
+    pub fn assumes(&self, h: Hypothesis) -> bool {
+        self.assumes.contains(&h)
+    }
+
+    /// Consumer dedup records can expire: declared as a failure, or not excluded.
+    pub fn dedup_expires(&self) -> bool {
+        self.failures.dedup_expiry || !self.assumes(Hypothesis::ConsumerDedupKept)
+    }
+
+    /// Appends are deduplicated only within a window: declared, or not excluded.
+    pub fn append_window(&self) -> bool {
+        self.failures.append_dedup_window || !self.assumes(Hypothesis::AppendDedupUnbounded)
     }
 
     /// Reports invalid input. Contradictory *requirements* are not an input error:

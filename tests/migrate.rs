@@ -199,6 +199,7 @@ fn large_migrations_are_refused_before_any_verification() {
         workers,
         dedup: Dedup::Atomic,
         acks_failures: false,
+        outside_model: Vec::new(),
         description: String::new(),
         evidence: Default::default(),
     };

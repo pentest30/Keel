@@ -36,5 +36,28 @@
   },
   "limits": {
     "max_states": 500000
-  }
+  },
+  "assumes": [
+    "commit_replay_is_noop",
+    "commit_outcome_known",
+    "commit_errors_propagate",
+    "serializable_check",
+    "stable_operation_ids",
+    "send_outcome_known",
+    "append_dedup_unbounded",
+    "broker_keeps_accepted",
+    "release_exactly_once",
+    "relay_marks_only_sent_rows",
+    "single_relay_instance",
+    "relay_loses_only_in_outage",
+    "workers_keep_no_volatile_state",
+    "projector_checkpoint_atomic",
+    "resolver_reads_consistently",
+    "expiry_reads_current_state",
+    "consumer_dedup_kept",
+    "single_consumer",
+    "consumer_redelivers_failures",
+    "fifo_per_key_consumer",
+    "fair_progress"
+  ]
 }

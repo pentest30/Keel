@@ -21,6 +21,7 @@ fn design(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Protocol {
         workers,
         dedup,
         acks_failures: false,
+        outside_model: Vec::new(),
         description: String::new(),
         evidence: Default::default(),
     }
@@ -65,6 +66,11 @@ fn scheduled_jobs_problem() -> Problem {
           "limits": { "max_states": 500000 }
         }"#,
     )
+    .map(|mut p: Problem| {
+        // Written when every hypothesis was implicit: they are stated here.
+        p.assumes = keel::hypotheses::Hypothesis::ALL.into_iter().collect();
+        p
+    })
     .expect("valid problem")
 }
 

@@ -9,6 +9,7 @@ pub mod control;
 pub mod engine;
 pub mod evidence;
 pub mod explore;
+pub mod hypotheses;
 pub mod liveness;
 pub mod mcp;
 pub mod migrate;

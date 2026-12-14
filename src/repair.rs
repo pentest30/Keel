@@ -329,6 +329,7 @@ impl Diff {
             } else {
                 self.from.acks_failures
             },
+            outside_model: self.from.outside_model.clone(),
             description: String::new(),
             evidence: Default::default(),
         }

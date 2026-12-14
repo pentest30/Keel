@@ -209,7 +209,15 @@ fn problem() -> Value {
             "failures": "Optional; the failures injected (below, with defaults).",
             "limits": "Optional; exploration and search budgets (below, with defaults).",
             "evidence": "Optional; what supports each fact of the problem (keel_schema part=evidence). Never changes a verdict.",
+            "assumes": "Optional array of hypothesis names (below). Each one excludes traces the system could take; without it Keel takes the worst case. A modeled hypothesis, left out, adds those traces to the model (a design that needs it is REJECTED with a counterexample). An unmodeled one, left out, makes the properties it affects UNKNOWN wherever the model finds no violation. Assert one only with evidence (assumes.<name> in evidence); every VERIFIED property lists the ones it depends on.",
         },
+        "hypotheses": crate::hypotheses::Hypothesis::ALL.iter().map(|h| json!({
+            "name": h.key(),
+            "statement": h.statement(),
+            "modeled": h.modeled(),
+            "without_it": h.worst_case(),
+            "affects": h.affects().iter().map(|x| x.code()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "authorities": Authority::ALL.iter().map(|a| json!({
             "value": name_of(a),
             "label": a.label(),
@@ -257,6 +265,8 @@ fn example_problem() -> Problem {
     for v in p.capabilities.values_mut() {
         *v = Tri::Unknown;
     }
+    // Nothing asserted: the worst case, as a model of a running system starts.
+    p.assumes.clear();
     p
 }
 
@@ -270,6 +280,7 @@ fn needs(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Vec<String> {
         workers,
         dedup,
         acks_failures: false,
+        outside_model: Vec::new(),
         description: String::new(),
         evidence: Default::default(),
     };
@@ -452,6 +463,7 @@ fn protocol() -> Value {
             "workers": "Array of background workers, possibly empty. Each is {\"worker\": ..., fields}.",
             "dedup": "\"none\" | \"atomic\": the consumer's deduplication.",
             "acks_failures": "Optional boolean, default false. Weaker than a consumer should be, never synthesized: the consumer acknowledges a delivery even when its handler fails, so the failed effect is never applied.",
+            "outside_model": "Optional array of {\"mechanism\": text, \"affects\": [property ids, optional]}: what the system does that no primitive expresses (a lease that can expire mid-send, a compensation, several targets per send). Never approximate such a mechanism with a primitive whose traces do not include all of its traces: declare it here. Every property it affects (all of them when affects is empty) is UNKNOWN unless a counterexample rejects it.",
             "evidence": "Optional; what supports each fact of the design (keel_schema part=evidence). Never changes a verdict.",
         },
         "commit_point": "The step that commits the decision: the first db_commit (database authority), append (broker) or journal (journal). keel_verify checks any composition and reports what goes wrong; keel_synthesize only builds candidates that have one.",
@@ -489,10 +501,11 @@ fn evidence() -> Value {
             "design.workers (a design without workers: what shows that nothing else does the work, such as no job reading the outbox)",
             "design.dedup (how the consumer deduplicates)",
             "design.acks_failures (whether the consumer acknowledges a delivery whose handler failed: where it acknowledges, and what a failure does before that)",
+            "design.outside_model[i] (i from 0, one per mechanism outside the model)",
         ],
         "problem_facts": crate::evidence::problem_facts(),
-        "claims": "Reported without evidence when their document cites some: every fact of a design (a design that cites evidence describes a running system); in a problem, each capability declared yes or no and each failure declared less likely than its default (a fault turned off, fewer crashes). Requirements and allowed authorities are the question, not claims. A capability nothing supports should stay unknown.",
-        "names": "The same names as keel_unknowns facts (design.dedup, design.acks_failures, failures.<name>, capability.<name>).",
+        "claims": "Reported without evidence when their document cites some: every fact of a design (a design that cites evidence describes a running system); in a problem, each capability declared yes or no, each failure declared less likely than its default (a fault turned off, fewer crashes) and each hypothesis asserted in assumes. Requirements and allowed authorities are the question, not claims. A capability nothing supports should stay unknown.",
+        "names": "The same names as keel_unknowns facts (design.dedup, design.acks_failures, failures.<name>, capability.<name>, assumes.<name>).",
         "example": {
             "design.steps[0]": [{
                 "source": "src/orders/place_order.rs",
@@ -542,7 +555,8 @@ fn properties() -> Value {
 
 fn verdicts() -> Value {
     json!({
-        "VERIFIED": "Every checked property holds in the complete finite model (model scope only: not a proof about deployed code).",
+        "VERIFIED": "Every checked property holds in the complete finite model (model scope only: not a proof about deployed code). Each verified property lists what it depends on (depends_on): the hypotheses asserted in assumes that can affect it, the capabilities the design needs, the failures turned off, and the model's bounds.",
+        "UNKNOWN": "No violation in the model, but the model leaves out traces the system may take and that Keel cannot represent: a hypothesis Keel does not model is not asserted (assumes), or the design declares a mechanism outside the vocabulary (outside_model). Keel never lets an approximation pass: establish the hypothesis and assert it, or treat the property as unproven.",
         "CONDITIONAL": "The design holds if the capabilities it needs that are declared \"unknown\" are confirmed. They are listed: each is a question to put to whoever runs that infrastructure.",
         "REJECTED": "A property is violated (counterexample trace given), a needed capability is declared \"no\", or the authority is not allowed.",
         "INCONCLUSIVE": "The state budget (limits.max_states) was reached before exhaustion; raise it or shrink the domain.",
@@ -551,7 +565,7 @@ fn verdicts() -> Value {
             "solutions": "At least one design is VERIFIED.",
             "conditional_only": "No VERIFIED design, but some are CONDITIONAL.",
             "no_valid_solution": "No admissible design: see relaxations.",
-            "inconclusive": "Budgets were reached before a conclusion.",
+            "inconclusive": "Budgets were reached before a conclusion, or the designs that hold in the model are UNKNOWN.",
         },
     })
 }
