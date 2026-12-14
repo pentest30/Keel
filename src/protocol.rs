@@ -319,6 +319,11 @@ pub struct Protocol {
     /// what it loses and never synthesizes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub acks_failures: bool,
+    /// Mechanisms of the system that no primitive expresses. Keel never approximates
+    /// them: the properties they can affect are UNKNOWN unless a counterexample rejects
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_model: Vec<crate::hypotheses::OutsideModel>,
     pub description: String,
     /// What supports each fact of the design (never used to decide a verdict).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

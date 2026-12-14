@@ -8,10 +8,11 @@
 //! Facts are named as in `keel unknowns`: `design.authority`, `design.steps[i]`,
 //! `design.workers[i]` (`design.workers` when there is none), `design.dedup` (the
 //! consumer's deduplication) and `design.acks_failures` (whether the consumer
-//! acknowledges a delivery whose handler failed) in a design;
-//! `allowed_authorities`, `capability.<name>`, `requirements.<name>` and `failures.<name>`
-//! in a problem.
+//! acknowledges a delivery whose handler failed) and `design.outside_model[i]` in a
+//! design; `allowed_authorities`, `capability.<name>`, `requirements.<name>`,
+//! `failures.<name>` and `assumes.<name>` (a hypothesis) in a problem.
 
+use crate::hypotheses::Hypothesis;
 use crate::protocol::Protocol;
 use crate::spec::{Capability, FailureModel, Problem, Tri};
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,7 @@ pub fn design_facts(p: &Protocol) -> Vec<String> {
     }
     out.push("design.dedup".into());
     out.push("design.acks_failures".into());
+    out.extend((0..p.outside_model.len()).map(|i| format!("design.outside_model[{i}]")));
     out
 }
 
@@ -97,6 +99,11 @@ pub fn problem_facts() -> Vec<String> {
     );
     out.extend(REQUIREMENTS.iter().map(|r| format!("requirements.{r}")));
     out.extend(FAILURES.iter().map(|f| format!("failures.{f}")));
+    out.extend(
+        Hypothesis::ALL
+            .iter()
+            .map(|h| format!("assumes.{}", h.key())),
+    );
     out
 }
 
@@ -181,8 +188,8 @@ pub struct EvidenceSummary {
     ///
     /// A design that cites evidence describes a system, so each of its facts is a claim.
     /// In a problem that cites evidence, the claims are the capabilities declared "yes"
-    /// or "no" and the failures declared less likely than Keel's defaults (a fault turned
-    /// off, fewer crashes). An unknown capability claims nothing; requirements, allowed
+    /// or "no", the failures declared less likely than Keel's defaults (a fault turned
+    /// off, fewer crashes) and the hypotheses it asserts. An unknown capability claims nothing; requirements, allowed
     /// authorities and failures at their defaults or worse are the question, not claims.
     pub unsupported: Vec<FactEvidence>,
 }
@@ -239,6 +246,11 @@ fn design_value(p: &Protocol, fact: &str) -> String {
         p.steps.get(i).map(|s| s.describe()).unwrap_or_default()
     } else if let Some(i) = index("design.workers[") {
         p.workers.get(i).map(|w| w.describe()).unwrap_or_default()
+    } else if let Some(i) = index("design.outside_model[") {
+        p.outside_model
+            .get(i)
+            .map(|o| o.mechanism.clone())
+            .unwrap_or_default()
     } else {
         String::new()
     }
@@ -266,6 +278,14 @@ fn problem_values(p: &Problem) -> BTreeMap<String, String> {
     for f in FAILURES {
         out.insert(format!("failures.{f}"), shown(failures.get(f)));
     }
+    for h in Hypothesis::ALL {
+        let v = if p.assumes(h) {
+            "asserted"
+        } else {
+            "not asserted"
+        };
+        out.insert(format!("assumes.{}", h.key()), v.into());
+    }
     out
 }
 
@@ -284,6 +304,10 @@ fn is_claim(p: &Problem, fact: &str) -> bool {
             .into_iter()
             .find(|&c| capability_key(c) == name)
             .is_some_and(|c| matches!(p.capabilities.get(&c), Some(Tri::Yes | Tri::No)));
+    }
+    // An asserted hypothesis excludes traces: it is a claim about the system.
+    if let Some(name) = fact.strip_prefix("assumes.") {
+        return Hypothesis::parse(name).is_some_and(|h| p.assumes(h));
     }
     let Some(name) = fact.strip_prefix("failures.") else {
         return false;

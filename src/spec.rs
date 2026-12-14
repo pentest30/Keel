@@ -2,8 +2,9 @@
 //!
 //! Unknown capabilities stay `Unknown`: the engine never invents an infrastructure guarantee.
 
+use crate::hypotheses::Hypothesis;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROBLEM_SCHEMA: &str = "keel.problem/0.1";
 
@@ -123,6 +124,12 @@ impl Requirements {
 pub struct Domain {
     /// Units available on each aggregate (e.g. stock).
     pub stock: u8,
+    /// When set, the initial stock is not a constant: it is any value from `stock` to
+    /// `stock_max`, and every value is explored. A verdict that depends on the stock
+    /// (a replayed debit refused below twice the amount, accepted above) then covers
+    /// both regimes. At most 32 values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_max: Option<u8>,
     /// Units requested by each concurrent operation (1 to 3 operations).
     pub quantities: Vec<u8>,
     /// Aggregate key of each operation (0 to 2). Empty means every operation targets
@@ -134,6 +141,22 @@ pub struct Domain {
 impl Domain {
     pub fn key(&self, e: usize) -> u8 {
         self.keys.get(e).copied().unwrap_or(0)
+    }
+
+    /// The initial stocks to explore: `stock`, or `stock` to `stock_max`.
+    pub fn stocks(&self) -> Vec<u8> {
+        match self.stock_max {
+            Some(max) if max > self.stock => (self.stock..=max).collect(),
+            _ => vec![self.stock],
+        }
+    }
+
+    /// The stock as the reports state it.
+    pub fn stock_label(&self) -> String {
+        match self.stock_max {
+            Some(max) if max > self.stock => format!("any of {} to {}", self.stock, max),
+            _ => self.stock.to_string(),
+        }
     }
 }
 
@@ -161,11 +184,13 @@ pub struct FailureModel {
     /// An independent journal can be temporarily unavailable to the request path.
     pub journal_unavailable: bool,
     /// A consumer dedup record can expire (retention lapses) while copies of its event
-    /// can still be redelivered. Off by default: dedup records are then kept forever.
+    /// can still be redelivered. Also on whenever the problem does not assume
+    /// `consumer_dedup_kept` (see `Problem::dedup_expires`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dedup_expiry: bool,
     /// Broker and journal appends are deduplicated by operation id only within a window:
-    /// a client retry that arrives after it is treated as a new append. Off by default.
+    /// a client retry that arrives after it is treated as a new append. Also on whenever
+    /// the problem does not assume `append_dedup_unbounded` (see `Problem::append_window`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub append_dedup_window: bool,
 }
@@ -226,6 +251,10 @@ pub struct Problem {
     pub failures: FailureModel,
     #[serde(default)]
     pub limits: Limits,
+    /// Hypotheses the problem asserts. Each one excludes traces that the model holds
+    /// otherwise (the worst case), or that Keel cannot model (UNKNOWN without it).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub assumes: BTreeSet<Hypothesis>,
     /// What supports each fact of the problem (never used to decide a verdict).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub evidence: crate::evidence::EvidenceMap,
@@ -234,6 +263,21 @@ pub struct Problem {
 impl Problem {
     pub fn capability(&self, c: Capability) -> Tri {
         self.capabilities.get(&c).copied().unwrap_or_default()
+    }
+
+    /// The problem asserts hypothesis `h`.
+    pub fn assumes(&self, h: Hypothesis) -> bool {
+        self.assumes.contains(&h)
+    }
+
+    /// Consumer dedup records can expire: declared as a failure, or not excluded.
+    pub fn dedup_expires(&self) -> bool {
+        self.failures.dedup_expiry || !self.assumes(Hypothesis::ConsumerDedupKept)
+    }
+
+    /// Appends are deduplicated only within a window: declared, or not excluded.
+    pub fn append_window(&self) -> bool {
+        self.failures.append_dedup_window || !self.assumes(Hypothesis::AppendDedupUnbounded)
     }
 
     /// Reports invalid input. Contradictory *requirements* are not an input error:
@@ -254,6 +298,13 @@ impl Problem {
             errors.push(format!(
                 "domain.quantities must describe 1 to 3 concurrent operations, found {n}"
             ));
+        }
+        if let Some(max) = self.domain.stock_max {
+            if max < self.domain.stock {
+                errors.push("domain.stock_max must be at least domain.stock".into());
+            } else if max - self.domain.stock >= 32 {
+                errors.push("domain.stock to domain.stock_max spans more than 32 values".into());
+            }
         }
         if self.domain.quantities.contains(&0) {
             errors.push("every requested quantity must be at least 1".into());

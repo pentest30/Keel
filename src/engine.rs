@@ -21,7 +21,8 @@ pub enum Outcome {
     ConditionalOnly,
     /// No admissible candidate; see `conflicts`.
     NoValidSolution,
-    /// Budgets were reached before a conclusion was possible.
+    /// Budgets were reached before a conclusion was possible, or the candidates that hold
+    /// in the model are UNKNOWN (they rest on hypotheses the problem does not assert).
     Inconclusive,
 }
 
@@ -47,6 +48,8 @@ pub struct Counts {
     pub verified: usize,
     pub conditional: usize,
     pub inconclusive: usize,
+    /// Hold in the model, but rest on an exclusion Keel cannot model.
+    pub unknown: usize,
     pub rejected: usize,
 }
 
@@ -257,6 +260,7 @@ pub fn synthesize_ctl(p: &Problem, ctl: &Control) -> SynthesisReport {
             Verdict::Verified => counts.verified += 1,
             Verdict::Conditional => counts.conditional += 1,
             Verdict::Inconclusive | Verdict::NotEvaluated => counts.inconclusive += 1,
+            Verdict::Unknown => counts.unknown += 1,
             Verdict::Rejected => {
                 counts.rejected += 1;
                 if let Some(first) = r.properties.iter().find(|x| x.verdict == Verdict::Rejected) {
@@ -302,7 +306,7 @@ pub fn synthesize_ctl(p: &Problem, ctl: &Control) -> SynthesisReport {
         Outcome::Solutions
     } else if counts.conditional > 0 {
         Outcome::ConditionalOnly
-    } else if counts.inconclusive > 0 || en.truncated || cancelled {
+    } else if counts.inconclusive > 0 || counts.unknown > 0 || en.truncated || cancelled {
         Outcome::Inconclusive
     } else {
         Outcome::NoValidSolution

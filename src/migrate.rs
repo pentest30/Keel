@@ -141,7 +141,7 @@ fn status(p: &Problem, r: &CandidateReport) -> Status {
             Verdict::Rejected => {
                 s.broken.insert(code);
             }
-            Verdict::Inconclusive | Verdict::NotEvaluated => {
+            Verdict::Inconclusive | Verdict::Unknown | Verdict::NotEvaluated => {
                 s.unknown.insert(code);
             }
         }

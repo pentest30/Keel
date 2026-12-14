@@ -1,0 +1,60 @@
+{
+ "id": "c44-current",
+ "name": "result + conditional offset update in one transaction",
+ "authority": "broker",
+ "dedup": "none",
+ "steps": [
+  {
+   "primitive": "append",
+   "guard": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "projector"
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 81,
+    "quote": "A processor reads one partition of a log.",
+    "note": "the records are decided by being in the log"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 81,
+    "quote": "For each record at offset `n`",
+    "note": "the producer's append is not described; modeled unguarded (nothing refuses a record)"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 83,
+    "quote": "inserts the computed result row;",
+    "note": "effect and checkpoint (offsets.next) commit in one transaction, conditional on next = n",
+    "end_line": 85
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 81,
+    "quote": "A processor reads one partition of a log.",
+    "note": "no downstream consumer; none"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 85,
+    "quote": "if that update changed 0 rows, rolls back the whole transaction",
+    "note": "conservative choice, not observed: default false"
+   }
+  ]
+ }
+}

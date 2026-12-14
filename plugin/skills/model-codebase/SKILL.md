@@ -11,8 +11,8 @@ says. This skill builds the model from the code, one fact at a time, and keeps e
 linked to the lines that show it, so a reviewer can check the model instead of trusting
 it.
 
-Tools: Keel's MCP tools (`keel_schema`, `keel_verify`, `keel_unknowns`, `keel_repair`,
-`keel_migrate`), served by `keel mcp`. Without them, use the CLI (last section).
+Tools: Keel's MCP tools (`keel_schema`, `keel_verify`, `keel_unknowns`, `keel_ablate`,
+`keel_repair`, `keel_migrate`), served by `keel mcp`. Without them, use the CLI (last section).
 
 ## Output
 
@@ -45,10 +45,17 @@ repository being modeled. Do not commit them unless asked.
    with evidence that it cannot happen, and cite it. Never turn `lost_acks` off because a
    transport has no acknowledgement: in Keel it also stands for a send that succeeds
    without its sender recording it (step 4, "Sends and their records").
+   Leave `assumes` empty at first: every exclusion a primitive makes (a replayed commit
+   does nothing, a relay marks only the rows it sent, one consumer...) is a hypothesis
+   that Keel drops unless the problem asserts it, taking the worst case or answering
+   UNKNOWN. Assert a hypothesis only with evidence that the code or the infrastructure
+   guarantees it, and cite it as `assumes.<name>` (`keel_schema` part `problem` lists
+   them, with what Keel does without each).
 5. Name facts as `keel_schema` part `evidence` lists them: `design.authority`,
    `design.steps[i]`, `design.workers[i]`, `design.dedup` and `design.acks_failures`
    (indexes from 0), then
-   `capability.<name>`, `failures.<name>`, `requirements.<name>`, `allowed_authorities`.
+   `capability.<name>`, `failures.<name>`, `requirements.<name>`, `assumes.<name>`,
+   `allowed_authorities`, and `design.outside_model[i]` for a mechanism outside the model.
    A design without workers has the fact `design.workers`: cite what shows that nothing
    else does the work, such as no job reading the outbox. `keel_repair` and
    `keel_migrate` number request-path steps from 1: their "step 2" is `design.steps[1]`.
@@ -58,8 +65,11 @@ repository being modeled. Do not commit them unless asked.
    as active. Say which and why, make its activation a question, and list the other path
    in the report.
 7. Keel's vocabulary is closed. When the code does something no step, worker or
-   deduplication mode expresses, model the closest conservative choice and say so under
-   "Outside the model" in the report. Never force a fit silently.
+   deduplication mode expresses, use a primitive only if its traces include every trace
+   of the code (a weaker variant, or a hypothesis left out). Otherwise declare the
+   mechanism in the design's `outside_model`, with the properties it can affect: Keel
+   answers UNKNOWN for them instead of a verdict that passes on an approximation. List
+   it under "Outside the model" in the report. Never force a fit.
 8. Never copy a secret, a credential or personal data into a quote: cite the lines and
    describe them in the note. Personal data also hides in comments of production code,
    such as an incident note that names a customer: when the key line of a range holds it,
@@ -76,6 +86,7 @@ as `problem` and `protocol`.
 | `keel_schema` | `{"part": "protocol"}`; parts: `problem`, `protocol`, `evidence`, `properties`, `verdicts`, `candidate_ids`, `workload`, or none for all |
 | `keel_verify` | `{"problem_file": "keel/flow.problem.json", "protocol_file": "keel/flow.design.json", "traces": true}` |
 | `keel_unknowns` | the same files and `"unknowns": ["design.dedup", "failures.lost_acks"]` |
+| `keel_ablate` | the same files |
 | `keel_repair` | the same files and `"max_steps"`: the number of steps of the current design, at most 4 (Keel's limit); widen only if nothing is found, VERIFIED or CONDITIONAL (a wider search can take minutes and gigabytes) |
 | `keel_migrate` | the same files and the chosen repair as `"target"` (its protocol JSON), so the repair is not searched again |
 
@@ -176,8 +187,12 @@ cite the two steps as its evidence.
 Cases the vocabulary does not express (rule 7):
 
 - A relay that marks a row sent before the send succeeds: model `outbox_relay` with
-  `unconfirmed: true` (the row says sent before any confirmation), and report that a
-  crash between the mark and the send loses the event too.
+  `unconfirmed: true` (the row says sent before any confirmation) and leave
+  `assumes.relay_loses_only_in_outage` out, so the row can be lost without an outage.
+- A relay that marks a range or a batch of rows sent, or keeps a watermark (`id >
+  last_seen`) that a late commit can fall behind: model `outbox_relay` and leave
+  `assumes.relay_marks_only_sent_rows` out: Keel then lets the marking cover a row
+  never sent.
 - A relay that gives each attempt a new identity (a new message id, a new file name):
   deduplication by id cannot recognize the copies, so model `dedup: "none"`.
 - A consumer, or a sender, that replaces by key (deletes the existing record, then
@@ -185,34 +200,37 @@ Cases the vocabulary does not express (rule 7):
   that a repeat redoes the effect rather than adding a second one, unless the replacement
   can leave two (a window between the delete and the create, a lookup that misses a
   fresh record).
-- A consumer that reads past a watermark: model `dedup: "none"`.
+- A consumer that reads past a watermark: model `dedup: "none"`, and declare in
+  `outside_model` that it can skip a message (affects LIV-03).
 - A direct send from the handler that gives up, or does not wait for the broker's
   confirmation: model `publish`, which already loses the event when the broker fails,
   and say so.
 - A history or journal relay that gives up or does not wait for confirmation: only
-  `outbox_relay` has `gives_up` and `unconfirmed`. Model the relay and report it.
+  `outbox_relay` has `gives_up` and `unconfirmed`. Model the relay and declare the
+  give-up in `outside_model` (affects INV-03, LIV-01, LIV-03).
 - A file written to a share and picked up on a schedule: the write is a publication, the
   pickup a consumer without acknowledgement, which reads the file again while it stays in
   place (keep `lost_acks`). Ask whether the consumer removes the file, and whether before
   or after loading it.
 - One send that reaches several targets in turn (a job that calls a payment provider,
   then a shipping partner), stopped at the first failure: Keel models one send to one
-  consumer. Model the weakest target ("Several consumers"), and say under "Outside the
-  model" that the model cannot tell whether the work can be left half done.
+  consumer. Model the weakest target ("Several consumers"), leave
+  `assumes.single_consumer` out, and declare in `outside_model` that the work can be
+  left half done (affects LIV-03).
 - A failed attempt that undoes what it did (a compensation): Keel has no compensation.
-  Report what it undoes, what it cannot (an effect whose identity the sender never
+  Declare it in `outside_model` with the properties it touches. Report what it undoes, what it cannot (an effect whose identity the sender never
   received), and what is left when the compensation itself fails, swallows its errors or
   never runs (a crash).
 - A compensation triggered by an error from the final write, which may have committed
   anyway: report that it can undo an effect the database records as done.
 - A relay that gives up and then revokes the decision (releases what the request
-  reserved): model `gives_up`, and say that INV-07, decisions are irrevocable, does not
-  hold in the code even when Keel reports it VERIFIED.
-- A relay that gives up on any error, a permanent one included (a poison row): Keel's
-  `gives_up` needs a broker outage. Say that the code gives up without one.
+  reserved): model `gives_up`, and declare the revocation in `outside_model` (affects
+  INV-07).
+- A relay that gives up on any error, a permanent one included (a poison row): leave
+  `assumes.relay_loses_only_in_outage` out; Keel then gives up without an outage.
 - A relay whose pass stops at the first failing row, or behind other work in the same
-  job: Keel assumes that every step it can take eventually runs (fairness). Report the
-  head-of-line blocking.
+  job: leave `assumes.fair_progress` out, so no liveness property is VERIFIED, and report
+  the head-of-line blocking.
 - Two relay instances that can take the same row (a read without a lock or a conditional
   claim): Keel runs one relay. Report the duplicate send.
 
@@ -260,12 +278,22 @@ message says. Then read:
   another route to the same violation, one that avoids an unknown (a partner's
   acknowledgement, say) or needs fewer faults (no crash at all), describe it in the
   findings.
-- The properties Keel reports VERIFIED: where the code is weaker in a way the model
-  cannot express (a give-up that revokes the decision, a pass that stops at the first
-  failure), a verified property can be false in the code. Say which.
+- The properties Keel reports VERIFIED, each with `depends_on`: the hypotheses asserted,
+  the capabilities and the faults turned off it holds under. Check each against the
+  code; one the code does not guarantee goes back out of `assumes`. `depends_on` lists
+  what *can* matter; `keel_ablate` tells what does: each hypothesis it marks `needed`
+  comes with the trace it excludes, and `joint` lists the traces that need two
+  hypotheses withdrawn together. Look for those traces in the code first.
+- When a verdict could depend on the amounts (a check that refuses below a threshold),
+  set `domain.stock_max` so the stock covers each regime: a replayed debit is refused
+  below twice its amount and applied twice above it.
+- `unknown`: the properties that hold in the model but rest on a hypothesis Keel cannot
+  model, or on a mechanism declared `outside_model`. Report each as unproven, with what
+  would settle it.
 - `unknown_capabilities`: what a CONDITIONAL verdict waits on.
-- `assumptions`: the model's fixed choices, such as "a retried commit is a no-op".
-  Compare each with the code; a gap goes under "Outside the model".
+- `assumptions`: the model's bounds and, for each hypothesis that concerns the design,
+  whether it is asserted or what Keel does without it. Compare each with the code; a gap
+  goes under "Outside the model".
 - `evidence.unsupported`: the claims without evidence. For each, find evidence and cite
   it, or withdraw the claim (a capability back to `unknown`; a design element you cannot
   confirm becomes a question for step 6). Verify again after each change.
@@ -276,7 +304,8 @@ Call `keel_unknowns` with the facts you could not settle: `design.dedup` when th
 consumer's deduplication is unclear, `design.acks_failures` when nothing shows whether
 it acknowledges a delivery whose handler failed (a consumer outside the code, typically),
 `failures.<name>` for each fault that depends on something outside the code (whether
-clients retry, say), `capability.<name>` for the capabilities left unknown that the
+clients retry, say), `assumes.<name>` for each hypothesis nothing settles,
+`capability.<name>` for the capabilities left unknown that the
 design or a likely repair needs (Keel adds those the design needs). Its `decision` tree
 orders the questions to ask, with the verdict each answer leads to; `decisive` lists the
 facts that can change the verdict, and `not_worth_asking` those that never do. A fact the

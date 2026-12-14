@@ -120,11 +120,9 @@ fn agreement_labels_follow_from_the_verdicts() {
 fn reports_state_the_assumptions_validation_exposed() {
     let p = scenario("db-first").unwrap();
     let r = verify(&p, &catalog::get("outbox").unwrap());
-    assert!(
-        r.assumptions
-            .iter()
-            .any(|a| a.starts_with("Consumer dedup records are never removed"))
-    );
+    assert!(r.assumptions.iter().any(|a| a.starts_with(
+        "Assumed (assumes.consumer_dedup_kept): Consumer dedup records are never removed"
+    )));
     let j = scenario("journal").unwrap();
     let r = verify(&j, &catalog::get("event-sourcing-journal").unwrap());
     assert!(
@@ -208,10 +206,27 @@ fn blind_scores_cover_every_prediction() {
 
 /// CAP's blind predictions (`validation/blind/cap/`): Keel still finds INV-03 for the two
 /// designs whose relay does not wait for the broker, and not for v8.3.2's, which waits.
+/// The predictions were registered when every hypothesis was implicit: they are
+/// reproduced with every hypothesis asserted.
 #[test]
 fn blind_cap_predictions_reproduce() {
-    let problem: Problem =
+    let worst: Problem =
         serde_json::from_str(include_str!("../validation/blind/cap/cap.problem.json")).unwrap();
+    let mut problem = worst.clone();
+    problem.assumes = keel::hypotheses::Hypothesis::ALL.into_iter().collect();
+    // In the worst case, v8.3.2 loses events too: nothing in the model establishes that
+    // a failing write fails CAP's whole transaction (`commit_errors_propagate`).
+    let v832: Protocol = serde_json::from_str(include_str!(
+        "../validation/blind/cap/cap-8.3.2-publish-confirms.design.json"
+    ))
+    .unwrap();
+    let r = verify(&worst, &v832);
+    assert!(
+        r.properties
+            .iter()
+            .any(|p| p.verdict == Verdict::Rejected
+                && serde_json::to_value(p.id).unwrap() == "INV-03")
+    );
     for (name, design, loses) in [
         (
             "cap-default",

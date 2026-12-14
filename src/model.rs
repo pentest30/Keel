@@ -10,7 +10,14 @@
 //! variants of the primitives (a commit that swallows errors, a relay that gives up or
 //! does not wait for confirmation, a consumer that acknowledges failures) lose work only
 //! through those same failures.
+//!
+//! Every exclusion a primitive makes is a named hypothesis (`hypotheses.rs`). Without
+//! it the model takes the worst case: a replayed commit commits again, a commit or a send
+//! can succeed while the handler sees a failure, a relay can mark a row it did not send,
+//! a weaker relay can lose a row without an outage, a consumer can drop a failed
+//! delivery, dedup records and append windows can lapse.
 
+use crate::hypotheses::Hypothesis as H;
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Authority, Problem};
 
@@ -85,6 +92,9 @@ pub struct Durable {
     pub dup_entry: bool,
     /// The commit marker a cleaning resolver uses as evidence has been deleted.
     pub marker_deleted: bool,
+    /// Times the decision's database transaction committed or its effect was projected;
+    /// more than one is a double effect (INV-13).
+    pub db_applied: u8,
     /// Cleaning resolver's progress on the staged event: 0 = to check, 1 = published,
     /// 2 = marker deleted, acknowledgement pending.
     pub stage_phase: u8,
@@ -273,6 +283,9 @@ impl State {
             }
             if d.marker_deleted {
                 f.push("marker-deleted".into());
+            }
+            if d.db_applied > 1 {
+                f.push(format!("DB-APPLIED×{}", count(d.db_applied)));
             }
             match d.stage_phase {
                 1 => f.push("resolver:published".into()),
@@ -467,7 +480,7 @@ pub fn successors_of(
     for e in (0..s.durable.len()).filter(|&e| on(e)) {
         consumer(p, proto, s, e, &mut out);
         let d = s.durable[e];
-        if p.failures.append_dedup_window
+        if p.append_window()
             && (d.log || d.journal)
             && !d.window_lapsed
             && s.volatile[e].status != HandlerStatus::Completed
@@ -480,7 +493,7 @@ pub fn successors_of(
                 next: t,
             });
         }
-        if p.failures.dedup_expiry && s.durable[e].dedup {
+        if p.dedup_expires() && s.durable[e].dedup {
             let mut t = s.clone();
             t.durable[e].dedup = false;
             out.push(Transition {
@@ -512,8 +525,7 @@ fn mark_last_applied(p: &Problem, dedup: Dedup, before: &State, next: &mut State
         if !next.durable[e].just_published {
             continue;
         }
-        let applies =
-            dedup == Dedup::None || before.durable[e].published == 0 || p.failures.dedup_expiry;
+        let applies = dedup == Dedup::None || before.durable[e].published == 0 || p.dedup_expires();
         if !applies {
             continue;
         }
@@ -614,7 +626,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     true,
                     t,
                 );
-            } else if d.db_txn {
+            } else if d.db_txn && p.assumes(H::CommitReplayIsNoop) {
                 let mut t = s.clone();
                 advance(&mut t, e, len);
                 emit(
@@ -623,12 +635,17 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     t,
                 );
             } else {
+                // Without `commit_replay_is_noop`, a replay commits again: the check runs
+                // against what the first commit already took, and the writes are made a
+                // second time (an outbox row already sent is pending again).
+                let replay = if d.db_txn { "DB_COMMIT replayed: " } else { "" };
+                let swallows_errors = swallows_errors || !p.assumes(H::CommitErrorsPropagate);
                 if check && avail < q {
                     let mut t = s.clone();
                     finish(&mut t, e, HandlerStatus::Rejected);
                     emit(
                         format!(
-                            "DB_COMMIT rejected by in-transaction check (available={avail} < {q})"
+                            "{replay}DB_COMMIT rejected by in-transaction check (available={avail} < {q})"
                         ),
                         true,
                         t,
@@ -650,6 +667,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                             done.push("A");
                         }
                         t.durable[e].db_txn = true;
+                        t.durable[e].db_applied = inc(t.durable[e].db_applied);
                         for (i, (_, name, write)) in writes.iter().enumerate() {
                             if kept & (1 << i) != 0 {
                                 write(&mut t.durable[e]);
@@ -663,7 +681,18 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     };
                     let all: usize = (1 << writes.len()) - 1;
                     let (t, done, _) = commit(all);
-                    emit(format!("DB_COMMIT commits [{done}]"), true, t);
+                    emit(format!("{replay}DB_COMMIT commits [{done}]"), true, t);
+                    if !p.assumes(H::CommitOutcomeKnown) {
+                        let (mut t, done, _) = commit(all);
+                        finish(&mut t, e, HandlerStatus::Failed);
+                        emit(
+                            format!(
+                                "{replay}DB_COMMIT commits [{done}], but the handler sees a failure (response lost)"
+                            ),
+                            false,
+                            t,
+                        );
+                    }
                     if swallows_errors && p.failures.db_rollback {
                         // A write fails and the handler goes on: the transaction commits
                         // the writes made before it. Their order is not modeled, so any
@@ -677,7 +706,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                             };
                             emit(
                                 format!(
-                                    "DB_COMMIT: a write fails, the error is swallowed and the transaction commits {done} without [{lost}]"
+                                    "{replay}DB_COMMIT: a write fails, the error is swallowed and the transaction commits {done} without [{lost}]"
                                 ),
                                 false,
                                 t,
@@ -730,7 +759,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     ""
                 };
                 emit(format!("APPEND accepted [{a}P, log entry]"), true, t);
-                if p.failures.append_dedup_window {
+                if p.append_window() || !p.assumes(H::SendOutcomeKnown) {
                     finish(&mut lost, e, HandlerStatus::Failed);
                     emit(
                         format!("APPEND accepted [{a}P, log entry], response to client lost"),
@@ -783,7 +812,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     true,
                     t,
                 );
-                if p.failures.append_dedup_window {
+                if p.append_window() || !p.assumes(H::SendOutcomeKnown) {
                     finish(&mut lost, e, HandlerStatus::Failed);
                     emit(
                         format!(
@@ -805,6 +834,16 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
             t.durable[e].publish();
             advance(&mut t, e, len);
             emit("PUBLISH accepted [P]".into(), true, t);
+            if !p.assumes(H::SendOutcomeKnown) {
+                let mut t = s.clone();
+                t.durable[e].publish();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit(
+                    "PUBLISH accepted [P], but the handler sees a failure (response lost)".into(),
+                    false,
+                    t,
+                );
+            }
             if broker_down {
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
@@ -888,6 +927,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
             let behind =
                 w.is_positional() && s.earlier_unconfirmed(p, e, |d| d.outbox != Row::Pending);
             if d.outbox == Row::Pending && !(behind && d.p()) {
+                let mut ranged = Vec::new();
                 if behind {
                     // The recorded position cannot move past an unconfirmed earlier row:
                     // this row is re-sent with it when the relay replays.
@@ -906,10 +946,34 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                             d.outbox = Row::Sent;
                         },
                     );
+                    // Without `relay_marks_only_sent_rows`, marking this row sent may
+                    // mark another pending row too (a range, a batch, a watermark that a
+                    // late commit fell behind), though that row was never sent.
+                    if !p.assumes(H::RelayMarksOnlySentRows) {
+                        for f in (0..s.durable.len()).filter(|&f| f != e) {
+                            if s.durable[f].outbox != Row::Pending {
+                                continue;
+                            }
+                            let mut t = s.clone();
+                            t.durable[e].publish();
+                            t.durable[e].outbox = Row::Sent;
+                            t.durable[f].outbox = Row::Sent;
+                            ranged.push(Transition {
+                                label: format!(
+                                    "{name}: RELAY outbox row -> broker, ACK received [P]; the range it marks sent also covers {}'s row, never sent",
+                                    op_name(f)
+                                ),
+                                fair: false,
+                                next: t,
+                            });
+                        }
+                    }
                 }
                 // The weaker relays lose the row while the broker is down: one marks it
-                // sent though the broker dropped it, the other stops retrying it.
-                if p.failures.broker_unavailable && !behind {
+                // sent though the broker dropped it, the other stops retrying it. Without
+                // `relay_loses_only_in_outage`, they may lose it without an outage.
+                let loses = p.failures.broker_unavailable || !p.assumes(H::RelayLosesOnlyInOutage);
+                if loses && !behind {
                     if unconfirmed {
                         emit(
                             "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent"
@@ -935,6 +999,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     "RELAY outbox row -> broker, relay crashes before marking it (row stays pending)",
                     &|d| d.publish(),
                 ));
+                out.extend(ranged);
             }
         }
         Worker::OutboxCleanup { require_sent } => {
@@ -958,6 +1023,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     true,
                     &|d| {
                         d.db_effect = true;
+                        d.db_applied = inc(d.db_applied);
                     },
                 );
             }
@@ -1113,7 +1179,10 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                 emit(
                     "PROJECT journal entry -> database [D] + checkpoint".into(),
                     true,
-                    &|d| d.db_effect = true,
+                    &|d| {
+                        d.db_effect = true;
+                        d.db_applied = inc(d.db_applied);
+                    },
                 );
             }
         }
@@ -1172,7 +1241,9 @@ fn consumer(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tr
     };
     // A handler that fails rolls its effect back. A consumer that acknowledges the failed
     // delivery anyway drops the copy; otherwise the copy is delivered again later.
-    let drops = proto.acks_failures && p.failures.db_rollback;
+    // Without `consumer_redelivers_failures`, any consumer may do so.
+    let acks_failures = proto.acks_failures || !p.assumes(H::ConsumerRedeliversFailures);
+    let drops = acks_failures && p.failures.db_rollback;
     match proto.dedup {
         Dedup::None => {
             emit("CONSUME: business effect + ACK [N+1]", true, &|d| {

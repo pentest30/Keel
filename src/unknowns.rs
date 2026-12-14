@@ -11,9 +11,11 @@
 //! Capabilities the problem declares unknown are included automatically when the design
 //! needs them under some answer. Every combination is verified, at most
 //! [`MAX_COMBINATIONS`] of them; the tree only splits on verdicts (VERIFIED, REJECTED,
-//! CONDITIONAL, INCONCLUSIVE) and lists the reasons of each leaf.
+//! CONDITIONAL, INCONCLUSIVE, UNKNOWN) and lists the reasons of each leaf. A hypothesis
+//! (`assumes.<name>`) can be asked too: "does not hold" is the worst case.
 
 use crate::ENGINE_VERSION;
+use crate::hypotheses::Hypothesis;
 use crate::protocol::{Dedup, Protocol};
 use crate::spec::{Capability, Problem, Tri};
 use crate::verify::{CandidateReport, Verdict, short_reasons, verify};
@@ -39,6 +41,8 @@ pub enum Fact {
     MaxCrashes,
     Dedup,
     AcksFailures,
+    /// Does a hypothesis hold? "does not hold" is the worst case.
+    Assumes(Hypothesis),
 }
 
 const FAILURES: [(&str, Fact, &str); 7] = [
@@ -108,14 +112,19 @@ impl Fact {
                 .map(|(_, f, _)| *f)
                 .ok_or_else(|| format!("unknown failure '{name}'"));
         }
+        if let Some(name) = s.strip_prefix("assumes.") {
+            return Hypothesis::parse(name)
+                .map(Fact::Assumes)
+                .ok_or_else(|| format!("unknown hypothesis '{name}'"));
+        }
         if let Some(name) = s.strip_prefix("capability.") {
             return serde_json::from_value::<Capability>(serde_json::Value::String(name.into()))
                 .map(Fact::Capability)
                 .map_err(|_| format!("unknown capability '{name}'"));
         }
         Err(format!(
-            "unknown fact '{s}': use design.dedup, design.acks_failures, failures.<name> \
-             or capability.<name>"
+            "unknown fact '{s}': use design.dedup, design.acks_failures, failures.<name>, \
+             capability.<name> or assumes.<name>"
         ))
     }
 
@@ -125,6 +134,7 @@ impl Fact {
             Fact::AcksFailures => "design.acks_failures".into(),
             Fact::MaxCrashes => "failures.max_crashes".into(),
             Fact::Capability(c) => format!("capability.{}", capability_name(c)),
+            Fact::Assumes(h) => format!("assumes.{}", h.key()),
             f => format!(
                 "failures.{}",
                 FAILURES
@@ -150,6 +160,7 @@ impl Fact {
                 crash_bound(p)
             ),
             Fact::Capability(c) => format!("is {} available?", c.label()),
+            Fact::Assumes(h) => format!("does this hold? {}", h.statement()),
             f => FAILURES
                 .iter()
                 .find(|(_, x, _)| *x == f)
@@ -160,6 +171,7 @@ impl Fact {
     fn answers(self) -> Vec<String> {
         match self {
             Fact::Capability(_) => vec!["available".into(), "unavailable".into()],
+            Fact::Assumes(_) => vec!["holds".into(), "does not hold".into()],
             _ => vec!["no".into(), "yes".into()],
         }
     }
@@ -183,6 +195,13 @@ impl Fact {
             Fact::MaxCrashes => f.max_crashes = if yes { bound } else { 0 },
             Fact::Dedup => d.dedup = if yes { Dedup::Atomic } else { Dedup::None },
             Fact::AcksFailures => d.acks_failures = yes,
+            Fact::Assumes(h) => {
+                if yes {
+                    p.assumes.remove(&h);
+                } else {
+                    p.assumes.insert(h);
+                }
+            }
         }
     }
 }
@@ -193,6 +212,7 @@ pub fn all_facts() -> Vec<Fact> {
     let mut out = vec![Fact::Dedup, Fact::AcksFailures, Fact::MaxCrashes];
     out.extend(FAILURES.iter().map(|(_, f, _)| *f));
     out.extend(Capability::ALL.into_iter().map(Fact::Capability));
+    out.extend(Hypothesis::ALL.into_iter().map(Fact::Assumes));
     out
 }
 
@@ -567,7 +587,7 @@ pub fn render_text(r: &UnknownsReport) -> String {
     let count = |v: Verdict| r.combinations.iter().filter(|c| c.verdict == v).count();
     let _ = writeln!(
         out,
-        "\nOutcome : {} ({} verified, {} rejected, {} conditional, {} inconclusive)",
+        "\nOutcome : {} ({} verified, {} rejected, {} conditional, {} inconclusive, {} unknown)",
         match r.outcome {
             UnknownsOutcome::AlwaysVerified => "verified whatever the answers",
             UnknownsOutcome::DependsOnAnswers => "the answers decide",
@@ -576,7 +596,8 @@ pub fn render_text(r: &UnknownsReport) -> String {
         count(Verdict::Verified),
         count(Verdict::Rejected),
         count(Verdict::Conditional),
-        count(Verdict::Inconclusive)
+        count(Verdict::Inconclusive),
+        count(Verdict::Unknown)
     );
     out
 }

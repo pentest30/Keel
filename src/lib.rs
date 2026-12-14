@@ -2,6 +2,7 @@
 //!
 //! The core has no dependency on UI, HTTP or persistence.
 
+pub mod ablation;
 pub mod bundle;
 pub mod catalog;
 pub mod compare;
@@ -9,6 +10,7 @@ pub mod control;
 pub mod engine;
 pub mod evidence;
 pub mod explore;
+pub mod hypotheses;
 pub mod liveness;
 pub mod mcp;
 pub mod migrate;

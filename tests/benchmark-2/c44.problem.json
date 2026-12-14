@@ -1,0 +1,67 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "4.4 log partition projected into the database",
+ "allowed_authorities": [
+  "broker"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "atomic_deduplication": "unknown",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true
+ },
+ "requirements": {
+  "db_first_visibility": false,
+  "at_most_once_effect": false,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": false,
+  "per_key_order": false
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md",
+    "line": 81,
+    "quote": "in one database transaction it:",
+    "note": "result insert and offset update commit together",
+    "end_line": 85
+   }
+  ],
+  "requirements.db_first_visibility": [
+   {
+    "source": "cases.md",
+    "line": 81,
+    "quote": "A processor reads one partition of a log.",
+    "note": "the log is first; the database follows"
+   }
+  ],
+  "requirements.eventual_consumer_effect": [
+   {
+    "source": "cases.md",
+    "line": 94,
+    "quote": "each record's result is in the database exactly once, eventually.",
+    "note": "no downstream consumer in scope: R1 is about the database (materialization)",
+    "end_line": 95
+   }
+  ]
+ }
+}

@@ -1,0 +1,80 @@
+{
+ "id": "c34-current",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "stage"
+  },
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": false,
+   "history": false
+  },
+  {
+   "primitive": "release"
+  }
+ ],
+ "workers": [
+  {
+   "worker": "resolver",
+   "fence": false,
+   "ordered": false
+  }
+ ],
+ "dedup": "atomic",
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 94,
+    "note": "the order is decided by the DB commit",
+    "quote": "Commit the database transaction (order and stock)."
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 93,
+    "note": "event held invisible in an open broker transaction",
+    "quote": "Open a broker transaction and publish `OrderPlaced` into it."
+   }
+  ],
+  "design.steps[1]": [
+   {
+    "source": "cases.md",
+    "line": 94,
+    "note": "stock checked and decremented in the transaction",
+    "quote": "Commit the database transaction (order and stock)."
+   }
+  ],
+  "design.steps[2]": [
+   {
+    "source": "cases.md",
+    "line": 95,
+    "note": "release; aborted if step 2 fails",
+    "end_line": 97,
+    "quote": "Commit the broker transaction."
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 99,
+    "note": "recovery discards staged events without looking for commit evidence in the database",
+    "end_line": 100,
+    "quote": "it aborts every broker transaction that is still open for its producer id"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 102,
+    "note": "atomic dedup",
+    "end_line": 103,
+    "quote": "deduplicates by operation id atomically with its effect"
+   }
+  ]
+ }
+}

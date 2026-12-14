@@ -329,6 +329,7 @@ impl Diff {
             } else {
                 self.from.acks_failures
             },
+            outside_model: self.from.outside_model.clone(),
             description: String::new(),
             evidence: Default::default(),
         }
@@ -497,8 +498,13 @@ pub fn repair_ctl(
         .into_iter()
         .filter(|a| p.allowed_authorities.contains(a))
         .collect();
-    let en = enumerate(&space, &authorities, true);
+    let mut en = enumerate(&space, &authorities, true);
     report.search_truncated = en.truncated;
+    // A mechanism outside the model belongs to the system, not to the design: no edit
+    // removes it, so every candidate is checked with it.
+    for cand in &mut en.candidates {
+        cand.outside_model = current.outside_model.clone();
+    }
     let results: Vec<(CandidateReport, Option<u64>)> = verify_parallel_ctl(p, &en.candidates, ctl)
         .into_iter()
         .collect::<Option<_>>()?;

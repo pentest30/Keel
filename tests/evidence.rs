@@ -102,17 +102,23 @@ fn a_problem_claims_declared_capabilities_and_faults_turned_off() {
     let run = keel::run(&problem, &[catalog::get("outbox").unwrap()]);
     let e = run.candidates[0].evidence.as_ref().unwrap();
     assert_eq!(facts(&e.supported), ["capability.atomic_local_transaction"]);
-    assert_eq!(
-        facts(&e.unsupported),
-        [
-            "capability.durable_broker_log",
-            "capability.conditional_append",
-            "capability.committed_change_history",
-            "capability.atomic_deduplication",
-            "failures.max_crashes",
-            "failures.lost_acks",
-        ]
+    // Every hypothesis the catalog problem asserts is a claim too.
+    let mut expected: Vec<String> = [
+        "capability.durable_broker_log",
+        "capability.conditional_append",
+        "capability.committed_change_history",
+        "capability.atomic_deduplication",
+        "failures.max_crashes",
+        "failures.lost_acks",
+    ]
+    .map(String::from)
+    .to_vec();
+    expected.extend(
+        keel::hypotheses::Hypothesis::ALL
+            .iter()
+            .map(|h| format!("assumes.{}", h.key())),
     );
+    assert_eq!(facts(&e.unsupported), expected);
     assert_eq!(e.unsupported[4].value, "0");
     assert_eq!(e.unsupported[5].value, "false");
 }

@@ -1,0 +1,68 @@
+{
+ "id": "c32-current",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "dedup": "atomic",
+ "acks_failures": true,
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 48,
+    "note": "database commit point",
+    "end_line": 49,
+    "quote": "the business change and the outbox row commit together"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 48,
+    "note": "correct transactional outbox",
+    "end_line": 49,
+    "quote": "the business change and the outbox row commit together"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 49,
+    "note": "confirmed relay, never gives up",
+    "end_line": 50,
+    "quote": "marks a row sent only after the broker's durable confirmation, retrying without limit"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 53,
+    "note": "copies are discarded by the unique processed(op_id) record; NOT atomic with the effect (separate transaction 2): modeled as atomic for duplicate discarding, and the loss expressed with acks_failures",
+    "end_line": 55,
+    "quote": "INSERT INTO processed(op_id)"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 53,
+    "note": "the duplicate marker commits before the effect: if transaction 2 fails or the consumer crashes, every redelivery is acknowledged as a duplicate without the effect, i.e. a failed handler's delivery is effectively acknowledged",
+    "end_line": 57,
+    "quote": "Transaction 2: apply the effect (update the customer's invoice) and commit."
+   }
+  ]
+ }
+}

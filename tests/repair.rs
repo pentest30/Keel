@@ -21,6 +21,7 @@ fn design(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Protocol {
         workers,
         dedup,
         acks_failures: false,
+        outside_model: Vec::new(),
         description: String::new(),
         evidence: Default::default(),
     }
@@ -65,6 +66,11 @@ fn scheduled_jobs_problem() -> Problem {
           "limits": { "max_states": 500000 }
         }"#,
     )
+    .map(|mut p: Problem| {
+        // Written when every hypothesis was implicit: they are stated here.
+        p.assumes = keel::hypotheses::Hypothesis::ALL.into_iter().collect();
+        p
+    })
     .expect("valid problem")
 }
 
@@ -200,4 +206,26 @@ fn scheduled_jobs_need_one_change_where_synthesis_proposes_two() {
     // The minimal synthesized design is smaller but farther from the running code.
     let minimal = &synthesize(&p).minimal_conditional[0].report.protocol;
     assert_eq!(edits(&current, minimal).len(), 2);
+}
+
+/// A mechanism outside the model belongs to the system: a repair cannot drop it, so no
+/// candidate comes back VERIFIED at distance zero for a design that is UNKNOWN.
+#[test]
+fn a_repair_keeps_the_mechanisms_outside_the_model() {
+    let mut current = proto("outbox");
+    current.outside_model.push(keel::hypotheses::OutsideModel {
+        mechanism: "the consumer claims messages with a lease that can expire".into(),
+        affects: vec![keel::verify::PropId::Inv04],
+    });
+    let p = catalog::db_first_problem();
+    assert_eq!(keel::verify::verify(&p, &current).verdict, Verdict::Unknown);
+    let r = repair(&p, &current, 0);
+    assert!(
+        r.verified.iter().all(|x| x.distance > 0),
+        "{:?}",
+        r.verified.iter().map(|x| x.distance).collect::<Vec<_>>()
+    );
+    for x in r.verified.iter().chain(&r.conditional) {
+        assert_eq!(x.report.protocol.outside_model, current.outside_model);
+    }
 }

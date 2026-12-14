@@ -791,7 +791,7 @@ function candidateTable(detailBox) {
   card.append(h("h2", {}, "All candidates"),
     h("div", { class: "row" },
       h("select", { "aria-label": "verdict filter", onchange: e => { f.verdict = e.target.value; f.offset = 0; load(); } },
-        ["", "VERIFIED", "CONDITIONAL", "INCONCLUSIVE", "REJECTED"].map(v => h("option", { value: v, selected: f.verdict === v }, v || "all verdicts"))),
+        ["", "VERIFIED", "CONDITIONAL", "INCONCLUSIVE", "UNKNOWN", "REJECTED"].map(v => h("option", { value: v, selected: f.verdict === v }, v || "all verdicts"))),
       h("input", { type: "search", placeholder: "filter by id, property, pattern…", value: f.q, "aria-label": "filter candidates",
         oninput: e => { clearTimeout(timer); timer = setTimeout(() => { f.q = e.target.value; f.offset = 0; load(); }, 250); } }),
       status, h("span", { class: "spacer" }), pager),
