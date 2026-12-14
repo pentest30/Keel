@@ -28,13 +28,16 @@ tracked, so `BasicPublishAsync` does not await them. Before that commit, `SendAs
 
 ## Run
 
+From this folder (`validation/blind/cap/repro`). `Repro.csproj` is CAP 10.1.0 and the raw
+RabbitMQ.Client control; `cap-8.3.2/Repro832.csproj` is CAP 8.3.2.
+
 ```bash
 docker run -d --name rmq -p 5672:5672 rabbitmq:4-management
 docker run -d --name pg -e POSTGRES_PASSWORD=pw -p 5432:5432 postgres:16
 docker exec pg psql -U postgres -c "CREATE DATABASE cap832"
-dotnet build -c Release cap-repro && dotnet build -c Release cap-repro-832
-R=cap-repro/bin/Release/net9.0/Repro.dll
+dotnet build -c Release Repro.csproj && dotnet build -c Release cap-8.3.2/Repro832.csproj
+R=bin/Release/net9.0/Repro.dll
 dotnet $R setup && dotnet $R raw true && dotnet $R raw false
 dotnet $R setup && dotnet $R cap true
-dotnet $R setup && dotnet cap-repro-832/bin/Release/net9.0/Repro832.dll true
+dotnet $R setup && dotnet cap-8.3.2/bin/Release/net9.0/Repro832.dll true
 ```

@@ -5,6 +5,8 @@
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- cap-8.3.2/ is a separate project: keep its sources out of this one. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);cap-8.3.2/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
