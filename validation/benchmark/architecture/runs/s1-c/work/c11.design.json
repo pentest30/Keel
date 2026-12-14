@@ -1,0 +1,74 @@
+{
+ "id": "c11",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": false,
+   "history": false
+  },
+  {
+   "primitive": "publish"
+  }
+ ],
+ "workers": [],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 27,
+    "end_line": 28,
+    "quote": "In one database transaction it checks stock, writes the order and decrements the stock",
+    "note": "the decision is committed in the database"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 27,
+    "end_line": 28,
+    "quote": "checks stock, writes the order and decrements the stock, then commits",
+    "note": "stock check and effect in one transaction, no outbox row"
+   }
+  ],
+  "design.steps[1]": [
+   {
+    "source": "cases.md",
+    "line": 29,
+    "end_line": 30,
+    "quote": "Right after the commit, still in the request, it publishes `OrderPlaced`",
+    "note": "direct publish after the commit, no durable record of the send"
+   }
+  ],
+  "design.workers": [
+   {
+    "source": "cases.md",
+    "line": 33,
+    "end_line": 34,
+    "quote": "returns success without doing anything else",
+    "note": "no job and no retry path ever publishes a missing event; nothing else is described"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 34,
+    "end_line": 36,
+    "quote": "records the operation id and applies its effect in one local transaction",
+    "note": "atomic dedup by operation id"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 34,
+    "end_line": 36,
+    "quote": "ignores an id it has already recorded",
+    "note": "nothing says the consumer acknowledges failed deliveries; the case says no bug (line 4)"
+   }
+  ]
+ }
+}

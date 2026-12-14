@@ -1,0 +1,76 @@
+{
+  "counts": {
+    "combinations": 8,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 4,
+    "verified": 4
+  },
+  "decision": {
+    "answers": {
+      "no": {
+        "combinations": 4,
+        "reasons": [],
+        "verdict": "VERIFIED"
+      },
+      "yes": {
+        "combinations": 4,
+        "reasons": [
+          "INV-03",
+          "LIV-01",
+          "LIV-03"
+        ],
+        "verdict": "REJECTED"
+      }
+    },
+    "ask": "A. can the broker be unavailable for a while (to the request path, or to a relay)?",
+    "fact": "failures.broker_unavailable"
+  },
+  "decisive": [
+    "failures.broker_unavailable"
+  ],
+  "design": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox, unconfirmed), EXPIRE(outbox, after ACK) | dedup=Atomic",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.max_crashes",
+    "failures.lost_acks"
+  ],
+  "outcome": "depends_on_answers",
+  "problem": "1.2 outbox fast relay",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.broker_unavailable",
+      "flips": 4,
+      "letter": "A",
+      "question": "can the broker be unavailable for a while (to the request path, or to a relay)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.max_crashes",
+      "flips": 0,
+      "letter": "B",
+      "question": "can the application, a relay or a consumer crash during a run (up to 1 time(s))?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 0,
+      "letter": "C",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    }
+  ],
+  "summary": "the answers decide: 1 of 3 unknown(s) change the verdict (failures.broker_unavailable); not worth asking: failures.max_crashes, failures.lost_acks"
+}

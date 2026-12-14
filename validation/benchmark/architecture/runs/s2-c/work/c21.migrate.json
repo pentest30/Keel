@@ -1,0 +1,131 @@
+{
+  "changes": [
+    {
+      "change": 1,
+      "description": "request path: step 1 DB_COMMIT[effect] -> DB_COMMIT[effect+outbox]",
+      "edit": {
+        "change": "replace_step",
+        "from": "DB_COMMIT[effect]",
+        "position": 1,
+        "to": "DB_COMMIT[effect+outbox]"
+      }
+    },
+    {
+      "change": 2,
+      "description": "request path: remove step 2 PUBLISH(direct)",
+      "edit": {
+        "change": "remove_step",
+        "position": 2,
+        "step": "PUBLISH(direct)"
+      }
+    },
+    {
+      "change": 3,
+      "description": "background: add RELAY(outbox)",
+      "edit": {
+        "change": "add_worker",
+        "worker": "RELAY(outbox)"
+      }
+    },
+    {
+      "change": 4,
+      "description": "background: add EXPIRE(outbox, after ACK)",
+      "edit": {
+        "change": "add_worker",
+        "worker": "EXPIRE(outbox, after ACK)"
+      }
+    }
+  ],
+  "designs_verified": 16,
+  "engine_version": "keel-core/0.2.0 model/2",
+  "order": [
+    1,
+    3,
+    4,
+    2
+  ],
+  "outcome": "safe_order",
+  "problem": "Case 2.1: charge each OrderPlaced exactly once at a provider without idempotency [R2 relaxed]",
+  "regressions": 0,
+  "scope": "each intermediate design is verified on its own, as if deployed on an empty system; records still pending at a switch (e.g. outbox rows when their relay is removed) are not modeled.",
+  "start": {
+    "applied": [],
+    "broken": [
+      "INV-03",
+      "LIV-01",
+      "LIV-03"
+    ],
+    "signature": "authority=database | DB_COMMIT[effect] -> PUBLISH(direct) | dedup=None",
+    "unknown": [],
+    "verdict": "REJECTED"
+  },
+  "steps": [
+    {
+      "breaks": [],
+      "broken": [
+        "LIV-01",
+        "LIV-03"
+      ],
+      "change": 1,
+      "description": "request path: step 1 DB_COMMIT[effect] -> DB_COMMIT[effect+outbox]",
+      "evidence": null,
+      "fixes": [
+        "INV-03"
+      ],
+      "signature": "authority=database | DB_COMMIT[effect+outbox] -> PUBLISH(direct) | dedup=None",
+      "unknown": [],
+      "verdict": "REJECTED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 3,
+      "description": "background: add RELAY(outbox)",
+      "evidence": null,
+      "fixes": [
+        "LIV-01",
+        "LIV-03"
+      ],
+      "signature": "authority=database | DB_COMMIT[effect+outbox] -> PUBLISH(direct) | workers: RELAY(outbox) | dedup=None",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 4,
+      "description": "background: add EXPIRE(outbox, after ACK)",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | DB_COMMIT[effect+outbox] -> PUBLISH(direct) | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=None",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 2,
+      "description": "request path: remove step 2 PUBLISH(direct)",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=None",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    }
+  ],
+  "summary": "safe order: 1, 3, 4, 2 (no step breaks what held before it); target VERIFIED (model scope)",
+  "target": {
+    "applied": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "broken": [],
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=None",
+    "unknown": [],
+    "verdict": "VERIFIED"
+  },
+  "target_source": "given with target",
+  "unsafe_first": []
+}

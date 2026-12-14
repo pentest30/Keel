@@ -1,0 +1,84 @@
+{
+  "counts": {
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 124,
+    "verified": 0
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "minimal_conditional": [],
+  "minimal_verified": [],
+  "outcome": "no_valid_solution",
+  "problem": "1.3 short-lived inbox",
+  "rejections": [
+    {
+      "count": 16,
+      "example": "db:C.e|-|nodedup",
+      "example_detail": "op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+      "example_signature": "authority=database | DB_COMMIT[effect] | dedup=None",
+      "property": "INV-03",
+      "title": "Recoverable publication gap"
+    },
+    {
+      "count": 48,
+      "example": "db:C.eo|orelay|nodedup",
+      "example_detail": "op1: consumer applied the business effect more than once",
+      "example_signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=None",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect"
+    },
+    {
+      "count": 60,
+      "example": "db:C.o|orelay|nodedup",
+      "example_detail": "op1: authorized, not materialized and nothing durable left to project from",
+      "example_signature": "authority=database | DB_COMMIT[outbox] | workers: RELAY(outbox) | dedup=None",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap"
+    }
+  ],
+  "relaxations": [
+    {
+      "example": "db:C.eo|orelay|nodedup",
+      "label": "Transactional Outbox",
+      "relax": [
+        "drop INV-04 At-most-once consumer business effect"
+      ]
+    },
+    {
+      "example": "jr:J|jproj|nodedup",
+      "label": "Event sourcing + projection/publication",
+      "relax": [
+        "allow authority 'independent journal'",
+        "drop LIV-01 Eventual visible publication",
+        "drop LIV-03 Eventual consumer business effect"
+      ]
+    },
+    {
+      "example": "db:C.e|-|nodedup",
+      "label": "unclassified composition",
+      "relax": [
+        "drop INV-03 Recoverable publication gap",
+        "drop LIV-01 Eventual visible publication",
+        "drop LIV-03 Eventual consumer business effect"
+      ]
+    }
+  ],
+  "relaxations_bounded": false,
+  "search": {
+    "authorities": [
+      "database"
+    ],
+    "behavioural_duplicates": 0,
+    "cancelled": false,
+    "combinations_considered": 3628800,
+    "combinations_pruned": 3628676,
+    "distinct_models": 124,
+    "max_steps": 1,
+    "sequences_considered": 24,
+    "sequences_pruned": 10,
+    "step_variants": 24,
+    "truncated": false,
+    "verified_models": 124
+  },
+  "summary": "No valid solution. Minimal relaxations that would admit a design: [drop INV-04 At-most-once consumer business effect] or [allow authority 'independent journal' AND drop LIV-01 Eventual visible publication AND drop LIV-03 Eventual consumer business effect] or [drop INV-03 Recoverable publication gap AND drop LIV-01 Eventual visible publication AND drop LIV-03 Eventual consumer business effect]. 124 candidates verified, 124 distinct models: 0 verified, 0 conditional, 0 inconclusive, 124 rejected."
+}

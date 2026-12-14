@@ -1,0 +1,25 @@
+{
+  "conditional_repairs": [],
+  "current": {
+    "id": "c21-outbox",
+    "reasons": [
+      "INV-04"
+    ],
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=None",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "no_repair",
+  "problem": "Case 2.1: charge each OrderPlaced exactly once at a provider without idempotency",
+  "search": {
+    "admissible": 0,
+    "candidates_verified": 465,
+    "current_longer_than_search": false,
+    "max_steps": 2,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-04); no admissible design within max_steps = 2: no repair found",
+  "verified_repairs": []
+}

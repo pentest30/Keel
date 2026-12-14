@@ -1,0 +1,1 @@
+{"problem_file":"c14.problem.json","traces":true,"protocol":{"authority":"database","dedup":"atomic","steps":[{"primitive":"db_commit","check":false,"effect":true,"outbox":true,"history":false}],"workers":[{"worker":"outbox_relay","ordered":true,"gives_up":true}]}}

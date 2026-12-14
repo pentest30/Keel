@@ -1,0 +1,136 @@
+{
+  "counts": {
+    "combinations": 32,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 22,
+    "verified": 10
+  },
+  "decision": {
+    "answers": {
+      "available": {
+        "answers": {
+          "no": {
+            "combinations": 8,
+            "reasons": [],
+            "verdict": "VERIFIED"
+          },
+          "yes": {
+            "answers": {
+              "no": {
+                "answers": {
+                  "no": {
+                    "combinations": 2,
+                    "reasons": [],
+                    "verdict": "VERIFIED"
+                  },
+                  "yes": {
+                    "combinations": 2,
+                    "reasons": [
+                      "INV-04"
+                    ],
+                    "verdict": "REJECTED"
+                  }
+                },
+                "ask": "C. can the application, a relay or a consumer crash during a run (up to 1 time(s))?",
+                "fact": "failures.max_crashes"
+              },
+              "yes": {
+                "combinations": 4,
+                "reasons": [
+                  "INV-04"
+                ],
+                "verdict": "REJECTED"
+              }
+            },
+            "ask": "B. can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?",
+            "fact": "failures.lost_acks"
+          }
+        },
+        "ask": "A. can a dedup record expire while copies of its event can still arrive?",
+        "fact": "failures.dedup_expiry"
+      },
+      "unavailable": {
+        "combinations": 16,
+        "reasons": [
+          "INV-04",
+          "atomic consumer deduplication unavailable"
+        ],
+        "verdict": "REJECTED"
+      }
+    },
+    "ask": "D. is atomic consumer deduplication available?",
+    "fact": "capability.atomic_deduplication"
+  },
+  "decisive": [
+    "failures.dedup_expiry",
+    "failures.lost_acks",
+    "failures.max_crashes",
+    "capability.atomic_deduplication"
+  ],
+  "design": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.broker_unavailable"
+  ],
+  "outcome": "depends_on_answers",
+  "problem": "Case 2.2: leased multi-node outbox relay, consumer dedup window of 10 minutes",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.dedup_expiry",
+      "flips": 6,
+      "letter": "A",
+      "question": "can a dedup record expire while copies of its event can still arrive?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 2,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.max_crashes",
+      "flips": 2,
+      "letter": "C",
+      "question": "can the application, a relay or a consumer crash during a run (up to 1 time(s))?"
+    },
+    {
+      "answers": [
+        "available",
+        "unavailable"
+      ],
+      "automatic": false,
+      "fact": "capability.atomic_deduplication",
+      "flips": 10,
+      "letter": "D",
+      "question": "is atomic consumer deduplication available?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.broker_unavailable",
+      "flips": 0,
+      "letter": "E",
+      "question": "can the broker be unavailable for a while (to the request path, or to a relay)?"
+    }
+  ],
+  "summary": "the answers decide: 4 of 5 unknown(s) change the verdict (failures.dedup_expiry, failures.lost_acks, failures.max_crashes, capability.atomic_deduplication); not worth asking: failures.broker_unavailable"
+}

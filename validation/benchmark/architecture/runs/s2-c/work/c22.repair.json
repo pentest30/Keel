@@ -1,0 +1,25 @@
+{
+  "conditional_repairs": [],
+  "current": {
+    "id": "c22-leased-relay",
+    "reasons": [
+      "INV-04"
+    ],
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "no_repair",
+  "problem": "Case 2.2: leased multi-node outbox relay, consumer dedup window of 10 minutes",
+  "search": {
+    "admissible": 0,
+    "candidates_verified": 124,
+    "current_longer_than_search": false,
+    "max_steps": 1,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-04); no admissible design within max_steps = 1: no repair found",
+  "verified_repairs": []
+}

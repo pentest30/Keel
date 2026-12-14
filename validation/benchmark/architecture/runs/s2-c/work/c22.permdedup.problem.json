@@ -1,0 +1,69 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "Case 2.2: leased multi-node outbox relay, consumer dedup window of 10 minutes [dedup records kept permanently]",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "atomic_deduplication": "yes",
+  "durable_broker_log": "unknown",
+  "conditional_append": "no",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "durable_journal": "unknown"
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": true,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": false
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true,
+  "dedup_expiry": false
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md, Case 2.2",
+    "quote": "Several identical nodes share one outbox table in a relational database.",
+    "note": "a relational database; the rows are 'committed', so the business write and its outbox row are assumed to commit together"
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md, Case 2.2",
+    "quote": "The consumer keeps recorded operation ids for **10 minutes** and ignores repeats within that window.",
+    "note": "assumed: the id record and the effect commit together (the case says to assume no bug); only the retention is limited"
+   }
+  ],
+  "capability.conditional_append": [
+   {
+    "source": "cases.md, Case 2.2",
+    "quote": "The broker has no conditional or idempotent publish across nodes.",
+    "note": "no conditional append and no cross-node idempotent publish"
+   }
+  ],
+  "failures.dedup_expiry": [
+   {
+    "source": "proposed change",
+    "note": "the consumer keeps operation ids (or a per-key high-water mark) for as long as a copy can exist: permanently, or tied to a business row"
+   }
+  ]
+ }
+}

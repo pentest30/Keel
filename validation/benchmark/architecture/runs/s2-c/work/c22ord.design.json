@@ -1,0 +1,25 @@
+{
+ "id": "c22-ordered",
+ "name": "Leased multi-node outbox relay",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": true
+  },
+  {
+   "worker": "outbox_cleanup",
+   "require_sent": true
+  }
+ ],
+ "dedup": "atomic"
+}

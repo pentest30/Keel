@@ -1,0 +1,26 @@
+{
+ "id": "c21-atmostonce",
+ "name": "mark attempted before calling, never retry automatically",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false,
+   "unconfirmed": true
+  },
+  {
+   "worker": "outbox_cleanup",
+   "require_sent": true
+  }
+ ],
+ "dedup": "none"
+}

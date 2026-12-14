@@ -1,0 +1,1 @@
+{"problem_file":"c11.problem.json","protocol_file":"c11.design.json","target":{"authority":"database","dedup":"atomic","steps":[{"primitive":"db_commit","check":true,"effect":true,"outbox":true,"history":false}],"workers":[{"worker":"outbox_relay","ordered":false},{"worker":"outbox_cleanup","require_sent":true}]}}
