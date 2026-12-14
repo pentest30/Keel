@@ -217,3 +217,20 @@ fn hypotheses_round_trip_through_json() {
     bad["assumes"] = serde_json::json!(["exactly_once"]);
     assert!(serde_json::from_value::<Problem>(bad).is_err());
 }
+
+/// A projector whose checkpoint is not atomic with its effect can skip the effect for
+/// good: without the hypothesis, materialization is not verified.
+#[test]
+fn a_non_atomic_projector_checkpoint_leaves_materialization_unknown() {
+    let p = all_but(&[Hypothesis::ProjectorCheckpointAtomic]);
+    let d = catalog::all()
+        .into_iter()
+        .find(|d| Hypothesis::ProjectorCheckpointAtomic.applies(&p, d))
+        .expect("a catalog design with a projector");
+    let r = verify(&p, &d);
+    for id in [PropId::Inv06, PropId::Liv02] {
+        if let Some(x) = r.properties.iter().find(|x| x.id == id) {
+            assert_ne!(x.verdict, Verdict::Verified, "{} {}", d.id, id.code());
+        }
+    }
+}

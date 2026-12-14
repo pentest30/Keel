@@ -336,7 +336,9 @@ impl Hypothesis {
             H::SingleRelayInstance => &[Inv03, Inv04, Inv09, Inv10, Liv01, Liv03, Liv04],
             H::RelayLosesOnlyInOutage => &[Inv03, Liv01, Liv03, Liv04],
             H::WorkersKeepNoVolatileState => &[Inv03, Inv06, Liv01, Liv02, Liv03, Liv05],
-            H::ProjectorCheckpointAtomic => &[Inv13],
+            // A checkpoint recorded apart from the effect can apply the effect twice
+            // (INV-13) or, recorded first, skip it for good (INV-06, LIV-02).
+            H::ProjectorCheckpointAtomic => &[Inv06, Inv13, Liv02],
             H::ResolverReadsConsistently => &[Inv01, Inv03, Inv07, Liv01, Liv05],
             H::ExpiryReadsCurrentState => &[Inv03, Inv06, Liv01, Liv02],
             H::ConsumerDedupKept => &[Inv04, Inv10, Liv04],
