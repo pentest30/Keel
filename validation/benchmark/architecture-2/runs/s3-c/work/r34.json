@@ -1,0 +1,154 @@
+{
+  "conditional_repairs": [
+    {
+      "changes": [
+        "request path: step 2 DB_COMMIT[check+effect] -> DB_COMMIT[check+effect+history]",
+        "background: add RECONSTRUCT+RELAY(history)"
+      ],
+      "conditions": [
+        "requires committed change history (CDC) (for DB_COMMIT[check+effect+history]), availability unknown"
+      ],
+      "distance": 2,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[check+effect]",
+          "position": 2,
+          "to": "DB_COMMIT[check+effect+history]"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RECONSTRUCT+RELAY(history)"
+        }
+      ],
+      "equivalents": [],
+      "id": "db:S>C.ceh>L|hrelay,res!|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:S>C.ceh>L|hrelay,res!|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "primitive": "stage"
+          },
+          {
+            "check": true,
+            "effect": true,
+            "history": true,
+            "outbox": false,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "release"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "history_relay"
+          },
+          {
+            "fence": false,
+            "ordered": false,
+            "worker": "resolver"
+          }
+        ]
+      },
+      "recognized": "CDC + deterministic event reconstruction + Commit-Gated Messaging",
+      "signature": "authority=database | STAGE -> DB_COMMIT[check+effect+history] -> RELEASE | workers: RECONSTRUCT+RELAY(history), RESOLVE(staged, discard on timeout) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "timeout discard"
+      ],
+      "unknown_capabilities": [
+        {
+          "capability": "committed_change_history",
+          "declared": "unknown",
+          "label": "committed change history (CDC)",
+          "needed_for": "DB_COMMIT[check+effect+history]"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    }
+  ],
+  "current": {
+    "id": "c34-current",
+    "reasons": [
+      "INV-03",
+      "LIV-01",
+      "LIV-03"
+    ],
+    "recognized": "Commit-Gated Messaging",
+    "signature": "authority=database | STAGE -> DB_COMMIT[check+effect] -> RELEASE | workers: RESOLVE(staged, discard on timeout) | dedup=Atomic",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "verified_repair",
+  "problem": "3.4 broker transaction before db commit",
+  "search": {
+    "admissible": 204,
+    "candidates_verified": 3534,
+    "current_longer_than_search": false,
+    "max_steps": 3,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-03, LIV-01, LIV-03); closest VERIFIED repair: 1 change(s) (background: RESOLVE(staged, discard on timeout) -> RESOLVE(staged, evidence + ABORT fence)), giving db:S>C.ce>L|res+|dedup (Commit-Gated Messaging)",
+  "verified_repairs": [
+    {
+      "changes": [
+        "background: RESOLVE(staged, discard on timeout) -> RESOLVE(staged, evidence + ABORT fence)"
+      ],
+      "distance": 1,
+      "edits": [
+        {
+          "change": "change_worker",
+          "from": "RESOLVE(staged, discard on timeout)",
+          "to": "RESOLVE(staged, evidence + ABORT fence)"
+        }
+      ],
+      "equivalents": [],
+      "id": "db:S>C.ce>L|res+|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:S>C.ce>L|res+|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "primitive": "stage"
+          },
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": false,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "release"
+          }
+        ],
+        "workers": [
+          {
+            "fence": true,
+            "ordered": false,
+            "worker": "resolver"
+          }
+        ]
+      },
+      "recognized": "Commit-Gated Messaging",
+      "signature": "authority=database | STAGE -> DB_COMMIT[check+effect] -> RELEASE | workers: RESOLVE(staged, evidence + ABORT fence) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "fenced resolution"
+      ],
+      "verdict": "VERIFIED"
+    }
+  ]
+}

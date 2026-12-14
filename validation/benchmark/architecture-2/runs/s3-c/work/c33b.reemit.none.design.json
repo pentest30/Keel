@@ -1,0 +1,24 @@
+{
+ "id": "c33-orderbilled-reemit-nodedup",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  },
+  {
+   "primitive": "publish"
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "dedup": "none",
+ "description": "billing re-publishes OrderBilled whenever it sees a duplicate OrderPlaced: the invoice/processed record plays the outbox row, the hourly sweeper plus billing's duplicate path play the relay, billed=true is the 'sent' mark"
+}

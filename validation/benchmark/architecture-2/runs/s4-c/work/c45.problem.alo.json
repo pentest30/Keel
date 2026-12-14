@@ -1,0 +1,58 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "4.5 relaxed: at least once",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "atomic_deduplication": "no",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 1,
+  "quantities": [
+   1,
+   1
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": false,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": false
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md",
+    "line": 15,
+    "end_line": 16,
+    "quote": "Databases are relational",
+    "note": "a relational database commits the UPDATE of last_run atomically"
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md",
+    "line": 108,
+    "quote": "The e-mail provider has no idempotency key and no way to ask whether a message was sent.",
+    "note": "the consumer (e-mail provider) cannot recognize a repeated send"
+   }
+  ]
+ }
+}

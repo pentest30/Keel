@@ -1,0 +1,1 @@
+{"authority": "database", "dedup": "none", "id": "c41-cdc", "steps": [{"primitive": "db_commit", "check": false, "effect": true, "outbox": false, "history": true}], "workers": [{"worker": "history_relay", "ordered": false}, {"worker": "history_expiry", "require_published": true}]}

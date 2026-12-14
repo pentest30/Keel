@@ -1,0 +1,74 @@
+{
+  "counts": {
+    "combinations": 8,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 4,
+    "verified": 4
+  },
+  "decision": {
+    "answers": {
+      "no": {
+        "combinations": 4,
+        "reasons": [],
+        "verdict": "VERIFIED"
+      },
+      "yes": {
+        "combinations": 4,
+        "reasons": [
+          "LIV-03"
+        ],
+        "verdict": "REJECTED"
+      }
+    },
+    "ask": "A. can a local transaction fail and roll back?",
+    "fact": "failures.db_rollback"
+  },
+  "decisive": [
+    "failures.db_rollback"
+  ],
+  "design": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=Atomic, acks failures",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.lost_acks",
+    "failures.broker_unavailable"
+  ],
+  "outcome": "depends_on_answers",
+  "problem": "3.2 inbox in its own transaction",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.db_rollback",
+      "flips": 4,
+      "letter": "A",
+      "question": "can a local transaction fail and roll back?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 0,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.broker_unavailable",
+      "flips": 0,
+      "letter": "C",
+      "question": "can the broker be unavailable for a while (to the request path, or to a relay)?"
+    }
+  ],
+  "summary": "the answers decide: 1 of 3 unknown(s) change the verdict (failures.db_rollback); not worth asking: failures.lost_acks, failures.broker_unavailable"
+}

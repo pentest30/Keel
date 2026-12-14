@@ -1,0 +1,183 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on aggregates [0, 0], stock 2 per aggregate, quantities [1, 1]; capacity checks and guards apply per aggregate.",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable on the request path, client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries.",
+    "INV-09 checks the order in which events become visible; INV-10 checks every physical copy, including copies re-sent after a lost acknowledgement. Consumers are assumed to read one aggregate's copies in log order (a per-key FIFO partition) and to redeliver an unacknowledged copy before the next one; consumer-side reordering is not modeled.",
+    "Ordered workers send one aggregate's records in authorization order and wait on the oldest unpublished one (head-of-line).",
+    "The local transaction is keyed by operation id (a retried commit is a no-op).",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c35-positional",
+    "name": "c35-positional",
+    "pattern": null,
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox, ordered, replay from position) | dedup=Atomic",
+    "tactics": [
+      "idempotent consumer (atomic dedup)",
+      "per-aggregate ordered relay (head-of-line)",
+      "replay from a recorded position (log-tailing relay)"
+    ]
+  },
+  "capabilities": [
+    {
+      "capability": "atomic_local_transaction",
+      "declared": "yes",
+      "label": "atomic local transaction",
+      "needed_for": "DB_COMMIT[effect+outbox]"
+    },
+    {
+      "capability": "atomic_deduplication",
+      "declared": "yes",
+      "label": "atomic consumer deduplication",
+      "needed_for": "consumer dedup"
+    }
+  ],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "end_line": 17,
+            "line": 15,
+            "note": "a relational database: local transactions are atomic",
+            "quote": "The database is a relational database with READ COMMITTED isolation.",
+            "source": "cases.md"
+          },
+          {
+            "line": 109,
+            "note": "one transaction",
+            "quote": "assigned in the business transaction",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 115,
+            "line": 113,
+            "note": "last is a per-key watermark committed with the effect",
+            "quote": "The consumer keeps `last` per customer, in the same transaction as each effect",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_deduplication",
+        "value": "yes"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 699,
+    "stopped_at_violation": false,
+    "transitions": 2323
+  },
+  "inconclusive": [],
+  "problem": "3.5 consumer ordering with gap timeout",
+  "properties": [
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-05",
+      "title": "Database-first visibility",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-09",
+      "title": "Per-aggregate publication order",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 699 reachable states",
+      "property": "INV-10",
+      "title": "Per-aggregate delivery order (every physical copy)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [],
+  "summary": "VERIFIED (model scope): every checked property holds in the 699 reachable states. Evidence: 2 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [],
+  "verdict": "VERIFIED",
+  "violated": []
+}

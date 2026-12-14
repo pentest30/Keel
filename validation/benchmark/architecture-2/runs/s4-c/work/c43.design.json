@@ -1,0 +1,65 @@
+{
+ "id": "c43-current",
+ "name": "debit+outbox, confirmed relay, atomic dedup credit",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 61,
+    "quote": "On shard 1, in one transaction: debit A",
+    "note": "the debit on shard 1 decides the transfer"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 61,
+    "quote": "debit A (refused if the balance would go negative), and write an outbox row `Credit(B, amount, transfer id)`. Commit.",
+    "note": "the balance rule is checked in the transaction that debits and writes the outbox row; check:true assumes the refusal is enforced by the UPDATE itself (or a row lock), see the questions",
+    "end_line": 62
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 63,
+    "quote": "A confirmed outbox relay delivers the message at least once to shard 2's consumer.",
+    "note": "confirmed relay, retries until acknowledged"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 64,
+    "quote": "record the transfer id (unique, kept forever) and credit",
+    "note": "unique transfer id recorded in the credit transaction",
+    "end_line": 65
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 63,
+    "quote": "delivers the message at least once",
+    "note": "conservative choice, not observed: default false (a failed credit is not acknowledged)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,12 @@
+{"id":"c45-current","name":"read last_run, unconditional update, direct send","authority":"database","dedup":"none",
+ "steps":[{"primitive":"read_check"},{"primitive":"db_commit","check":false,"effect":true,"outbox":false,"history":false},{"primitive":"publish"}],
+ "workers":[],
+ "evidence":{
+  "design.authority":[{"source":"cases.md","line":105,"quote":"runs `UPDATE jobs SET last_run = today` and commits","note":"the day's run is decided by the committed last_run"}],
+  "design.steps[0]":[{"source":"cases.md","line":104,"quote":"reads `last_run` from the database;","note":"the rule (not yet run today) is read outside the writing transaction"}],
+  "design.steps[1]":[{"source":"cases.md","line":105,"quote":"if `last_run` is before today, runs `UPDATE jobs SET last_run = today` and commits;","note":"unconditional UPDATE: no WHERE last_run < today, so the rule is not re-checked inside the transaction"}],
+  "design.steps[2]":[{"source":"cases.md","line":106,"quote":"calls the e-mail provider's API to send the report.","note":"direct send after the commit, no durable record of the send"}],
+  "design.workers":[{"source":"cases.md","line":103,"end_line":106,"quote":"Each day at 06:00, each instance:","note":"nothing re-sends a report whose send did not happen: the job runs once at 06:00"}],
+  "design.dedup":[{"source":"cases.md","line":108,"quote":"The e-mail provider has no idempotency key","note":"every call sends a mail"}],
+  "design.acks_failures":[{"source":"cases.md","line":108,"quote":"no way to ask whether a message was sent","note":"conservative choice, not observed: provider behaviour on internal failure unknown; default false"}]
+ }}

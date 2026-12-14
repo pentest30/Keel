@@ -1,0 +1,20 @@
+{
+ "authority": "database",
+ "dedup": "none",
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "id": "c45-outbox-relay",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ]
+}

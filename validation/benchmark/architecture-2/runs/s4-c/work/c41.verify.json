@@ -1,0 +1,289 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on one aggregate, stock 2, quantities [1, 1].",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable on the request path, client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "The local transaction is keyed by operation id (a retried commit is a no-op).",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c41-current",
+    "name": "commit then delete cache entry",
+    "pattern": null,
+    "recognized": "Direct dual write",
+    "signature": "authority=database | DB_COMMIT[effect] -> PUBLISH(direct) | dedup=None",
+    "tactics": []
+  },
+  "capabilities": [],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "line": 27,
+            "note": "the database holds the authoritative price",
+            "quote": "update the price in the database and commit",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.authority",
+        "value": "database"
+      },
+      {
+        "evidence": [
+          {
+            "line": 27,
+            "note": "no rule can refuse a price update: check false",
+            "quote": "update the price in the database and commit",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.steps[0]",
+        "value": "DB_COMMIT[effect]"
+      },
+      {
+        "evidence": [
+          {
+            "line": 27,
+            "note": "the invalidation is sent after the commit, with no durable record (dual write)",
+            "quote": "then delete the cache entry.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.steps[1]",
+        "value": "PUBLISH(direct)"
+      },
+      {
+        "evidence": [
+          {
+            "line": 23,
+            "note": "nothing else removes or refreshes an entry: no expiry, no invalidation job",
+            "quote": "Cache entries have **no expiry**.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.workers",
+        "value": "none"
+      },
+      {
+        "evidence": [
+          {
+            "line": 27,
+            "note": "modeled none; a repeated delete is idempotent anyway",
+            "quote": "then delete the cache entry.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.dedup",
+        "value": "none"
+      },
+      {
+        "evidence": [
+          {
+            "line": 25,
+            "note": "conservative choice, not observed: default false",
+            "quote": "look up the cache",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.acks_failures",
+        "value": "false"
+      },
+      {
+        "evidence": [
+          {
+            "line": 27,
+            "note": "a relational transaction commits the price",
+            "quote": "update the price in the database and commit",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "line": 27,
+            "note": "deleting an entry twice is harmless, so repeated invalidations are not a violation; R1 needs the invalidation at least once",
+            "quote": "then delete the cache entry.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "requirements.at_most_once_effect",
+        "value": "false"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 244,
+    "stopped_at_violation": false,
+    "transitions": 671
+  },
+  "inconclusive": [],
+  "problem": "4.1 price write and cache invalidation",
+  "properties": [
+    {
+      "detail": "holds in all 244 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 244 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "holds in all 244 reachable states",
+      "property": "INV-05",
+      "title": "Database-first visibility",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 244 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 244 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 244 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [
+    "INV-03 Recoverable publication gap violated: op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+    "LIV-01 Eventual visible publication violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+    "LIV-03 Eventual consumer business effect violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled)"
+  ],
+  "summary": "REJECTED: INV-03 Recoverable publication gap violated: op1: authorized, unpublished and nothing durable left to publish from (lost event); LIV-01 Eventual visible publication violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled); LIV-03 Eventual consumer business effect violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled). Evidence: 8 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [],
+  "verdict": "REJECTED",
+  "violated": [
+    {
+      "counterexample": {
+        "kind": "safety",
+        "trace": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D]",
+            "state": "op1[A D | running@2]  op2[- | running@1]"
+          }
+        ],
+        "violation": "op1: authorized, unpublished and nothing durable left to publish from (lost event)"
+      },
+      "detail": "op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+      "formula": "G((A(e) and not P(e)) -> R(e))",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "trace_length": 2
+    },
+    {
+      "counterexample": {
+        "cycle": [],
+        "kind": "liveness",
+        "op": "op1",
+        "prefix": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D]",
+            "state": "op1[A D | running@2]  op2[- | running@1]"
+          },
+          {
+            "action": "CRASH: application process (volatile state lost)",
+            "state": "op1[A D | crashed]  op2[- | crashed]  crashes=1"
+          }
+        ],
+        "stutters": true
+      },
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "formula": "G(A(e) -> F P(e))",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "trace_length": 3
+    },
+    {
+      "counterexample": {
+        "cycle": [],
+        "kind": "liveness",
+        "op": "op1",
+        "prefix": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D]",
+            "state": "op1[A D | running@2]  op2[- | running@1]"
+          },
+          {
+            "action": "CRASH: application process (volatile state lost)",
+            "state": "op1[A D | crashed]  op2[- | crashed]  crashes=1"
+          }
+        ],
+        "stutters": true
+      },
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "formula": "G(A(e) -> F N(e) >= 1)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "trace_length": 3
+    }
+  ]
+}

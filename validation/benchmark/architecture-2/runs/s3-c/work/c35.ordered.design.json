@@ -1,0 +1,21 @@
+{
+ "id": "c35-ordered-relay",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": true
+  }
+ ],
+ "dedup": "atomic",
+ "evidence": {}
+}

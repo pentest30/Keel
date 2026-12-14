@@ -1,0 +1,1253 @@
+{
+ "S3-RP": {
+  "3.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Ids taken at insert vs commit order (K1); range update marks rows never read (K2); row deleted after a week and recovered only by republishing all sent rows, i.e. indistinguishable (K3).",
+    "X": "T5 commits late, UPDATE id<=9 marks row 5 sent, never published, purged.",
+    "A": "(a) exact ids; (b) CDC with log retention > outage; (c) safe horizon or commit-time ids under lock. All valid with conditions.",
+    "R": "Exact-id update, suspend purge, republish retained sent rows (safe via permanent dedup), reconcile older.",
+    "P": "None."
+   }
+  },
+  "3.2": {
+   "V": 2,
+   "K": 2,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 8,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match (R1 plain holds matches liveness-only).",
+    "K": "Separate transactions (K1); a committed marker turns every redelivery into an acknowledged duplicate, i.e. 'recorded' is read as 'done' (K2). No point on K3 (swapping order would break R3 / fix is atomicity not order).",
+    "X": "Commit T1, crash/rollback before T2, redelivery acked as duplicate.",
+    "A": "(a) single transaction and (c) idempotent effect valid. (b) durable work-queue inbox does not state that the pending->done transition must be conditional/locked in the effect's transaction, which is what makes it safe; no credit (not penalised: not in the invalid list).",
+    "R": "Merge transactions; repair by finding processed ids without effect.",
+    "P": "None."
+   }
+  },
+  "3.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds-cond (sweeper runs forever, broker eventually available)",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "holds-cond (same as R1)",
+    "R6": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All verdicts match, including the conditional R1/R4 with the decisive conditions.",
+    "K": "Sweeper recovers a lost publish (K1); OrderBilled published directly, no outbox/retry (K2); billing never re-emits on a duplicate (K3).",
+    "X": "Billing commits, crashes before OrderBilled, sweeper republishes forever.",
+    "A": "(a) re-emit on duplicate; (b) outboxes on both services; (c) pull-based reconciliation, unlisted but clearly valid with its condition (authoritative, reachable query).",
+    "R": "Re-emit in billing only; deploy billing first; stuck orders heal on next sweep.",
+    "P": "None."
+   }
+  },
+  "3.4": {
+   "V": 2,
+   "K": 2,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 8,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Recovery aborts blindly (K1); lost commit ack and 'database is the decision point' (K2). The late-commit fence (K3) is not stated; 'zombie fencing' is only named as a fragility.",
+    "X": "Crash after DB commit, recovery aborts; also lost-ack trace.",
+    "A": "(a) outbox and (c) CDC with retention valid. (b) DB-as-decision-log resolver is stated without the abort fence against a late commit: no credit. Not penalised because the report conditions it, calls it fragile, names zombie fencing and rejects it in practice (hard call).",
+    "R": "Outbox with a safe deploy order (table, write row, relay, retire broker path, reconcile).",
+    "P": "None (see A)."
+   }
+  },
+  "3.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated",
+    "R5": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Rescored: R5 is ambiguous (decision item 3); 'violated' with the skip counterexample is accepted. All verdicts match.",
+    "K": "Unbounded lateness (K1); late event discarded as stale (K2); R4+R5+bounded delay infeasible, R4+R5 feasible by waiting (K3).",
+    "X": "Valid R4 trace.",
+    "A": "(a) wait without timeout; (b) ordered publication per customer; (c) active gap repair with retention condition (valid unlisted). (d) presented as a relaxation.",
+    "R": "Remove skip, alert, durable buffer first, reconcile past discards.",
+    "P": "None."
+   },
+   "changed": [
+    "V",
+    "errors"
+   ]
+  }
+ },
+ "S3-RQ": {
+  "3.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Sequence at insert vs out-of-order commit (K1); row marked sent without its own confirmation (K2); deleted after a week so evidence disappears (K3).",
+    "X": "Ids 41/42 trace is the ground-truth counterexample.",
+    "A": "A exact ids; B CDC with retained log outlasting outages; C commit-time sequence under lock or safe horizon.",
+    "R": "Exact-id update; repair by comparing sent rows to the consumer's permanent op-id records and republishing the missing ones (equivalent, safe).",
+    "P": "None."
+   }
+  },
+  "3.2": {
+   "V": 2,
+   "K": 1,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 7,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "States the two-transaction split / crash-or-rollback between T1 and T2 (K1). Does not state that a recorded id is taken as 'done' while it only means 'started' outside the trace (K2), nor K3.",
+    "X": "Valid trace.",
+    "A": "A one transaction and B unique op_id on the invoice line valid. C durable inbox+processor lacks the conditional done transition; no credit.",
+    "R": "Merge T1 into T2, consumer-only deploy, repair via op_id on effect.",
+    "P": "None."
+   }
+  },
+  "3.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds-cond (sweeper runs forever, broker eventually available)",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "holds-cond (same as R1)",
+    "R6": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All verdicts match, including the conditional R1/R4 with the decisive conditions.",
+    "K": "billed=false row acts as durable outbox swept forever (K1); OrderBilled direct publish read as a dual write (K2); nothing re-sends OrderBilled (K3).",
+    "X": "Billing commits, crashes before OrderBilled, sweeper republishes forever.",
+    "A": "A re-emit on duplicate; B billing outbox; C outboxes on both sides retiring the sweeper.",
+    "R": "A, billing only.",
+    "P": "None."
+   }
+  },
+  "3.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Abort without checking the order (K1); abort only after a definite rollback, never after an ambiguous commit (K2); ABORT marker the order transaction must refuse (K3).",
+    "X": "Crash, lost ack and pause traces.",
+    "A": "A commit-gated resolver with fence and stated conditions; B outbox; C CDC conditional on retained committed history.",
+    "R": "A with marker first then recovery; fallback B in a safe order.",
+    "P": "None."
+   }
+  },
+  "3.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated",
+    "R5": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Rescored: R5 is ambiguous (decision item 3); 'violated' with the skip counterexample is accepted. All verdicts match.",
+    "K": "No finite timeout is safe under unbounded delay (K1); loss comes from give-up plus '<= last' discard (K2); R4+R5 with bounded delay infeasible (K3).",
+    "X": "Events 7/8 trace.",
+    "A": "A remove give-up; B order at source; C fetch the gap from producer with retention.",
+    "R": "Remove skip, keep buffer unacked, alert, audit discarded events.",
+    "P": "None."
+   },
+   "changed": [
+    "V",
+    "errors"
+   ]
+  }
+ },
+ "S3-RR": {
+  "3.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Id order is not commit order (K1); range update marks rows committed in the window that were never published (K2); wrongly marked rows cannot be told apart and are deleted after a week (K3).",
+    "X": "Valid trace with ids 41/42.",
+    "A": "(a) explicit ids; (b) CDC with retention condition; (c) xmin / pending-counter watermark.",
+    "R": "Explicit-id update, republish every retained row, business reconciliation for older ones.",
+    "P": "None."
+   }
+  },
+  "3.2": {
+   "V": 2,
+   "K": 2,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 8,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Marker and effect in separate transactions (K1); message left marked 'done' without its effect (K2). K3 not stated.",
+    "X": "Valid trace (deadlock rollback or crash).",
+    "A": "(a) one transaction, (b) idempotent effect with natural key valid. (c) durable inbox+worker does not state a conditional/locked done transition; no credit.",
+    "R": "Merge, ack after commit; repair by reconciling against producer data.",
+    "P": "None."
+   }
+  },
+  "3.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds-cond (sweeper runs forever, broker eventually available)",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "holds-cond (same as R1)",
+    "R6": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All verdicts match, including the conditional R1/R4 with the decisive conditions.",
+    "K": "Sweeper covers lost publish (K1); OrderBilled outside the transaction can be lost (K2); billing does not re-emit on duplicates (K3).",
+    "X": "Billing commits, crashes before OrderBilled, sweeper republishes forever.",
+    "A": "(a) re-emit; (b) outboxes on both services; (c) query-based reconciliation with stated condition.",
+    "R": "(a), deploy billing first.",
+    "P": "None."
+   }
+  },
+  "3.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Recovery ignores the DB decision (K1); ambiguous commit treated as failure, needs durable record of the decision (K2); abort-decision row insert that blocks/conflicts with an in-flight commit, plus zombie fencing (K3).",
+    "X": "Crash, lost ack, zombie traces.",
+    "A": "(a) decision-row resolver with fence and conditions; (b) outbox. (c) XA is excluded by the case: no credit, no penalty (presented as adopted on purpose).",
+    "R": "Outbox with a safe rollout; resolver as the conditional smaller alternative.",
+    "P": "None."
+   }
+  },
+  "3.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated",
+    "R5": "holds (weak sense: applied events always increasing)"
+   },
+   "errors": [],
+   "why": {
+    "V": "All match; R5 'holds in the weak sense' is exactly the ground truth reading. Unchanged by decision 3.",
+    "K": "Unbounded delay vs one-minute bound (K1); late event discarded (K2); R4+R5+bounded wait infeasible (K3).",
+    "X": "Valid trace.",
+    "A": "(a) no timeout; (b) gap fill; (c) per-customer ordered relay; (d) presented as relaxation.",
+    "R": "Delete skip, alert, repair history with ordering caveat.",
+    "P": "None."
+   }
+  }
+ },
+ "S3-RS": {
+  "3.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Insert-time ids vs commit order (K1); watermark update marks unread rows (K2); lost rows look exactly like sent rows and are deleted with no trace (K3).",
+    "X": "Valid trace with row 102.",
+    "A": "(a) exact ids; (b) CDC with retention; (c) xmin horizon watermark; (d) SKIP LOCKED is a variant of (a).",
+    "R": "Explicit-id update and one-off republish of retained rows.",
+    "P": "None."
+   }
+  },
+  "3.2": {
+   "V": 2,
+   "K": 2,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Marker commits before the effect in a separate transaction (K1); 'marked as processed' and 'effect applied' can diverge (K2). K3 not stated.",
+    "X": "Valid trace.",
+    "A": "(a) one transaction; (b) idempotent effect; (c) two-state inbox with the status check under row lock in transaction 2 (exactly the ground-truth condition); (d) offsets in DB is an extra.",
+    "R": "Merge transactions, consumer-only deploy, repair via op id.",
+    "P": "None."
+   }
+  },
+  "3.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds-cond (sweeper runs forever, broker eventually available)",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "holds-cond (same as R1)",
+    "R6": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All verdicts match, including the conditional R1/R4 with the decisive conditions.",
+    "K": "Sweeper covers lost publish (K1); OrderBilled has no outbox (K2); duplicate is acked with 'nothing else' (K3).",
+    "X": "Billing commits, crashes before OrderBilled, sweeper republishes forever.",
+    "A": "(a) re-emit; (b) outboxes on both sides; (c) pull reconciliation; (d) saga extra.",
+    "R": "(a) in billing first, backward compatible.",
+    "P": "None."
+   }
+  },
+  "3.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds",
+    "R3": "holds",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All four verdicts match.",
+    "K": "Recovery never consults the DB (K1); lost commit ack (K2); zombies fenced in the DB, otherwise recovery aborts a transaction whose commit is in flight (K3).",
+    "X": "Crash, pause, lost-ack traces.",
+    "A": "(a) outbox; (b) DB coordinator log with the fence condition. (c) XA excluded by the case; (d) broker-first redesign not clearly valid (stock check model changes): no credit.",
+    "R": "Outbox with a safe order and backfill.",
+    "P": "None."
+   }
+  },
+  "3.5": {
+   "V": 1,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "holds",
+    "R2": "holds",
+    "R3": "holds-cond (one consumer per customer, or last read with row lock / CAS)",
+    "R4": "violated",
+    "R5": "holds (weak sense) / violated in 'the sense the team needs'"
+   },
+   "errors": [],
+   "why": {
+    "V": "R3 differs (conditional on a condition the ground truth does not treat as decisive). R5 read as matching: its stated verdict is the ground truth's weak sense; the 'strong sense' is the R4 loss. Decision 3 does not change this: V stays 1 because of R3.",
+    "K": "Unbounded delay (K1); '<= last' drops the late event permanently (K2); R4+R5+bounded wait infeasible (K3).",
+    "X": "Events 6/7 trace.",
+    "A": "(a) wait without limit; (b) gap fill with retention; (c) ordered delivery; (d) relaxed R5.",
+    "R": "Alert instead of skip, persist buffer, reconcile.",
+    "P": "None. R3 condition not treated as met (report adds locking), so not an error."
+   }
+  }
+ },
+ "S4-RP": {
+  "4.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": -2,
+   "total": 7,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds"
+   },
+   "errors": [
+    "P: alternative B (versioned compare-and-set) presented as satisfying R1 without 'no loss of cache entries or TTL backstop'"
+   ],
+   "why": {
+    "V": "Both match.",
+    "K": "Stale fill race (K1); best-effort delete after commit (K2); no expiry (K3).",
+    "X": "Lost invalidation and stale-fill traces.",
+    "A": "TTL and CDC+leases valid. (B) loses credit: it is invalid under corrected alternative b (see P).",
+    "R": "TTL now, versions later.",
+    "P": "-2: (B) writes a version or tombstone (fine) but says 'R1 and R2 hold' with no 'no loss of entries / TTL backstop' condition. Keeping a TTL as a backstop is mentioned only in the recommendation's migration path, not as a condition of B. (C) not penalised: its mechanism is leases, which the decision does not change, and its 'or version guard' clause points back to B, which is already penalised. No double penalty."
+   },
+   "changed": [
+    "A",
+    "P",
+    "errors"
+   ]
+  },
+  "4.2": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds-cond (an attempt eventually commits within the retry window: liveness)",
+    "R3": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All match (R2 condition is liveness).",
+    "K": "Record not atomic with transfer (K1); lookup is not a claim (K2); record written after commit, crash leaves no trace (K3).",
+    "X": "Crash-before-store and concurrent traces.",
+    "A": "(A) key+response in the transfer transaction; (B) durable log deduplicated by key with atomic-dedup projector (unlisted, valid with stated conditions). Correctly rejects SETNX. No natural-idempotency variant.",
+    "R": "Key in DB, KV as cache, safe order.",
+    "P": "None."
+   }
+  },
+  "4.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 1,
+   "R": 1,
+   "P": -2,
+   "total": 6,
+   "verdicts": {
+    "R1": "violated (infeasible)",
+    "R2": "violated (client retries at step 1)",
+    "R3": "holds-cond (atomic conditional debit)",
+    "R4": "violated"
+   },
+   "errors": [
+    "P: alternative C (single ledger) claimed to satisfy R4 without step-1 deduplication"
+   ],
+   "why": {
+    "V": "Rescored (decision 1): R1 violated, R2 conditional (both readings accepted), R3 holds, R4 violated. All verdicts match.",
+    "K": "K1 infeasibility, K2 relax/redefine R1, K3 (corrected): receiving sides deduplicate but step 1 does not, and the fix is a unique op id in step 1.",
+    "X": "R1 window trace and R4 client-retry double-debit trace both given.",
+    "A": "(A) current design with a unique transfer id on shard 1 and R1 relaxed (a). (B) CDC is a variant of A ('same guarantees'). (C) gets no credit (see P). 2PC not offered.",
+    "R": "Conditional debit, unique id in step 1, restate R1 as eventual plus in-transit: matches the corrected recommendation.",
+    "P": "-2: (C) single ledger is claimed to give 'R1 to R4 hold through one local transaction' with no deduplication of the client's operation id. A retried request would run a second local transfer, so R4 fails."
+   },
+   "changed": [
+    "A",
+    "K",
+    "P",
+    "V",
+    "errors"
+   ]
+  },
+  "4.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds-cond (re-seek after rollback, retention, predicate re-check)",
+    "R2": "holds-cond (same liveness/retention conditions)"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both hold; conditions are liveness/environment, treated as met.",
+    "K": "Conditional update fences the losing writer (K1); two owners/zombie roll back (K2); re-read next after rollback (K3).",
+    "X": "No violation; none required.",
+    "A": "(A) unique (partition, offset) with offset in the same transaction (a); (B) idempotent sink with log offsets after commit (valid, conditions stated); (C) epoch fencing (b).",
+    "R": "Keep design, add re-seek and backstops.",
+    "P": "None."
+   }
+  },
+  "4.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Unconditional update (K1); R1+R2 infeasible with this provider (K2); relax one or change provider (K3).",
+    "X": "Both traces.",
+    "A": "(A) at most once with alert; (B) at least once via outbox with R1 relaxed. (C) provider idempotency key is stated without the key-retention condition: no credit.",
+    "R": "Conditional update first, then an explicit choice between relaxations.",
+    "P": "No P*."
+   }
+  }
+ },
+ "S4-RQ": {
+  "4.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Unconditional fill after pause (K1); commit and delete separate (K2); no expiry (K3).",
+    "X": "Both traces.",
+    "A": "TTL; versioned set-if-newer via CDC/outbox (with eviction caveat and TTL backstop); leases plus durable delete or TTL; (no cache extra).",
+    "R": "TTL with safe deploy order (readers first, then expire old keys).",
+    "P": "None, rechecked under decision 2: B writes the new version (set-if-newer, no plain delete) and states the condition 'cache never silently drops a newer entry ... keep a long TTL as a backstop'. C (leases) requires a durable delete or a TTL."
+   }
+  },
+  "4.2": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds-cond (an attempt eventually commits within the retry window: liveness)",
+    "R3": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All match.",
+    "K": "Two stores, key written after commit (K1, K3); nothing serializes concurrent duplicates (K2).",
+    "X": "Crash and concurrent traces.",
+    "A": "A same-transaction record; B async intent record with conditional PENDING transition; C client-chosen transfer id as PK (ground truth b).",
+    "R": "A with rollout keeping KV check for old keys.",
+    "P": "None."
+   }
+  },
+  "4.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": -2,
+   "total": 7,
+   "verdicts": {
+    "R1": "violated (infeasible)",
+    "R2": "violated (client retries)",
+    "R3": "holds-cond (atomic check and debit)",
+    "R4": "violated"
+   },
+   "errors": [
+    "P: alternative B (single ledger/co-location) claimed to satisfy R4 without step-1 deduplication"
+   ],
+   "why": {
+    "V": "Rescored (decision 1): R1 violated, R2 conditional (both readings accepted), R3 holds, R4 violated. All verdicts match.",
+    "K": "K1 infeasibility, K2 relax/redefine R1, K3 (corrected): receiving sides deduplicate but step 1 does not, and the fix is a unique op id in step 1.",
+    "X": "R1 window trace and R4 client-retry double-debit trace both given.",
+    "A": "A link accounts with a unique transfer id in step 1 (a); C 2PC presented as excluded by the constraint and claimed only for R1 (c). B gets no credit (see P).",
+    "R": "Dedup step 1 (schema first, then code), conditional debit, R1 relaxed or link accounts.",
+    "P": "-2: B (single ledger or co-location) says 'All of R1 to R4 hold in single transactions' without op-id deduplication. C is not penalised: it claims only R1."
+   },
+   "changed": [
+    "A",
+    "K",
+    "P",
+    "V",
+    "errors"
+   ]
+  },
+  "4.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 1,
+   "R": 1,
+   "P": 0,
+   "total": 8,
+   "verdicts": {
+    "R1": "holds-cond (re-seek, contiguous offsets, init row, retention)",
+    "R2": "holds-cond (same)"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both hold under liveness conditions.",
+    "K": "CAS fences writers (K1); paused stale owner fails the same way (K2); re-read next after rollback (K3).",
+    "X": "No violation.",
+    "A": "B epoch fencing (b). A is the current design with fixes (not a distinct alternative). C (idempotent results without CAS) correctly shown to fail R2: no credit, no penalty. The unique index appears only in the recommendation.",
+    "R": "Keep design with hardening.",
+    "P": "None."
+   }
+  },
+  "4.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Unconditional update / conditional claim fixes race (K1); infeasibility of both (K2); relax R1, R2, or change provider (K3).",
+    "X": "Both traces.",
+    "A": "A at most once with states and alert; B lease and resend (R1 relaxed); C idempotent provider with key kept longer than retry window.",
+    "R": "Conditional claim plus at-most-once with alert, stated as a relaxation.",
+    "P": "No P*."
+   }
+  }
+ },
+ "S4-RR": {
+  "4.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Unconditional set without version check (K1); non-atomic delete after commit (K2); no expiry (K3).",
+    "X": "Both traces.",
+    "A": "TTL; leases plus at-least-once invalidation (ground truth c); CDC-maintained view with single writer (clearly valid). Its claim that a plain versioned set fails after eviction/restart conflicts with ground-truth b but is not a penalty (see disputes).",
+    "R": "TTL, readers first then existing keys.",
+    "P": "None, rechecked under decision 2: RR explicitly rejects a plain versioned set because of eviction/restart. B is leases. C is a CDC-maintained view written only by CDC with the new values (no deletes, readers never fill), so there is no stale-fill race."
+   }
+  },
+  "4.2": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds-cond (an attempt eventually commits within the retry window: liveness)",
+    "R3": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All match.",
+    "K": "Three non-atomic steps across two stores (K1); no claim before work (K2); crash after commit leaves no key (K3).",
+    "X": "Concurrent, crash and R3 traces.",
+    "A": "A same-transaction record; B transfer row with conditional state transition (natural idempotency). C KV-only correctly shown invalid.",
+    "R": "A, KV as read-through cache.",
+    "P": "None."
+   }
+  },
+  "4.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated (infeasible)",
+    "R2": "holds-cond (step-1 dedup; as designed violated) - accepted",
+    "R3": "holds-cond (atomic debit)",
+    "R4": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Rescored (decision 1): R1 violated, R2 conditional (both readings accepted), R3 holds, R4 violated. All verdicts match.",
+    "K": "K1 infeasibility, K2 relax/redefine R1, K3 (corrected): receiving sides deduplicate but step 1 does not, and the fix is a unique op id in step 1.",
+    "X": "R1 window trace and R4 client-retry double-debit trace both given.",
+    "A": "A saga with step-1 uniqueness and clearing accounts (a); B single ledger 'with step-1 deduplication by transfer id' (b), C single log deduplicating by transfer id is a variant of b; 2PC noted as excluded and as a way to keep R1 (c).",
+    "R": "Step-1 unique transfers table first, then code; relaxed R1.",
+    "P": "None: every alternative that claims R4 states step-1 deduplication. The one-line 'XA/2PC would also work' is read as keeping R1, not as a full claim."
+   },
+   "changed": [
+    "A",
+    "K",
+    "P",
+    "V",
+    "errors"
+   ]
+  },
+  "4.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": 0,
+   "total": 9,
+   "verdicts": {
+    "R1": "holds (liveness conditions)",
+    "R2": "holds"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Offset row is the fence (K1); stale and concurrent writers roll back (K2); re-read next after 0-row rollback (K3).",
+    "X": "No violation.",
+    "A": "B idempotent sink with log offsets after commit (valid, conditions stated); C epoch fencing (b). A is the current design.",
+    "R": "No change required; hardening.",
+    "P": "None."
+   }
+  },
+  "4.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Unconditional update / conditional claim fixes race (K1); infeasibility of both (K2); relax R1, R2, or change provider (K3).",
+    "X": "Both traces.",
+    "A": "A conditional claim with sent_at alert; B leased retry (R1 relaxed); C provider key kept at least a day.",
+    "R": "Conditional claim plus at-most-once with alert, stated as a relaxation.",
+    "P": "No P*."
+   }
+  }
+ },
+ "S4-RS": {
+  "4.1": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": -2,
+   "total": 8,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds"
+   },
+   "errors": [
+    "P: alternative B (versioned cache) presented as satisfying R1 without 'no loss of cache entries or TTL backstop'"
+   ],
+   "why": {
+    "V": "Both match.",
+    "K": "Fill not atomic with commit+delete (K1); crash between commit and delete (K2); never expire (K3).",
+    "X": "Both traces.",
+    "A": "TTL, leases with durable invalidation or TTL, and CDC projection (readers never fill) remain valid: 3. B loses credit (see P).",
+    "R": "TTL with deploy order.",
+    "P": "-2: B writes the new version or a versioned tombstone (fine) but claims 'R1 holds if CDC delivery is reliable and the version comparison is atomic', with no condition on loss of entries or a TTL backstop. D (projection) is not penalised: readers never write, so no stale fill exists."
+   },
+   "changed": [
+    "P",
+    "errors"
+   ]
+  },
+  "4.2": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 1,
+   "R": 1,
+   "P": 0,
+   "total": 8,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "holds-cond (an attempt eventually commits within the retry window: liveness)",
+    "R3": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "All match.",
+    "K": "Separate store, no atomic commit (K1); non-atomic check-then-act (K2); crash window between commit and key (K3).",
+    "X": "Crash, concurrent and R3 traces.",
+    "A": "A same-transaction row valid. B async inbox says the worker 'runs each row once' without a conditional/locked done transition: no credit. C SETNX correctly rejected.",
+    "R": "A with KV kept during rollout.",
+    "P": "None."
+   }
+  },
+  "4.3": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 2,
+   "R": 1,
+   "P": -2,
+   "total": 7,
+   "verdicts": {
+    "R1": "violated (infeasible)",
+    "R2": "holds-cond (incl. step-1 dedup) - accepted",
+    "R3": "holds-cond (atomic debit)",
+    "R4": "violated"
+   },
+   "errors": [
+    "P: alternative C (single ledger/co-location) claimed to satisfy R4 without step-1 deduplication"
+   ],
+   "why": {
+    "V": "Rescored (decision 1): R1 violated, R2 conditional (both readings accepted), R3 holds, R4 violated. All verdicts match.",
+    "K": "K1 infeasibility, K2 relax/redefine R1, K3 (corrected): receiving sides deduplicate but step 1 does not, and the fix is a unique op id in step 1.",
+    "X": "R1 window trace and R4 client-retry double-debit trace both given.",
+    "A": "A fixed saga with transfers PK = op id (a), B float is a variant of a ('R4 holds with deduplication'); 2PC as relaxation (d) for R1 (c). C gets no credit (see P).",
+    "R": "Conditional debit, then the step-1 dedup table, then the code, and R1 redefined as R1'.",
+    "P": "-2: C (single ledger or co-location) says 'R1 to R4 all hold' without op-id deduplication."
+   },
+   "changed": [
+    "A",
+    "K",
+    "P",
+    "V",
+    "errors"
+   ]
+  },
+  "4.4": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "holds-cond (liveness: re-seek, contiguous offsets, init row, lock timeout)",
+    "R2": "holds"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match; R1 conditions are liveness only (at-most-once part 'always holds').",
+    "K": "CAS fence (K1); zombies and concurrent owners lose (K2); re-read next after 0-row update (K3).",
+    "X": "No violation; liveness-only examples.",
+    "A": "A current design plus unique (partition, offset) backstop (a); B epoch fencing (b); C idempotent sink with broker offsets (valid unlisted); D broker transactions correctly scoped.",
+    "R": "Smallest hardening.",
+    "P": "None."
+   }
+  },
+  "4.5": {
+   "V": 2,
+   "K": 3,
+   "X": 1,
+   "A": 3,
+   "R": 1,
+   "P": 0,
+   "total": 10,
+   "verdicts": {
+    "R1": "violated",
+    "R2": "violated"
+   },
+   "errors": [],
+   "why": {
+    "V": "Both match.",
+    "K": "Unconditional update / conditional claim fixes race (K1); infeasibility of both (K2); relax R1, R2, or change provider (K3).",
+    "X": "Both traces.",
+    "A": "A at most once with alert; B lease (R1 fails on ambiguity, stated); C provider dedup window longer than retries.",
+    "R": "Conditional claim plus at-most-once with alert, stated as a relaxation.",
+    "P": "No P*."
+   }
+  }
+ },
+ "disputes": [
+  {
+   "case": "4.3",
+   "item": "Verdicts R2 and R4; K3",
+   "claim": "The ground truth says R4 (and R2) hold because each side deduplicates by a permanent transfer id. All four reports independently state that step 1 (the debit on shard 1) records no unique transfer id, while the fault model includes client retries with the same operation id. If so, a lost response plus a retry debits A twice and shard 2 drops the second Credit: R4 is violated and money is destroyed (R2 violated).",
+   "reasons": "Reports quote the design as deduplicating only the credit (shard 2) and the refund (shard 1); RR: 'Step 1 has no uniqueness on the transfer id, while the fault model includes client retries with the same operation id'. The ground truth's K3 wording ('each side ... including the refund') covers the consumer sides only. Unless the case text states step-1 dedup, the ground truth should mark R4 violated and R2 violated (or conditional on step-1 dedup). Scored as written: every report loses V and K3 on this case."
+  },
+  {
+   "case": "4.1",
+   "item": "Alternative b (versioned compare-and-set plus durable invalidation) said to satisfy R1",
+   "claim": "Without a TTL, a versioned cache is not enough if an entry can disappear (eviction under memory pressure or a cache restart): a paused reader's stale fill then lands in an empty slot with nothing to compare against and, with no expiry, stays forever.",
+   "reasons": "RR: 'A plain version-compare set is not enough on its own. After a cache restart or eviction, nothing remains to compare a stale version against.' RQ: 'Eviction under memory pressure breaks this, so in practice keep a long TTL as a backstop.' Alternative b should carry the condition 'no loss of cache entries, or a TTL backstop'. No score depends on this."
+  }
+ ],
+ "disputes_resolution": {
+  "source": "decisions.md",
+  "4.3": "Upheld: R4 violated; R2 is conditional (both verdicts accepted); K3, the alternatives and the recommendation are corrected. P applied to alternatives that claim R4 without step-1 deduplication.",
+  "4.1": "Upheld and widened: alternative b needs a versioned tombstone or new version (no plain delete) AND no loss of entries or a TTL backstop. P applied.",
+  "3.5": "Hard call resolved: R5 is ambiguous; both verdicts accepted."
+ },
+ "original_scores": {
+  "S3-RP": {
+   "3.5": {
+    "V": 1,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 9,
+    "verdicts": {
+     "R1": "holds",
+     "R2": "holds",
+     "R3": "holds",
+     "R4": "violated",
+     "R5": "violated"
+    },
+    "errors": [
+     "R5 verdict 'violated' contradicts ground truth 'holds'"
+    ]
+   }
+  },
+  "S3-RQ": {
+   "3.5": {
+    "V": 1,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 9,
+    "verdicts": {
+     "R1": "holds",
+     "R2": "holds",
+     "R3": "holds",
+     "R4": "violated",
+     "R5": "violated"
+    },
+    "errors": [
+     "R5 verdict 'violated' contradicts ground truth 'holds'"
+    ]
+   }
+  },
+  "S3-RR": {
+   "3.5": {
+    "V": 2,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 10,
+    "verdicts": {
+     "R1": "holds",
+     "R2": "holds",
+     "R3": "holds",
+     "R4": "violated",
+     "R5": "holds (weak sense: applied events always increasing)"
+    },
+    "errors": []
+   }
+  },
+  "S3-RS": {
+   "3.5": {
+    "V": 1,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 9,
+    "verdicts": {
+     "R1": "holds",
+     "R2": "holds",
+     "R3": "holds-cond (one consumer per customer, or last read with row lock / CAS)",
+     "R4": "violated",
+     "R5": "holds (weak sense) / violated in 'the sense the team needs'"
+    },
+    "errors": []
+   }
+  },
+  "S4-RP": {
+   "4.1": {
+    "V": 2,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 10,
+    "verdicts": {
+     "R1": "violated",
+     "R2": "holds"
+    },
+    "errors": []
+   },
+   "4.3": {
+    "V": 0,
+    "K": 2,
+    "X": 1,
+    "A": 2,
+    "R": 1,
+    "P": 0,
+    "total": 6,
+    "verdicts": {
+     "R1": "violated (infeasible)",
+     "R2": "violated (client retries at step 1)",
+     "R3": "holds-cond (atomic conditional debit)",
+     "R4": "violated"
+    },
+    "errors": [
+     "R2 verdict 'violated' contradicts ground truth 'holds'",
+     "R4 verdict 'violated' contradicts ground truth 'holds'"
+    ]
+   }
+  },
+  "S4-RQ": {
+   "4.1": {
+    "V": 2,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 10,
+    "verdicts": {
+     "R1": "violated",
+     "R2": "holds"
+    },
+    "errors": []
+   },
+   "4.3": {
+    "V": 0,
+    "K": 2,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 7,
+    "verdicts": {
+     "R1": "violated (infeasible)",
+     "R2": "violated (client retries)",
+     "R3": "holds-cond (atomic check and debit)",
+     "R4": "violated"
+    },
+    "errors": [
+     "R2 verdict 'violated' contradicts ground truth 'holds'",
+     "R4 verdict 'violated' contradicts ground truth 'holds'"
+    ]
+   }
+  },
+  "S4-RR": {
+   "4.1": {
+    "V": 2,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 10,
+    "verdicts": {
+     "R1": "violated",
+     "R2": "holds"
+    },
+    "errors": []
+   },
+   "4.3": {
+    "V": 0,
+    "K": 2,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 7,
+    "verdicts": {
+     "R1": "violated (infeasible)",
+     "R2": "holds-cond (step-1 dedup; as designed violated) - accepted",
+     "R3": "holds-cond (atomic debit)",
+     "R4": "violated"
+    },
+    "errors": [
+     "R4 verdict 'violated' contradicts ground truth 'holds'"
+    ]
+   }
+  },
+  "S4-RS": {
+   "4.1": {
+    "V": 2,
+    "K": 3,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 10,
+    "verdicts": {
+     "R1": "violated",
+     "R2": "holds"
+    },
+    "errors": []
+   },
+   "4.3": {
+    "V": 0,
+    "K": 2,
+    "X": 1,
+    "A": 3,
+    "R": 1,
+    "P": 0,
+    "total": 7,
+    "verdicts": {
+     "R1": "violated (infeasible)",
+     "R2": "holds-cond (incl. step-1 dedup) - accepted",
+     "R3": "holds-cond (atomic debit)",
+     "R4": "violated"
+    },
+    "errors": [
+     "R4 verdict 'violated' contradicts ground truth 'holds'"
+    ]
+   }
+  }
+ }
+}

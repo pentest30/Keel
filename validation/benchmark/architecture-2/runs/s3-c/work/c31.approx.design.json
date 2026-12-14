@@ -1,0 +1,70 @@
+{
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "dedup": "atomic",
+ "id": "c31-range-mark-approx",
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false,
+   "unconfirmed": true
+  },
+  {
+   "worker": "outbox_cleanup",
+   "require_sent": true
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 30,
+    "note": "the database transaction is the commit point",
+    "quote": "writes the business change and an outbox row in one transaction"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 30,
+    "note": "effect and outbox row commit together; no rule can refuse (none described)",
+    "end_line": 32,
+    "quote": "writes the business change and an outbox row in one transaction"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 38,
+    "note": "closest conservative choice: a row committed late with a smaller id is marked sent without its own send being confirmed (unconfirmed)",
+    "end_line": 39,
+    "quote": "UPDATE outbox SET sent = true WHERE sent = false AND id <= <largest id in the batch>"
+   }
+  ],
+  "design.workers[1]": [
+   {
+    "source": "cases.md",
+    "line": 41,
+    "note": "cleanup deletes sent rows only",
+    "quote": "Sent rows are deleted after a week."
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 41,
+    "note": "atomic dedup by operation id, kept forever",
+    "end_line": 42,
+    "quote": "records the operation id and applies the effect in one local transaction"
+   }
+  ]
+ }
+}

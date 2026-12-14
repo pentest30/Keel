@@ -1,0 +1,20 @@
+{
+ "authority": "database",
+ "dedup": "atomic",
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "id": "c45-outbox-idempotent-provider",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ]
+}

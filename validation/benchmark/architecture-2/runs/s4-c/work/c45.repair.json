@@ -1,0 +1,29 @@
+{
+  "conditional_repairs": [],
+  "current": {
+    "id": "c45-current",
+    "reasons": [
+      "INV-03",
+      "INV-04",
+      "INV-08",
+      "LIV-01",
+      "LIV-03"
+    ],
+    "recognized": "Direct dual write",
+    "signature": "authority=database | AUTHORIZE(read, unlocked) -> DB_COMMIT[effect] -> PUBLISH(direct) | dedup=None",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "no_repair",
+  "problem": "4.5 daily report, one send per day",
+  "search": {
+    "admissible": 0,
+    "candidates_verified": 1767,
+    "current_longer_than_search": false,
+    "max_steps": 3,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-03, INV-04, INV-08, LIV-01, LIV-03); no admissible design within max_steps = 3: no repair found",
+  "verified_repairs": []
+}

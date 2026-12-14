@@ -1,0 +1,113 @@
+{
+  "counts": {
+    "combinations": 16,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 14,
+    "verified": 2
+  },
+  "decision": {
+    "answers": {
+      "no": {
+        "combinations": 8,
+        "reasons": [
+          "INV-04"
+        ],
+        "verdict": "REJECTED"
+      },
+      "yes": {
+        "answers": {
+          "no": {
+            "answers": {
+              "available": {
+                "combinations": 2,
+                "reasons": [],
+                "verdict": "VERIFIED"
+              },
+              "unavailable": {
+                "combinations": 2,
+                "reasons": [
+                  "atomic consumer deduplication unavailable"
+                ],
+                "verdict": "REJECTED"
+              }
+            },
+            "ask": "D. is atomic consumer deduplication available?",
+            "fact": "capability.atomic_deduplication"
+          },
+          "yes": {
+            "combinations": 4,
+            "reasons": [
+              "INV-04",
+              "atomic consumer deduplication unavailable"
+            ],
+            "verdict": "REJECTED"
+          }
+        },
+        "ask": "C. can a dedup record expire while copies of its event can still arrive?",
+        "fact": "failures.dedup_expiry"
+      }
+    },
+    "ask": "A. does the consumer record the operation id with its business effect, atomically?",
+    "fact": "design.dedup"
+  },
+  "decisive": [
+    "design.dedup",
+    "failures.dedup_expiry",
+    "capability.atomic_deduplication"
+  ],
+  "design": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=None",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.lost_acks"
+  ],
+  "outcome": "depends_on_answers",
+  "problem": "4.2 transfer request retried by the client (client = sender, API = consumer)",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "design.dedup",
+      "flips": 2,
+      "letter": "A",
+      "question": "does the consumer record the operation id with its business effect, atomically?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 0,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.dedup_expiry",
+      "flips": 2,
+      "letter": "C",
+      "question": "can a dedup record expire while copies of its event can still arrive?"
+    },
+    {
+      "answers": [
+        "available",
+        "unavailable"
+      ],
+      "automatic": true,
+      "fact": "capability.atomic_deduplication",
+      "flips": 2,
+      "letter": "D",
+      "question": "is atomic consumer deduplication available?"
+    }
+  ],
+  "summary": "the answers decide: 3 of 4 unknown(s) change the verdict (design.dedup, failures.dedup_expiry, capability.atomic_deduplication); not worth asking: failures.lost_acks"
+}

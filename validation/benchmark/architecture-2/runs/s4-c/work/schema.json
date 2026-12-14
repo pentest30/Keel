@@ -1,0 +1,1401 @@
+{
+  "candidate_ids": {
+    "authorities": {
+      "br": "broker",
+      "db": "database",
+      "jr": "journal"
+    },
+    "db_commit": "C.<flags>, flags in this order: c = check, e = effect, o = outbox, h = history (e.g. C.ce, C.ceo, C.eo).",
+    "example": "db:C.ceo|orelay,oexp+|dedup = database authority; DB_COMMIT[check+effect+outbox]; RELAY(outbox) and EXPIRE(outbox, after ACK); atomic consumer dedup.",
+    "grammar": "<authority>:<step codes joined by '>'>|<worker codes joined by ',' or '-'>|<dedup or nodedup>",
+    "steps": [
+      {
+        "code": "R",
+        "step": "AUTHORIZE(read, unlocked)"
+      },
+      {
+        "code": "A",
+        "step": "APPEND[unguarded]"
+      },
+      {
+        "code": "Ag",
+        "step": "APPEND[expected-version]"
+      },
+      {
+        "code": "P",
+        "step": "PUBLISH(direct)"
+      },
+      {
+        "code": "S",
+        "step": "STAGE"
+      },
+      {
+        "code": "L",
+        "step": "RELEASE"
+      },
+      {
+        "code": "J",
+        "step": "JOURNAL[unguarded]"
+      },
+      {
+        "code": "Jg",
+        "step": "JOURNAL[expected-version]"
+      }
+    ],
+    "usage": "Pass a candidate id as keel_verify protocol_id to verify it fully, with every property's evidence.",
+    "weaker_variants": "Never synthesized: their codes, marked with '!', only name a design given to Keel. C.<flags>! (swallows_errors), orelay!u (unconfirmed), orelay!g (gives_up).",
+    "workers": [
+      {
+        "code": "orelay",
+        "json": {
+          "ordered": false,
+          "worker": "outbox_relay"
+        },
+        "worker": "RELAY(outbox)"
+      },
+      {
+        "code": "orelay#",
+        "json": {
+          "ordered": true,
+          "worker": "outbox_relay"
+        },
+        "worker": "RELAY(outbox, ordered)"
+      },
+      {
+        "code": "orelay@",
+        "json": {
+          "ordered": true,
+          "positional": true,
+          "worker": "outbox_relay"
+        },
+        "worker": "RELAY(outbox, ordered, replay from position)"
+      },
+      {
+        "code": "oexp+",
+        "json": {
+          "require_sent": true,
+          "worker": "outbox_cleanup"
+        },
+        "worker": "EXPIRE(outbox, after ACK)"
+      },
+      {
+        "code": "oexp!",
+        "json": {
+          "require_sent": false,
+          "worker": "outbox_cleanup"
+        },
+        "worker": "EXPIRE(outbox, any time)"
+      },
+      {
+        "code": "proj",
+        "json": {
+          "worker": "projector"
+        },
+        "worker": "PROJECT(log -> db)"
+      },
+      {
+        "code": "lexp+",
+        "json": {
+          "require_projected": true,
+          "worker": "log_expiry"
+        },
+        "worker": "EXPIRE(log, after projection)"
+      },
+      {
+        "code": "lexp!",
+        "json": {
+          "require_projected": false,
+          "worker": "log_expiry"
+        },
+        "worker": "EXPIRE(log, any time)"
+      },
+      {
+        "code": "hrelay",
+        "json": {
+          "ordered": false,
+          "worker": "history_relay"
+        },
+        "worker": "RECONSTRUCT+RELAY(history)"
+      },
+      {
+        "code": "hrelay#",
+        "json": {
+          "ordered": true,
+          "worker": "history_relay"
+        },
+        "worker": "RECONSTRUCT+RELAY(history, ordered)"
+      },
+      {
+        "code": "hrelay@",
+        "json": {
+          "ordered": true,
+          "positional": true,
+          "worker": "history_relay"
+        },
+        "worker": "RECONSTRUCT+RELAY(history, ordered, replay from position)"
+      },
+      {
+        "code": "hexp+",
+        "json": {
+          "require_published": true,
+          "worker": "history_expiry"
+        },
+        "worker": "EXPIRE(history, after publication)"
+      },
+      {
+        "code": "hexp!",
+        "json": {
+          "require_published": false,
+          "worker": "history_expiry"
+        },
+        "worker": "EXPIRE(history, any time)"
+      },
+      {
+        "code": "res+",
+        "json": {
+          "fence": true,
+          "ordered": false,
+          "worker": "resolver"
+        },
+        "worker": "RESOLVE(staged, evidence + ABORT fence)"
+      },
+      {
+        "code": "res+#",
+        "json": {
+          "fence": true,
+          "ordered": true,
+          "worker": "resolver"
+        },
+        "worker": "RESOLVE(staged, evidence + ABORT fence, ordered)"
+      },
+      {
+        "code": "res!",
+        "json": {
+          "fence": false,
+          "ordered": false,
+          "worker": "resolver"
+        },
+        "worker": "RESOLVE(staged, discard on timeout)"
+      },
+      {
+        "code": "res!#",
+        "json": {
+          "fence": false,
+          "ordered": true,
+          "worker": "resolver"
+        },
+        "worker": "RESOLVE(staged, discard on timeout, ordered)"
+      },
+      {
+        "code": "jproj",
+        "json": {
+          "worker": "journal_projector"
+        },
+        "worker": "PROJECT(journal -> db)"
+      },
+      {
+        "code": "jrelay",
+        "json": {
+          "after_projection": false,
+          "ordered": false,
+          "worker": "journal_relay"
+        },
+        "worker": "RELAY(journal)"
+      },
+      {
+        "code": "jrelay.d",
+        "json": {
+          "after_projection": true,
+          "ordered": false,
+          "worker": "journal_relay"
+        },
+        "worker": "RELAY(journal, after projection)"
+      },
+      {
+        "code": "jrelay#",
+        "json": {
+          "after_projection": false,
+          "ordered": true,
+          "worker": "journal_relay"
+        },
+        "worker": "RELAY(journal, ordered)"
+      },
+      {
+        "code": "jrelay#.d",
+        "json": {
+          "after_projection": true,
+          "ordered": true,
+          "worker": "journal_relay"
+        },
+        "worker": "RELAY(journal, ordered, after projection)"
+      },
+      {
+        "code": "jexp+",
+        "json": {
+          "require_done": true,
+          "worker": "journal_expiry"
+        },
+        "worker": "EXPIRE(journal, after projection and publication)"
+      },
+      {
+        "code": "jexp!",
+        "json": {
+          "require_done": false,
+          "worker": "journal_expiry"
+        },
+        "worker": "EXPIRE(journal, any time)"
+      }
+    ]
+  },
+  "evidence": {
+    "about": "Optional, in a problem and in a design: what supports each fact of the model, so a reviewer can check it. Evidence never changes a verdict; keel_verify reports the facts that cite evidence and the claims about the system that none supports.",
+    "claims": "Reported without evidence when their document cites some: every fact of a design (a design that cites evidence describes a running system); in a problem, each capability declared yes or no and each failure declared less likely than its default (a fault turned off, fewer crashes). Requirements and allowed authorities are the question, not claims. A capability nothing supports should stay unknown.",
+    "design_facts": [
+      "design.authority",
+      "design.steps[i] (i from 0, one per step)",
+      "design.workers[i] (i from 0, one per worker)",
+      "design.workers (a design without workers: what shows that nothing else does the work, such as no job reading the outbox)",
+      "design.dedup (how the consumer deduplicates)",
+      "design.acks_failures (whether the consumer acknowledges a delivery whose handler failed: where it acknowledges, and what a failure does before that)"
+    ],
+    "example": {
+      "design.steps[0]": [
+        {
+          "end_line": 57,
+          "line": 42,
+          "note": "the order and its outbox row commit in one transaction",
+          "quote": "let tx = db.begin()?; insert_order(&tx, &order)?; insert_outbox(&tx, &event)?; tx.commit()?;",
+          "source": "src/orders/place_order.rs"
+        }
+      ],
+      "design.workers[0]": [
+        {
+          "line": 18,
+          "note": "polls unsent rows and marks them sent once the broker acknowledges",
+          "source": "src/outbox/relay.rs"
+        }
+      ]
+    },
+    "item": [
+      {
+        "meaning": "A repository path, a document, or who confirmed the fact.",
+        "name": "source",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "meaning": "First line cited in source.",
+        "name": "line",
+        "required": false,
+        "type": "integer >= 1"
+      },
+      {
+        "meaning": "Last line cited, for a range; needs line.",
+        "name": "end_line",
+        "required": false,
+        "type": "integer >= line"
+      },
+      {
+        "meaning": "A short excerpt of source at those lines.",
+        "name": "quote",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "meaning": "Why the source supports the fact.",
+        "name": "note",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "names": "The same names as keel_unknowns facts (design.dedup, design.acks_failures, failures.<name>, capability.<name>).",
+    "problem_facts": [
+      "allowed_authorities",
+      "capability.atomic_local_transaction",
+      "capability.durable_broker_log",
+      "capability.conditional_append",
+      "capability.durable_staging",
+      "capability.committed_change_history",
+      "capability.atomic_deduplication",
+      "capability.durable_journal",
+      "requirements.db_first_visibility",
+      "requirements.at_most_once_effect",
+      "requirements.eventual_publication",
+      "requirements.eventual_materialization",
+      "requirements.eventual_consumer_effect",
+      "requirements.per_key_order",
+      "requirements.per_key_convergence",
+      "failures.max_crashes",
+      "failures.client_retries",
+      "failures.lost_acks",
+      "failures.db_rollback",
+      "failures.broker_unavailable",
+      "failures.journal_unavailable",
+      "failures.dedup_expiry",
+      "failures.append_dedup_window"
+    ],
+    "shape": "Object {fact: [item, ...]}: each list names at least one item, each key a fact of the document that holds the map."
+  },
+  "problem": {
+    "about": "A keel.problem/0.1 document: where the decision may be committed, what the infrastructure guarantees, what must hold, the finite domain explored and the failures injected. Unknown fields are rejected.",
+    "authorities": [
+      {
+        "commit_point": "a db_commit step",
+        "label": "database",
+        "value": "database"
+      },
+      {
+        "commit_point": "an append step",
+        "label": "broker / event store",
+        "value": "broker"
+      },
+      {
+        "commit_point": "a journal step",
+        "label": "independent journal",
+        "value": "journal"
+      }
+    ],
+    "capabilities": [
+      {
+        "label": "atomic local transaction",
+        "meaning": "Several local writes (and an invariant check) commit atomically in the database.",
+        "name": "atomic_local_transaction"
+      },
+      {
+        "label": "durable replayable broker log",
+        "meaning": "The broker keeps a durable, replayable log and deduplicates appends by operation id.",
+        "name": "durable_broker_log"
+      },
+      {
+        "label": "conditional (expected-version) append",
+        "meaning": "An append succeeds only if an expected version / invariant guard still holds.",
+        "name": "conditional_append"
+      },
+      {
+        "label": "durable invisible staging",
+        "meaning": "The broker can durably hold a message invisible until it is released.",
+        "name": "durable_staging"
+      },
+      {
+        "label": "committed change history (CDC)",
+        "meaning": "The database exposes retained, ordered committed change history (CDC).",
+        "name": "committed_change_history"
+      },
+      {
+        "label": "atomic consumer deduplication",
+        "meaning": "The consumer records the event's operation id and applies the business effect in one atomic step.",
+        "name": "atomic_deduplication"
+      },
+      {
+        "label": "independent durable journal",
+        "meaning": "An independent durable journal: appends are durable, deduplicated by operation id, ordered per aggregate, with an expected-version guard.",
+        "name": "durable_journal"
+      }
+    ],
+    "domain": [
+      {
+        "meaning": "Units available on each aggregate (e.g. stock).",
+        "name": "stock",
+        "required": true,
+        "type": "integer 0..255"
+      },
+      {
+        "meaning": "Units requested by each concurrent operation: one entry per operation (op1, op2, ...).",
+        "name": "quantities",
+        "required": true,
+        "type": "array of 1 to 3 integers >= 1"
+      },
+      {
+        "meaning": "Aggregate targeted by each operation; capacity and ordering apply per aggregate. Omit for a single aggregate.",
+        "name": "keys",
+        "required": false,
+        "type": "array of integers 0..2, one per operation"
+      }
+    ],
+    "example": {
+      "allowed_authorities": [
+        "database",
+        "broker"
+      ],
+      "capabilities": {
+        "atomic_deduplication": "unknown",
+        "atomic_local_transaction": "unknown",
+        "committed_change_history": "unknown",
+        "conditional_append": "unknown",
+        "durable_broker_log": "unknown",
+        "durable_staging": "unknown"
+      },
+      "domain": {
+        "quantities": [
+          60,
+          60
+        ],
+        "stock": 100
+      },
+      "failures": {
+        "broker_unavailable": true,
+        "client_retries": true,
+        "db_rollback": true,
+        "journal_unavailable": true,
+        "lost_acks": true,
+        "max_crashes": 1
+      },
+      "limits": {
+        "max_candidates": 20000,
+        "max_states": 500000,
+        "max_steps": 3
+      },
+      "name": "Order confirmation, database-first visibility",
+      "requirements": {
+        "at_most_once_effect": true,
+        "db_first_visibility": true,
+        "eventual_consumer_effect": true,
+        "eventual_materialization": true,
+        "eventual_publication": true,
+        "per_key_order": false
+      },
+      "schema": "keel.problem/0.1"
+    },
+    "failures": [
+      {
+        "default": 1,
+        "meaning": "Crashes per run (volatile state lost, durable state kept): of the application, or of a relay or consumer between a send and its record.",
+        "name": "max_crashes",
+        "type": "integer 0..3"
+      },
+      {
+        "default": true,
+        "meaning": "Clients may retry a failed request with the same operation id.",
+        "name": "client_retries",
+        "type": "boolean"
+      },
+      {
+        "default": true,
+        "meaning": "A send can succeed without its sender recording it, with no crash, so it is sent again: the acknowledgement is lost, or the write that records the send fails, also when the transport has no acknowledgement (a file drop). Applies to relays (the row is re-sent) and consumers (the copy is redelivered). A crash between a send and its record does the same even with this off, within max_crashes; turn both off only if every send is recorded atomically with it.",
+        "name": "lost_acks",
+        "type": "boolean"
+      },
+      {
+        "default": true,
+        "meaning": "A local database transaction can fail and roll back: the request's commit, or a consumer's effect. What a db_commit with swallows_errors and a consumer with acks_failures lose.",
+        "name": "db_rollback",
+        "type": "boolean"
+      },
+      {
+        "default": true,
+        "meaning": "The broker can be temporarily unavailable: a send on the request path fails, and an outbox_relay with gives_up or unconfirmed loses rows.",
+        "name": "broker_unavailable",
+        "type": "boolean"
+      },
+      {
+        "default": true,
+        "meaning": "An independent journal can be temporarily unavailable to the request path.",
+        "name": "journal_unavailable",
+        "type": "boolean"
+      },
+      {
+        "default": false,
+        "meaning": "Consumer dedup records can expire while copies can still be redelivered.",
+        "name": "dedup_expiry",
+        "type": "boolean"
+      },
+      {
+        "default": false,
+        "meaning": "Broker and journal appends are deduplicated only within a window: a late client retry is a new append (enables INV-11, INV-12).",
+        "name": "append_dedup_window",
+        "type": "boolean"
+      }
+    ],
+    "fields": {
+      "allowed_authorities": "Non-empty array of authorities (below): where the authoritative business decision may be committed.",
+      "capabilities": "Object {capability: \"yes\" | \"no\" | \"unknown\"}. A missing capability is \"unknown\". Keel never assumes one: a design needing an unknown capability is CONDITIONAL, one needing a \"no\" capability is REJECTED. Start from unknown, as the example does; declare yes or no only with evidence.",
+      "domain": "The finite business domain explored (below).",
+      "evidence": "Optional; what supports each fact of the problem (keel_schema part=evidence). Never changes a verdict.",
+      "failures": "Optional; the failures injected (below, with defaults).",
+      "limits": "Optional; exploration and search budgets (below, with defaults).",
+      "name": "Free text. Optional over MCP.",
+      "requirements": "Object of booleans (below). The first five are required.",
+      "schema": "\"keel.problem/0.1\". Optional over MCP (filled in when absent)."
+    },
+    "limits": [
+      {
+        "default": 500000,
+        "meaning": "State budget per candidate model; beyond it the verdict is INCONCLUSIVE.",
+        "name": "max_states",
+        "type": "integer >= 1"
+      },
+      {
+        "default": 3,
+        "meaning": "Request-path steps per synthesized candidate (keel_synthesize, keel_compare).",
+        "name": "max_steps",
+        "type": "integer 1..4"
+      },
+      {
+        "default": 20000,
+        "meaning": "Candidates verified per synthesis; beyond it the search is truncated.",
+        "name": "max_candidates",
+        "type": "integer"
+      },
+      {
+        "default": false,
+        "meaning": "Explore independent aggregates together instead of separately (same verdicts, more states).",
+        "name": "explore_product",
+        "type": "boolean"
+      }
+    ],
+    "requirements": [
+      {
+        "enables": [
+          "INV-05"
+        ],
+        "meaning": "The database effect is committed before the event becomes visible.",
+        "name": "db_first_visibility",
+        "required": true,
+        "type": "boolean"
+      },
+      {
+        "enables": [
+          "INV-04"
+        ],
+        "meaning": "The consumer applies each event's business effect at most once.",
+        "name": "at_most_once_effect",
+        "required": true,
+        "type": "boolean"
+      },
+      {
+        "enables": [
+          "LIV-01"
+        ],
+        "meaning": "Every authorized decision is eventually published.",
+        "name": "eventual_publication",
+        "required": true,
+        "type": "boolean"
+      },
+      {
+        "enables": [
+          "INV-06",
+          "LIV-02"
+        ],
+        "meaning": "Every authorized decision eventually reaches the database, and the gap stays recoverable meanwhile.",
+        "name": "eventual_materialization",
+        "required": true,
+        "type": "boolean"
+      },
+      {
+        "enables": [
+          "LIV-03"
+        ],
+        "meaning": "The consumer eventually applies every authorized decision at least once.",
+        "name": "eventual_consumer_effect",
+        "required": true,
+        "type": "boolean"
+      },
+      {
+        "enables": [
+          "INV-09",
+          "INV-10"
+        ],
+        "meaning": "Events of one aggregate become visible, and are applied, in the order their decisions were authorized (every physical copy included).",
+        "name": "per_key_order",
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "enables": [
+          "LIV-04"
+        ],
+        "meaning": "The newest event of each aggregate is eventually the last one applied (an order-sensitive consumer converges).",
+        "name": "per_key_convergence",
+        "required": false,
+        "type": "boolean"
+      }
+    ]
+  },
+  "properties": {
+    "about": "Safety properties (INV) must hold in every reachable state; a violation comes with the shortest trace to it. Liveness properties (LIV) must hold on every fair run; a violation comes with a lasso (a prefix, then a cycle or a stop). Notation: A(e) decision authorized, D(e) database effect, P(e) event visible, N(e) consumer effects, R(e) durable record to publish from.",
+    "list": [
+      {
+        "checked_when": [
+          "always checked"
+        ],
+        "formula": "G(P(e) -> A(e))",
+        "kind": "safety",
+        "origin": "spec v0.1",
+        "property": "INV-01",
+        "title": "No event for an unauthorized decision"
+      },
+      {
+        "checked_when": [
+          "always checked"
+        ],
+        "formula": "G(D(e) -> A(e))",
+        "kind": "safety",
+        "origin": "spec v0.1",
+        "property": "INV-02",
+        "title": "No database effect for an unauthorized decision"
+      },
+      {
+        "checked_when": [
+          "always checked"
+        ],
+        "formula": "G((A(e) and not P(e)) -> R(e))",
+        "kind": "safety",
+        "origin": "spec v0.1",
+        "property": "INV-03",
+        "title": "Recoverable publication gap"
+      },
+      {
+        "checked_when": [
+          "requirements.at_most_once_effect"
+        ],
+        "formula": "G(N(e) <= 1)",
+        "kind": "safety",
+        "origin": "spec v0.1",
+        "property": "INV-04",
+        "title": "At-most-once consumer business effect"
+      },
+      {
+        "checked_when": [
+          "requirements.db_first_visibility"
+        ],
+        "formula": "G(P(e) -> D(e))",
+        "kind": "safety",
+        "origin": "spec v0.1",
+        "property": "INV-05",
+        "title": "Database-first visibility"
+      },
+      {
+        "checked_when": [
+          "requirements.eventual_materialization"
+        ],
+        "formula": "G((A(e) and not D(e)) -> R_D(e))",
+        "kind": "safety",
+        "origin": "proposed v0.2",
+        "property": "INV-06",
+        "title": "Recoverable materialization gap"
+      },
+      {
+        "checked_when": [
+          "always checked"
+        ],
+        "formula": "G(not (A(e) and Abort(e)))",
+        "kind": "safety",
+        "origin": "proposed v0.2",
+        "property": "INV-07",
+        "title": "Decisions are irrevocable"
+      },
+      {
+        "checked_when": [
+          "always checked"
+        ],
+        "formula": "G(for each aggregate k: sum of authorized quantities on k <= stock)",
+        "kind": "safety",
+        "origin": "proposed v0.2",
+        "property": "INV-08",
+        "title": "Domain capacity respected (per aggregate)"
+      },
+      {
+        "checked_when": [
+          "requirements.per_key_order"
+        ],
+        "formula": "G((key(e) = key(f) and A(e) before A(f) and P(f)) -> P(e))",
+        "kind": "safety",
+        "origin": "proposed v0.2 (FR-01 ordering)",
+        "property": "INV-09",
+        "title": "Per-aggregate publication order"
+      },
+      {
+        "checked_when": [
+          "requirements.per_key_order"
+        ],
+        "formula": "G((key(e) = key(f) and A(e) before A(f) and copy(e) published after P(f)) -> copy discarded by dedup)",
+        "kind": "safety",
+        "origin": "proposed v0.2 (FR-01 ordering, physical deliveries)",
+        "property": "INV-10",
+        "title": "Per-aggregate delivery order (every physical copy)"
+      },
+      {
+        "checked_when": [
+          "failures.append_dedup_window"
+        ],
+        "formula": "G(records(e) <= 1)",
+        "kind": "safety",
+        "origin": "proposed v0.2 (append deduplication window)",
+        "property": "INV-11",
+        "title": "At most one authoritative record per decision"
+      },
+      {
+        "checked_when": [
+          "failures.append_dedup_window"
+        ],
+        "formula": "G(Rejected(e) -> not A(e))",
+        "kind": "safety",
+        "origin": "proposed v0.2 (append deduplication window)",
+        "property": "INV-12",
+        "title": "No rejection reported for a recorded decision"
+      },
+      {
+        "checked_when": [
+          "requirements.eventual_publication"
+        ],
+        "formula": "G(A(e) -> F P(e))",
+        "kind": "liveness",
+        "origin": "spec v0.1",
+        "property": "LIV-01",
+        "title": "Eventual visible publication"
+      },
+      {
+        "checked_when": [
+          "requirements.eventual_materialization"
+        ],
+        "formula": "G(A(e) -> F D(e))",
+        "kind": "liveness",
+        "origin": "spec v0.1",
+        "property": "LIV-02",
+        "title": "Eventual database materialization"
+      },
+      {
+        "checked_when": [
+          "requirements.eventual_consumer_effect"
+        ],
+        "formula": "G(A(e) -> F N(e) >= 1)",
+        "kind": "liveness",
+        "origin": "proposed v0.2",
+        "property": "LIV-03",
+        "title": "Eventual consumer business effect"
+      },
+      {
+        "checked_when": [
+          "requirements.per_key_convergence"
+        ],
+        "formula": "G(newest_k(e) -> F last_applied_k = e)",
+        "kind": "liveness",
+        "origin": "proposed v0.2 (FR-01 ordering, convergence)",
+        "property": "LIV-04",
+        "title": "Per-aggregate convergence (newest event applied last)"
+      },
+      {
+        "checked_when": [
+          "always checked"
+        ],
+        "formula": "G(staged(e) -> F not staged(e))",
+        "kind": "liveness",
+        "origin": "proposed v0.2 (non-circular validation: orphaned intents)",
+        "property": "LIV-05",
+        "title": "Staged events are eventually resolved"
+      }
+    ]
+  },
+  "protocol": {
+    "about": "A protocol (design): the request handler's steps, each one atomic; background workers that relay, project, resolve or expire durable records; and how the consumer deduplicates and acknowledges. Worker sets hold at most one worker of each kind.",
+    "commit_point": "The step that commits the decision: the first db_commit (database authority), append (broker) or journal (journal). keel_verify checks any composition and reports what goes wrong; keel_synthesize only builds candidates that have one.",
+    "constraints": [
+      "steps: 1 to 8 entries.",
+      "A positional relay requires ordered = true.",
+      "A fenced resolver never waits (wait requires fence = false).",
+      "evidence: every key is a fact of this design (design.steps[i] needs a step i)."
+    ],
+    "dedup": [
+      {
+        "meaning": "Every delivery applies the business effect.",
+        "value": "none"
+      },
+      {
+        "meaning": "The consumer records the event's operation id and applies the effect in one atomic step; redelivered copies of the same operation are discarded.",
+        "needs": [
+          "atomic_deduplication"
+        ],
+        "value": "atomic"
+      }
+    ],
+    "example": {
+      "authority": "database",
+      "dedup": "atomic",
+      "description": "Business effect and event record commit atomically; a relay publishes and retries.",
+      "id": "outbox",
+      "name": "Transactional outbox with relay and atomic consumer dedup",
+      "pattern": "Transactional Outbox",
+      "steps": [
+        {
+          "check": true,
+          "effect": true,
+          "history": false,
+          "outbox": true,
+          "primitive": "db_commit"
+        }
+      ],
+      "workers": [
+        {
+          "ordered": false,
+          "worker": "outbox_relay"
+        },
+        {
+          "require_sent": true,
+          "worker": "outbox_cleanup"
+        }
+      ]
+    },
+    "fields": {
+      "acks_failures": "Optional boolean, default false. Weaker than a consumer should be, never synthesized: the consumer acknowledges a delivery even when its handler fails, so the failed effect is never applied.",
+      "authority": "database | broker | journal: where the decision is committed (keel_schema part=problem, authorities).",
+      "dedup": "\"none\" | \"atomic\": the consumer's deduplication.",
+      "description": "String. Optional over MCP.",
+      "evidence": "Optional; what supports each fact of the design (keel_schema part=evidence). Never changes a verdict.",
+      "id": "String. Optional over MCP (default \"custom\").",
+      "name": "String. Optional over MCP (default: the id).",
+      "pattern": "Optional classification label; never used to decide validity.",
+      "steps": "Array of 1 to 8 steps, executed in order by the request handler. Each is {\"primitive\": ..., fields}.",
+      "workers": "Array of background workers, possibly empty. Each is {\"worker\": ..., fields}."
+    },
+    "steps": [
+      {
+        "example": {
+          "primitive": "read_check"
+        },
+        "example_needs": [],
+        "fields": {},
+        "meaning": "AUTHORIZE outside any transaction: read the authoritative state and remember the verdict in memory (check-then-act; not concurrency-safe on its own). Only meaningful first, before a commit point that does not re-check.",
+        "primitive": "read_check"
+      },
+      {
+        "example": {
+          "check": true,
+          "effect": true,
+          "history": false,
+          "outbox": true,
+          "primitive": "db_commit"
+        },
+        "example_needs": [
+          "atomic_local_transaction"
+        ],
+        "fields": {
+          "check": {
+            "meaning": "Re-validate the domain invariant inside the transaction.",
+            "required": true,
+            "type": "boolean"
+          },
+          "effect": {
+            "meaning": "Write the business effect D(e).",
+            "required": true,
+            "type": "boolean"
+          },
+          "history": {
+            "meaning": "Make the change visible in committed change history (CDC), read by a history_relay worker.",
+            "required": true,
+            "type": "boolean"
+          },
+          "outbox": {
+            "meaning": "Write a durable outbox record, read by an outbox_relay worker.",
+            "required": true,
+            "type": "boolean"
+          },
+          "swallows_errors": {
+            "default": false,
+            "meaning": "Weaker than a commit should be, never synthesized: the handler catches a failure inside the transaction and goes on, so the writes made before it commit (an outbox row without its effect, for example).",
+            "required": false,
+            "type": "boolean"
+          }
+        },
+        "meaning": "DB_COMMIT: one local transaction (an atomicity boundary). The commit point under database authority.",
+        "primitive": "db_commit"
+      },
+      {
+        "example": {
+          "guard": true,
+          "primitive": "append"
+        },
+        "example_needs": [
+          "durable_broker_log",
+          "conditional_append"
+        ],
+        "fields": {
+          "guard": {
+            "meaning": "Conditional append: the expected version is re-validated atomically with the append.",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "APPEND the event to the broker log, making it visible. The commit point under broker authority.",
+        "primitive": "append"
+      },
+      {
+        "example": {
+          "primitive": "publish"
+        },
+        "example_needs": [],
+        "fields": {},
+        "meaning": "Direct publish with no durable recovery record (a dual write).",
+        "primitive": "publish"
+      },
+      {
+        "example": {
+          "primitive": "stage"
+        },
+        "example_needs": [
+          "durable_staging"
+        ],
+        "fields": {},
+        "meaning": "STAGE: durably hold the event in the broker, invisible to consumers.",
+        "primitive": "stage"
+      },
+      {
+        "example": {
+          "primitive": "release"
+        },
+        "example_needs": [
+          "durable_staging"
+        ],
+        "fields": {},
+        "meaning": "RELEASE a staged event (make it visible), only with commit evidence.",
+        "primitive": "release"
+      },
+      {
+        "example": {
+          "guard": true,
+          "primitive": "journal"
+        },
+        "example_needs": [
+          "durable_journal"
+        ],
+        "fields": {
+          "guard": {
+            "meaning": "Expected-version append on the aggregate's journal stream.",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "APPEND the decision to an independent durable journal (not visible to consumers). The commit point under journal authority.",
+        "primitive": "journal"
+      }
+    ],
+    "workers": [
+      {
+        "example": {
+          "ordered": false,
+          "worker": "outbox_relay"
+        },
+        "example_needs": [],
+        "fields": {
+          "gives_up": {
+            "default": false,
+            "meaning": "Weaker than a relay should be, never synthesized: stops retrying a row once its retries fail and marks it failed, so it is never sent again.",
+            "required": false,
+            "type": "boolean"
+          },
+          "ordered": {
+            "default": false,
+            "meaning": "Rows of one aggregate are relayed in commit order (head-of-line).",
+            "required": false,
+            "type": "boolean"
+          },
+          "positional": {
+            "default": false,
+            "meaning": "Progress is one recorded position per aggregate; after a lost ACK everything from it is re-sent, in order (log-tailing connectors). Requires ordered = true.",
+            "required": false,
+            "type": "boolean"
+          },
+          "unconfirmed": {
+            "default": false,
+            "meaning": "Weaker than a relay should be, never synthesized: marks a row sent without waiting for the broker's confirmation, so a message the broker drops counts as sent.",
+            "required": false,
+            "type": "boolean"
+          }
+        },
+        "meaning": "RELAY: publish pending outbox records, mark them sent on ACK; retries until acknowledged.",
+        "worker": "outbox_relay"
+      },
+      {
+        "example": {
+          "require_sent": true,
+          "worker": "outbox_cleanup"
+        },
+        "example_needs": [],
+        "fields": {
+          "require_sent": {
+            "meaning": "Delete an outbox record only after a confirmed send (false = any time: unsafe).",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "EXPIRE outbox records.",
+        "worker": "outbox_cleanup"
+      },
+      {
+        "example": {
+          "worker": "projector"
+        },
+        "example_needs": [
+          "durable_broker_log"
+        ],
+        "fields": {},
+        "meaning": "PROJECT broker log entries into the database (effect and checkpoint atomic).",
+        "worker": "projector"
+      },
+      {
+        "example": {
+          "require_projected": true,
+          "worker": "log_expiry"
+        },
+        "example_needs": [
+          "durable_broker_log"
+        ],
+        "fields": {
+          "require_projected": {
+            "meaning": "Expire a log entry only after it was projected.",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "EXPIRE broker log entries.",
+        "worker": "log_expiry"
+      },
+      {
+        "example": {
+          "ordered": false,
+          "worker": "history_relay"
+        },
+        "example_needs": [
+          "committed_change_history"
+        ],
+        "fields": {
+          "ordered": {
+            "default": false,
+            "meaning": "Rows of one aggregate are relayed in commit order (head-of-line).",
+            "required": false,
+            "type": "boolean"
+          },
+          "positional": {
+            "default": false,
+            "meaning": "Progress is one recorded position per aggregate; after a lost ACK everything from it is re-sent, in order (log-tailing connectors). Requires ordered = true.",
+            "required": false,
+            "type": "boolean"
+          }
+        },
+        "meaning": "RECONSTRUCT the event from retained change history and RELAY it; checkpoint on ACK.",
+        "worker": "history_relay"
+      },
+      {
+        "example": {
+          "require_published": true,
+          "worker": "history_expiry"
+        },
+        "example_needs": [
+          "committed_change_history"
+        ],
+        "fields": {
+          "require_published": {
+            "meaning": "Expire history only after the publication checkpoint.",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "EXPIRE change history.",
+        "worker": "history_expiry"
+      },
+      {
+        "example": {
+          "fence": true,
+          "ordered": false,
+          "worker": "resolver"
+        },
+        "example_needs": [
+          "atomic_local_transaction"
+        ],
+        "fields": {
+          "cleanup": {
+            "default": false,
+            "meaning": "The commit evidence is a marker row the resolver deletes after publishing, before acknowledging the staged event.",
+            "required": false,
+            "type": "boolean"
+          },
+          "fence": {
+            "meaning": "Without commit evidence, record an ABORT in the database atomically so a late commit is refused (needs atomic_local_transaction). false = decide without a fence.",
+            "required": true,
+            "type": "boolean"
+          },
+          "ordered": {
+            "default": false,
+            "meaning": "Releases of one aggregate follow commit order.",
+            "required": false,
+            "type": "boolean"
+          },
+          "wait": {
+            "default": false,
+            "meaning": "Without a fence: when there is no commit evidence yet, leave the event staged and check again instead of discarding it. Requires fence = false.",
+            "required": false,
+            "type": "boolean"
+          }
+        },
+        "meaning": "RESOLVE staged events: release with commit evidence, discard with a recorded abort; otherwise fence, wait or discard on timeout.",
+        "worker": "resolver"
+      },
+      {
+        "example": {
+          "worker": "journal_projector"
+        },
+        "example_needs": [
+          "durable_journal"
+        ],
+        "fields": {},
+        "meaning": "PROJECT journal entries into the database (effect and checkpoint atomic).",
+        "worker": "journal_projector"
+      },
+      {
+        "example": {
+          "after_projection": false,
+          "ordered": false,
+          "worker": "journal_relay"
+        },
+        "example_needs": [
+          "durable_journal"
+        ],
+        "fields": {
+          "after_projection": {
+            "meaning": "Publish only once the database effect exists.",
+            "required": true,
+            "type": "boolean"
+          },
+          "ordered": {
+            "meaning": "Relay one aggregate's entries in journal order.",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "RELAY journal entries to the broker; checkpoint on ACK.",
+        "worker": "journal_relay"
+      },
+      {
+        "example": {
+          "require_done": true,
+          "worker": "journal_expiry"
+        },
+        "example_needs": [
+          "durable_journal"
+        ],
+        "fields": {
+          "require_done": {
+            "meaning": "Expire an entry only after projection and publication.",
+            "required": true,
+            "type": "boolean"
+          }
+        },
+        "meaning": "EXPIRE journal entries.",
+        "worker": "journal_expiry"
+      }
+    ]
+  },
+  "verdicts": {
+    "CONDITIONAL": "The design holds if the capabilities it needs that are declared \"unknown\" are confirmed. They are listed: each is a question to put to whoever runs that infrastructure.",
+    "INCONCLUSIVE": "The state budget (limits.max_states) was reached before exhaustion; raise it or shrink the domain.",
+    "NOT_EVALUATED": "Property level only, in synthesis: screening stopped at an earlier safety violation that already rejects the candidate.",
+    "REJECTED": "A property is violated (counterexample trace given), a needed capability is declared \"no\", or the authority is not allowed.",
+    "VERIFIED": "Every checked property holds in the complete finite model (model scope only: not a proof about deployed code).",
+    "synthesis_outcomes": {
+      "conditional_only": "No VERIFIED design, but some are CONDITIONAL.",
+      "inconclusive": "Budgets were reached before a conclusion.",
+      "no_valid_solution": "No admissible design: see relaxations.",
+      "solutions": "At least one design is VERIFIED."
+    }
+  },
+  "workload": {
+    "about": "keel_compare simulates verified designs under a keel.workload/0.1 document (a preset name or an inline object; unknown fields are rejected). Start from a preset and change what differs.",
+    "default_objectives": [
+      "acceptance_rate",
+      "acceptance_latency_p99",
+      "convergence_latency_p99",
+      "peak_backlog",
+      "peak_storage",
+      "recovery_time",
+      "duplicate_effects",
+      "cost"
+    ],
+    "example": {
+      "arrival": {
+        "kind": "constant",
+        "rate_per_s": 500.0
+      },
+      "broker": {
+        "capacity_per_s": null,
+        "latency_ms": 0.0
+      },
+      "cdc": {
+        "capacity_per_s": 800.0,
+        "latency_ms": 0.0
+      },
+      "consumer": {
+        "capacity_per_s": null,
+        "latency_ms": 0.0
+      },
+      "costs": {
+        "per_broker_op": 1e-06,
+        "per_consumer_op": 1e-06,
+        "per_db_op": 1e-06,
+        "per_gb_hour_storage": 0.01,
+        "per_journal_op": 1e-06,
+        "per_worker_op": 5e-07,
+        "unit": "cost units"
+      },
+      "db": {
+        "capacity_per_s": null,
+        "latency_ms": 0.0
+      },
+      "drain_s": 120.0,
+      "duration_s": 300.0,
+      "failures": {
+        "broker_outages": [
+          {
+            "end_s": 120.0,
+            "start_s": 60.0
+          }
+        ],
+        "consumer_ack_loss_probability": 0.0,
+        "db_outages": [],
+        "journal_outages": [],
+        "relay_ack_loss_probability": 0.0
+      },
+      "journal": {
+        "capacity_per_s": null,
+        "latency_ms": 0.0
+      },
+      "name": "Analytical outage benchmark (AC-10)",
+      "projector": {
+        "capacity_per_s": 800.0,
+        "latency_ms": 0.0
+      },
+      "relay": {
+        "capacity_per_s": 800.0,
+        "latency_ms": 0.0
+      },
+      "repetitions": 1,
+      "request_timeout_ms": null,
+      "resolver_interval_ms": 100.0,
+      "retry": {
+        "backoff_ms": 100.0,
+        "max_retries": 10
+      },
+      "sample_interval_ms": 1000.0,
+      "schema": "keel.workload/0.1",
+      "seed": 1,
+      "service_times": "deterministic",
+      "sizes": {
+        "metadata_bytes": 128,
+        "payload_bytes": 512
+      },
+      "storage_capacity_bytes": null,
+      "warmup_s": 0.0
+    },
+    "metrics": [
+      {
+        "higher_is_better": true,
+        "key": "acceptance_rate",
+        "unit": "fraction"
+      },
+      {
+        "higher_is_better": true,
+        "key": "accepted_throughput",
+        "unit": "ops/s"
+      },
+      {
+        "higher_is_better": false,
+        "key": "acceptance_latency_p50",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "acceptance_latency_p99",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "convergence_latency_p50",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "convergence_latency_p99",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "publication_lag_p99",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "materialization_lag_p99",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "consistency_gap_p99",
+        "unit": "ms"
+      },
+      {
+        "higher_is_better": false,
+        "key": "peak_backlog",
+        "unit": "ops"
+      },
+      {
+        "higher_is_better": false,
+        "key": "avg_outstanding_gap",
+        "unit": "ops"
+      },
+      {
+        "higher_is_better": false,
+        "key": "peak_storage",
+        "unit": "bytes"
+      },
+      {
+        "higher_is_better": false,
+        "key": "avg_storage",
+        "unit": "bytes"
+      },
+      {
+        "higher_is_better": false,
+        "key": "recovery_time",
+        "unit": "s"
+      },
+      {
+        "higher_is_better": false,
+        "key": "retries",
+        "unit": "count"
+      },
+      {
+        "higher_is_better": false,
+        "key": "duplicate_deliveries",
+        "unit": "count"
+      },
+      {
+        "higher_is_better": false,
+        "key": "duplicate_effects",
+        "unit": "count"
+      },
+      {
+        "higher_is_better": false,
+        "key": "unfinished",
+        "unit": "ops"
+      },
+      {
+        "higher_is_better": false,
+        "key": "cost",
+        "unit": "cost units"
+      }
+    ],
+    "objectives": "Array of \"metric\" (natural direction) or \"metric:min\" / \"metric:max\".",
+    "presets": [
+      {
+        "name": "outage-benchmark",
+        "title": "Analytical outage benchmark (AC-10)"
+      },
+      {
+        "name": "saturated",
+        "title": "Saturated recovery (AC-11): arrival rate = recovery capacity"
+      },
+      {
+        "name": "order-confirmation",
+        "title": "Order confirmation (stochastic)"
+      }
+    ],
+    "weights": "Object {metric: weight >= 0} over selected objectives; at least one positive."
+  }
+}

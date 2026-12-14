@@ -1,0 +1,68 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "4.2 with the key recorded in the transfer transaction",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "atomic_deduplication": "yes",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true,
+  "dedup_expiry": false
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": true,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": false
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md",
+    "line": 43,
+    "quote": "in one database transaction, debit the source account, credit the target",
+    "note": "debit and credit commit atomically",
+    "end_line": 44
+   }
+  ],
+  "failures.dedup_expiry": [
+   {
+    "source": "cases.md",
+    "line": 45,
+    "quote": "with a 24-hour expiry",
+    "note": "the record is stored after the work and lives 24 h; clients retry at most 24 h from their first attempt, so the record outlives every retry (barring clock skew)",
+    "end_line": 48
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md",
+    "line": 15,
+    "quote": "Databases are relational",
+    "note": "proposed design: a unique index on the idempotency key in the same database transaction as the debit and credit; a relational database supports it"
+   }
+  ]
+ }
+}

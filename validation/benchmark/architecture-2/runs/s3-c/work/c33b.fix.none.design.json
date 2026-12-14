@@ -1,0 +1,24 @@
+{
+ "id": "c33-orderbilled-outbox-nodedup",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  },
+  {
+   "worker": "outbox_cleanup",
+   "require_sent": true
+  }
+ ],
+ "dedup": "none"
+}
