@@ -24,6 +24,8 @@ pub mod repair;
 pub mod report;
 pub mod server;
 pub mod sim;
+pub mod sketch;
+pub mod sketch_saga;
 pub mod spec;
 pub mod synthesis;
 pub mod unknowns;

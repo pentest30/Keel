@@ -1,0 +1,107 @@
+Sketch search: 1 message(s), business row not scannable, properties: no-loss, at-most-once, ack-after-persist
+Space: 18000 designs; skipped 649 (contain a smaller valid design); decided 17351: 189662 states, 437727 transitions; 150 ms
+Counterexample-guided: 13802 replayed a stored counterexample (600 stored), 0 failed on one message, 3549 checked in the full model
+
+size  designs  checked  skipped  valid
+   2        1        1        0      0
+   3       14       14        0      0
+   4       95       95        0      0
+   5      398      398        0      1
+   6     1118     1108       10      0
+   7     2242     2204       38      2
+   8     3444     3360       84      0
+   9     4448     4302      146      0
+  10     4440     4201      239      0
+  11     1800     1668      132      0
+
+3 minimal solution(s):
+
+[1] size 5: handler: send; tx(B) | scan: none | consumer: check(I); tx(E+I)
+    verified: no-loss, at-most-once, ack-after-persist (42 states, 78 transitions)
+    producer: the handler sends before its commit
+    consumer: checks the id, then records it with the effect in one transaction; never acknowledges: relies on endless redelivery
+    recognized: send before commit + idempotent consumer (inbox), never acking
+    without the handler's send: breaks no-loss
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the consumer's check(I): breaks at-most-once
+        request 1: handler sends the message
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I): breaks at-most-once
+        request 1: handler sends the message
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+
+[2] size 7: handler: tx(O); tx(B) | scan: scan(O){send} | consumer: check(I); tx(E+I)
+    verified: no-loss, at-most-once, ack-after-persist (480 states, 1443 transitions)
+    producer: the O row commits before the business write; a scan of O rows sends and never marks: resends forever
+    consumer: checks the id, then records it with the effect in one transaction; never acknowledges: relies on endless redelivery
+    recognized: idempotent consumer (inbox), never acking
+    without the handler's tx(O): breaks no-loss
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the scan: breaks no-loss
+        request 1: handler commits tx(O)
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the consumer's check(I): breaks at-most-once
+        request 1: handler commits tx(O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I): breaks at-most-once
+        request 1: handler commits tx(O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+
+[3] size 7: handler: tx(B+O) | scan: scan(O){send} | consumer: check(I); tx(E+I)
+    verified: no-loss, at-most-once, ack-after-persist (200 states, 523 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends and never marks: resends forever
+    consumer: checks the id, then records it with the effect in one transaction; never acknowledges: relies on endless redelivery
+    recognized: transactional outbox, never marking + idempotent consumer (inbox), never acking
+    without O from the handler's tx(B+O): breaks no-loss
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the scan: breaks no-loss
+        request 1: handler commits tx(B+O)
+        then nothing more can happen
+    without the consumer's check(I): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)

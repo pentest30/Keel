@@ -29,6 +29,35 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel sketch --saga [--real] [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>]
+                     [--commit <fails|unknown|fails,unknown>] [--delete-fails always]
+                     [--props <list>] [--count-in-catch] [--no-keys] [--json]
+                                    Experiment, saga variant: a creation calls external systems L
+                                    then P, then commits locally. Holes per system: create
+                                    (plain, create-or-return, replace), find by key, record,
+                                    compensation; where compensations run, whether they are
+                                    owed; a reconciliation. Faults (default): crash, refusal,
+                                    lost-reply, delete-fails; --commit adds commit-fails and/or
+                                    commit-unknown; --delete-fails always: one resource whose
+                                    every deletion fails. Properties (default): no-orphan,
+                                    no-loss, at-most-once; on request: created-once,
+                                    failed-is-clean, no-silent-orphan. --count-in-catch: a
+                                    crashed attempt is not counted; --no-keys: the external
+                                    systems accept no key. --real: the design as built (counts
+                                    in the catch), its smallest fault sets, the fewest changes
+                                    that make it hold, and how the runs of each design end
+  keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
+              [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--json]
+                                    Experiment: synthesis from a sketch of primitives (handler,
+                                    database, broker, consumer; no named mechanism). Lists the
+                                    minimal designs and recognizes them afterwards. --strict adds
+                                    no-ghost and quiescence to the three specified properties,
+                                    --rows-settle also asks scanned business rows to end marked;
+                                    --exhaustive checks every design without counterexamples.
+                                    Variants: --updates (two changes to one business row, and
+                                    every-change), --deletes (the second change deletes it),
+                                    --consumers 2 (concurrent; adds a unique constraint),
+                                    --keyed-effect (the effect written twice counts once)
   keel ablate (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
               [--no-pairs] [--json]
                                     Which hypotheses each property needs: every hypothesis
@@ -71,6 +100,8 @@ fn main() -> ExitCode {
         Some("migrate") => migrate(&args[1..]),
         Some("unknowns") => unknowns(&args[1..]),
         Some("ablate") => ablate(&args[1..]),
+        Some("sketch") if args[1..].iter().any(|a| a == "--saga") => sketch_saga(&args[1..]),
+        Some("sketch") => sketch(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -963,6 +994,109 @@ fn ablate(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn sketch(args: &[String]) -> ExitCode {
+    use keel::sketch::{Config, Prop, SPECIFIED, STRICT, compare_with, render_text, search};
+    let mut cfg = Config {
+        props: SPECIFIED.to_vec(),
+        ..Config::default()
+    };
+    let mut json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--strict" => cfg.props = STRICT.to_vec(),
+            "--rows-settle" => {
+                cfg.props = STRICT.to_vec();
+                cfg.props.push(Prop::RowsSettle);
+            }
+            "--business-row" => cfg.business_row = true,
+            "--exhaustive" => cfg.guided = false,
+            "--updates" => cfg.updates = true,
+            "--deletes" => {
+                cfg.updates = true;
+                cfg.deletes = true;
+            }
+            "--keyed-effect" => cfg.keyed_effect = true,
+            "--consumers" => match it.next().map(String::as_str) {
+                Some("1") => cfg.consumers = 1,
+                Some("2") => cfg.consumers = 2,
+                _ => {
+                    eprintln!("--consumers expects 1 or 2\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--messages" => match it.next().map(String::as_str) {
+                Some("1") => cfg.messages = 1,
+                Some("2") => cfg.messages = 2,
+                _ => {
+                    eprintln!("--messages expects 1 or 2\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            other => {
+                eprintln!("unknown option '{other}'\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if cfg.updates {
+        // Two changes to one scannable business row; every-change in place of no-loss.
+        cfg.messages = 2;
+        cfg.business_row = true;
+        cfg.props = vec![
+            Prop::EveryChange,
+            Prop::AtMostOnce,
+            Prop::AckAfterPersist,
+            Prop::NoGhost,
+            Prop::Quiescence,
+            Prop::RowsSettle,
+        ];
+    }
+    let mut r = search(&cfg);
+    let (baseline, what) = if cfg.updates {
+        let b = Config {
+            updates: false,
+            deletes: false,
+            ..cfg.clone()
+        };
+        (b, "with one change per business row")
+    } else if cfg.consumers > 1 {
+        let b = Config {
+            consumers: 1,
+            ..cfg.clone()
+        };
+        (b, "with one consumer")
+    } else if cfg.keyed_effect {
+        let b = Config {
+            keyed_effect: false,
+            ..cfg.clone()
+        };
+        (b, "with an effect that is not keyed")
+    } else if cfg.props.contains(&Prop::RowsSettle) {
+        let b = Config {
+            props: STRICT.to_vec(),
+            ..cfg.clone()
+        };
+        (b, "under the five properties of --strict")
+    } else {
+        let b = Config {
+            props: SPECIFIED.to_vec(),
+            ..cfg.clone()
+        };
+        (b, "under no-loss, at-most-once and ack-after-persist alone")
+    };
+    if cfg.updates || cfg.consumers > 1 || cfg.keyed_effect || cfg.props.len() > SPECIFIED.len() {
+        compare_with(&mut r, &cfg, &baseline, what);
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", render_text(&r));
+    }
+    ExitCode::SUCCESS
+}
+
 fn unknowns(args: &[String]) -> ExitCode {
     use keel::unknowns::{Fact, UnknownsOutcome};
     let mut problem: Option<Problem> = None;
@@ -1030,4 +1164,128 @@ fn unknowns(args: &[String]) -> ExitCode {
     } else {
         ExitCode::from(2)
     }
+}
+
+fn sketch_saga(args: &[String]) -> ExitCode {
+    use keel::sketch_saga::{Config, Fault, Prop, real_report, render_real, render_text, search};
+    let mut cfg = Config::default();
+    let (mut json, mut real) = (false, false);
+    let mut extra: Vec<Fault> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--saga" => {}
+            "--json" => json = true,
+            "--real" => real = true,
+            "--count-in-catch" => cfg.count_in_catch = true,
+            "--no-keys" => cfg.keys = false,
+            "--attempts" => match it.next().and_then(|v| v.parse::<u8>().ok()) {
+                Some(n @ 1..=3) => cfg.attempts = n,
+                _ => {
+                    eprintln!("--attempts expects 1, 2 or 3\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--budget" => match it.next().and_then(|v| v.parse::<u8>().ok()) {
+                Some(n @ 1..=2) => cfg.budget = n,
+                _ => {
+                    eprintln!("--budget expects 1 or 2\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--commit" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--commit expects fails, unknown, or both\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                for c in list.split(',').filter(|c| !c.is_empty()) {
+                    match c {
+                        "fails" => extra.push(Fault::CommitFails),
+                        "unknown" => extra.push(Fault::CommitUnknown),
+                        _ => {
+                            eprintln!("unknown commit fault '{c}': fails, unknown\n\n{USAGE}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            "--delete-fails" => match it.next().map(String::as_str) {
+                Some("always") => {
+                    cfg.delete_always = true;
+                    extra.push(Fault::DeleteFails);
+                }
+                _ => {
+                    eprintln!("--delete-fails expects always\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--faults" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--faults expects a list, or none\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                cfg.faults.clear();
+                for f in list.split(',').filter(|f| !f.is_empty() && *f != "none") {
+                    match Fault::parse(f) {
+                        Some(f) => cfg.faults.push(f),
+                        None => {
+                            eprintln!(
+                                "unknown fault '{f}': crash, refusal, lost-reply, delete-fails, commit-fails, commit-unknown\n\n{USAGE}"
+                            );
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            "--props" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--props expects a list\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                cfg.props.clear();
+                for p in list.split(',').filter(|p| !p.is_empty()) {
+                    match Prop::parse(p) {
+                        Some(p) => cfg.props.push(p),
+                        None => {
+                            eprintln!(
+                                "unknown property '{p}': no-orphan, no-loss, at-most-once, created-once, failed-is-clean, no-silent-orphan\n\n{USAGE}"
+                            );
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+                if cfg.props.is_empty() {
+                    eprintln!("--props expects at least one property\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            }
+            other => {
+                eprintln!("unknown option '{other}' for keel sketch --saga\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    for f in extra {
+        if !cfg.faults.contains(&f) {
+            cfg.faults.push(f);
+        }
+    }
+    if real {
+        // The design as built counts an attempt in its catch.
+        cfg.count_in_catch = true;
+        let r = real_report(&cfg);
+        if json {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        } else {
+            print!("{}", render_real(&r));
+        }
+        return ExitCode::SUCCESS;
+    }
+    let r = search(&cfg);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", render_text(&r));
+    }
+    ExitCode::SUCCESS
 }

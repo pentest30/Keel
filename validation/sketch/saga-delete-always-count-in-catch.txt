@@ -1,0 +1,785 @@
+Saga sketch: one transaction, 2 attempt(s); faults: crash, refusal, lost-reply, delete-fails (always, for one resource) (each at most 2 time(s)); properties: failed-is-clean, no-silent-orphan, at-most-once
+Readings: the catch counts an attempt, last (a crashed attempt is not counted); the external systems accept a key
+Space: 5472 designs; skipped 88 (contain a smaller valid design) and 972 (a find nothing uses: as a smaller, invalid design); checked 4412: 11990989 states, 16015600 transitions; 2299 ms
+
+The design as described, no key: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+  breaks failed-is-clean, no-silent-orphan, at-most-once; the smallest sets of faults that break it:
+    {crash}: breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L) creates L#2
+        call(P) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    {lost-reply}: breaks failed-is-clean (also no-silent-orphan, at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): holds no id for L, deletes nothing
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): holds no id for L, deletes nothing
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1, L#2 still lives
+    {refusal, delete-fails}: breaks failed-is-clean (also no-silent-orphan, at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L) creates L#1
+        call(P) REFUSED: nothing happens, the attempt fails
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): deleting L#1 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L) REFUSED: nothing happens, the attempt fails
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): holds no id for L, deletes nothing
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+
+The design as described, both calls create-or-return and found by key: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+  breaks failed-is-clean, no-silent-orphan; the smallest sets of faults that break it:
+    {refusal, delete-fails}: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,or-return,find) REFUSED: nothing happens, the attempt fails
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#1 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) REFUSED: nothing happens, the attempt fails
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#1 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    {lost-reply, delete-fails}: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+
+size  designs  checked  skipped  idle-find  valid
+   3        1        1        0          0      0
+   4        9        7        0          2      0
+   5       38       25        0         13      0
+   6      114       78        0         36      0
+   7      298      227        0         71      0
+   8      659      519        0        140      0
+   9     1103      871        0        232      0
+  10     1312     1060        0        252      0
+  11     1079      917        0        162      8
+  12      598      514       28         56      0
+  13      213      169       36          8      0
+  14       44       24       20          0      0
+  15        4        0        4          0      0
+
+8 minimal solution(s):
+
+[1] size 11: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (461 states, 712 transitions)
+    calls: L creates or returns under the key, found by key; P creates or returns under the key, found by key
+    cleanup: compensates P and L by the retry job when it gives up, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation driven by durable state (the job owes it when it gives up)
+    without create-or-return on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,or-return,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without create-or-return on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#1 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#1 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,or-return) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#1
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,or-return,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#1
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: compensates once: comp(P) by key, comp(L) by key
+        retry job: comp(P) by key, comp(L) by key: deleting L#1 FAILS, as every deletion of it will: it stays, the error is swallowed
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+
+[2] size 11: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (1969 states, 2907 transitions)
+    calls: L creates or returns under the key, found by key; P creates or returns under the key, found by key
+    cleanup: compensates P and L in the catch of each failed attempt, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation recorded by the catch, retried by the job
+    without create-or-return on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,or-return,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without create-or-return on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#1 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#1 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,or-return) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,or-return,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+
+[3] size 11: attempt: call(L,or-return,find); call(P,replace,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (840 states, 1219 transitions)
+    calls: L creates or returns under the key, found by key; P replaces under the key, found by key
+    cleanup: compensates P and L by the retry job when it gives up, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation driven by durable state (the job owes it when it gives up)
+    without create-or-return on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,replace,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without replace on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#1 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#1 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,replace) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#1
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,replace,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#1
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: compensates once: comp(P) by key, comp(L) by key
+        retry job: comp(P) by key, comp(L) by key: deleting L#1 FAILS, as every deletion of it will: it stays, the error is swallowed
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+
+[4] size 11: attempt: call(L,or-return,find); call(P,replace,find); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (2626 states, 3787 transitions)
+    calls: L creates or returns under the key, found by key; P replaces under the key, found by key
+    cleanup: compensates P and L in the catch of each failed attempt, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation recorded by the catch, retried by the job
+    without create-or-return on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,replace,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without replace on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#1 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#1 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,replace) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1
+        call(P,replace,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) returns L#1, created earlier, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#1 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,or-return,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+
+[5] size 11: attempt: call(L,replace,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (1343 states, 1938 transitions)
+    calls: L replaces under the key, found by key; P creates or returns under the key, found by key
+    cleanup: compensates P and L by the retry job when it gives up, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation driven by durable state (the job owes it when it gives up)
+    without replace on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,or-return,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without create-or-return on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#2 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,or-return) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,or-return,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: compensates once: comp(P) by key, comp(L) by key
+        retry job: comp(P) by key, comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+
+[6] size 11: attempt: call(L,replace,find); call(P,or-return,find); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (2825 states, 4104 transitions)
+    calls: L replaces under the key, found by key; P creates or returns under the key, found by key
+    cleanup: compensates P and L in the catch of each failed attempt, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation recorded by the catch, retried by the job
+    without replace on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,or-return,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without create-or-return on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#2 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,or-return) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,or-return,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+
+[7] size 11: attempt: call(L,replace,find); call(P,replace,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (2079 states, 2879 transitions)
+    calls: L replaces under the key, found by key; P replaces under the key, found by key
+    cleanup: compensates P and L by the retry job when it gives up, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation driven by durable state (the job owes it when it gives up)
+    without replace on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,replace,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without replace on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#2 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,replace) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,replace,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: compensates once: comp(P) by key, comp(L) by key
+        retry job: comp(P) by key, comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        retry job: nothing owed: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+
+[8] size 11: attempt: call(L,replace,find); call(P,replace,find); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)
+    verified: failed-is-clean, no-silent-orphan, at-most-once (3289 states, 4751 transitions)
+    calls: L replaces under the key, found by key; P replaces under the key, found by key
+    cleanup: compensates P and L in the catch of each failed attempt, recorded as owed and retried until done
+    recognized: idempotent calls (keyed by the transaction) + compensation recorded by the catch, retried by the job
+    without replace on call(L): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,find) creates L#2
+        call(P,replace,find) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    without replace on call(P): breaks no-silent-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#2 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without find by key at P: breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,replace) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(P): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,replace,find) creates P#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(L) by key: deletes L#1
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(L) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(L) by key: deletes L#2
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while P#1 still lives
+    without comp(L): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (1 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: tx(S:owe) records comp(P) by key
+        catch: counts the attempt (2 of 2)
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
+    without the owed record (compensations tried once): breaks failed-is-clean (also no-silent-orphan)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key: deleting L#2 FAILS, as every deletion of it will: it stays, the error is swallowed
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        the transaction is now marked Failed while L#2 still lives
