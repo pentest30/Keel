@@ -1042,6 +1042,36 @@ The problem says what supports each premise:
 For a pair needed together (either one excludes the trace), a contradicted hypothesis no
 longer counts: the premise is the one left, alone.
 
+### Documented exceptions
+
+A library often breaks a property on purpose, and documents it: it gives up on a message
+after N retries, deletes failed records after a delay, sends without the broker's
+confirmation by default. Such a known cause rejects the property with every hypothesis
+asserted, and its counterexample hides every other cause: a new defect on the same
+property stays invisible.
+
+The problem's `exceptions` declare those accepted traces, per property, with their
+sources: `{"property": "LIV-01", "behavior": "relay_gives_up", "description": ...,
+"sources": [evidence items]}`. Keel checks that property on the system without the
+behavior, as if the code did not have it; the behavior stays for every other property.
+
+| Behavior | What it sets aside |
+|---|---|
+| `relay_gives_up` | an outbox relay with `gives_up` stops retrying a row |
+| `relay_unconfirmed` | an outbox relay with `unconfirmed` counts a dropped message as sent |
+| `expiry_before_done` | an expiry worker without its condition deletes a record not yet sent, projected or published |
+| `consumer_acks_failures` | the consumer acknowledges a delivery whose handler failed |
+
+The verdict lists the exceptions applied to each property (`exceptions`, and
+`exception.<behavior>` in `depends_on`); one without a source is a premise without a
+source, so the property is at best `CONDITIONAL`. An exception for a behavior the design
+does not have is not applied.
+
+This is not the same as ignoring the runs that take the behavior. Under fairness, a run
+that waits forever while an expiry stays possible is unfair in the real system, since the
+expiry eventually happens; without the expiry, it is fair. That is the point: records
+stuck until they expire are a cause of their own, which the expiry would hide.
+
 The worst case, every hypothesis withdrawn, is reported beside it as information
 (`worst_case`). `keel synthesize`, `keel repair`, `keel ablate`'s columns and the library's
 `verify` keep verifying under the hypotheses the problem asserts.

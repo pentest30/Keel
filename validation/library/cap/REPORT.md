@@ -40,12 +40,24 @@ documents at-least-once (`docs/content/user-guide/en/cap/idempotence.md:74`).
 | INV-01, INV-02, INV-07, INV-08, INV-13 | VERIFIED | they hold with every hypothesis withdrawn |
 | INV-05 database-first visibility | VERIFIED | rests on `commit_errors_propagate`, which cites the code |
 | INV-03 recoverable publication gap | REJECTED | with every hypothesis asserted: the broker drops an unconfirmed message and the row is marked sent. AMQP's behavior under the default options; see below |
-| LIV-01 eventual publication | REJECTED | with every hypothesis asserted: the collector deletes a row that was never sent. Documented; see below |
+| LIV-01 eventual publication | REJECTED, contradicted premise | checked without its three documented exceptions (below), it needs `batch_items_isolated`, which the code contradicts: one record that fails at every pass stops the retry pass ([dotnetcore/CAP#1827](https://github.com/dotnetcore/CAP/issues/1827)) |
 | INV-06, LIV-02 | UNKNOWN, contradicted premise | `single_instance(outbox_cleanup)`, contradicted by the code |
 | LIV-05 | CONDITIONAL | `fair_progress` has no source |
 
 Worst case, every hypothesis withdrawn (for information): REJECTED on INV-03, INV-05, INV-06,
 LIV-01 and LIV-02.
+
+LIV-01's documented exceptions, each with its source, in `cap.problem.json`:
+
+| Exception | Accepts | Source |
+|---|---|---|
+| `relay_gives_up` | CAP stops retrying after `FailedRetryCount` attempts | `configuration.md:166-170`, `messaging.md:155-159` |
+| `expiry_before_done` | the collector deletes a `Failed` row after `FailedMessageExpiredAfter`, sent or not | `configuration.md:192-196` |
+| `relay_unconfirmed` | `PublishConfirms` is false by default: a message the broker refuses counts as sent (AMQP without publisher confirms) | `rabbitmq.md:55`, RabbitMQ's publisher confirms page it links |
+
+Without them, LIV-01 fails with every hypothesis asserted, through those three, and the
+stopped batch stays hidden. They apply to LIV-01 only: INV-03 still sees the unconfirmed
+send.
 
 `tests/library_cap.rs` keeps this verdict as a test.
 
@@ -102,12 +114,13 @@ Keel now has one: a component declared `batched`, and the hypothesis `batch_item
 whose worst case is a record that fails at every pass, after which no record of the batch
 advances.
 
-On this model the new counterexample stays hidden: LIV-01 already fails with every hypothesis
-asserted (the documented give-up and expiry, the unconfirmed send). With those three set
-aside, as if CAP awaited confirmations, retried without limit and expired only sent rows,
-LIV-01 rests on `batch_items_isolated` alone, and Keel gives the trace: two rows committed, a
-record that fails enters the batch, no row is sent again. With the citations above in
-`contradicted_by`, LIV-01 is REJECTED with that trace (`tests/library_cap.rs`). One
+A first version of the batch hypothesis left the counterexample hidden: LIV-01 already
+failed with every hypothesis asserted, through the documented give-up and expiry and the
+unconfirmed send. Declared as LIV-01's exceptions, with their sources, those three no longer
+hide anything: on the real model, LIV-01 needs `batch_items_isolated`, and Keel gives the
+trace: two rows committed, a record that fails enters the batch, no row is sent again.
+Without a source, the hypothesis is a needed premise with that trace; with the citations
+above in `contradicted_by`, LIV-01 is REJECTED with it (`tests/library_cap.rs`). One
 over-approximation: Keel's relay stands for both the first send and the retry pass, so the
 stopped batch stops first sends too, which CAP does not; the real trace needs the first send
 to fail (a crash after the commit, a broker outage).

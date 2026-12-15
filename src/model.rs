@@ -18,6 +18,7 @@
 //! delivery, dedup records and append windows can lapse, and a record that fails at every
 //! pass can stop the whole pass of a batched component.
 
+use crate::exceptions::Behavior;
 use crate::hypotheses::{Component, Hypothesis as H};
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Authority, Problem};
@@ -1020,7 +1021,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                 // `relay_loses_only_in_outage`, they may lose it without an outage.
                 let loses = p.failures.broker_unavailable || !p.assumes(H::RelayLosesOnlyInOutage);
                 if loses && !behind {
-                    if unconfirmed {
+                    if unconfirmed && !p.excepts(Behavior::RelayUnconfirmed) {
                         emit(
                             "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent"
                                 .into(),
@@ -1028,7 +1029,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                             &|d| d.outbox = Row::Sent,
                         );
                     }
-                    if gives_up {
+                    if gives_up && !p.excepts(Behavior::RelayGivesUp) {
                         emit(
                             "RELAY outbox row: every retry fails (broker unavailable), row marked failed and never sent again"
                                 .into(),
@@ -1050,7 +1051,9 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
         }
         Worker::OutboxCleanup { require_sent } => {
             if d.outbox == Row::Sent
-                || (matches!(d.outbox, Row::Pending | Row::Failed) && !require_sent)
+                || (matches!(d.outbox, Row::Pending | Row::Failed)
+                    && !require_sent
+                    && !p.excepts(Behavior::ExpiryBeforeDone))
             {
                 let what = if d.outbox == Row::Sent {
                     "sent"
@@ -1075,7 +1078,9 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
             }
         }
         Worker::LogExpiry { require_projected } => {
-            if d.log && (d.db_effect || !require_projected) {
+            if d.log
+                && (d.db_effect || !require_projected && !p.excepts(Behavior::ExpiryBeforeDone))
+            {
                 let what = if d.db_effect {
                     "projected"
                 } else {
@@ -1116,7 +1121,9 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
             }
         }
         Worker::HistoryExpiry { require_published } => {
-            if d.history && (d.history_ckpt || !require_published) {
+            if d.history
+                && (d.history_ckpt || !require_published && !p.excepts(Behavior::ExpiryBeforeDone))
+            {
                 let what = if d.history_ckpt {
                     "published"
                 } else {
@@ -1256,7 +1263,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
         }
         Worker::JournalExpiry { require_done } => {
             let done = d.db_effect && d.journal_ckpt;
-            if d.journal && (done || !require_done) {
+            if d.journal && (done || !require_done && !p.excepts(Behavior::ExpiryBeforeDone)) {
                 let what = if done {
                     "projected and published"
                 } else {
@@ -1288,7 +1295,8 @@ fn consumer(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tr
     // A handler that fails rolls its effect back. A consumer that acknowledges the failed
     // delivery anyway drops the copy; otherwise the copy is delivered again later.
     // Without `consumer_redelivers_failures`, any consumer may do so.
-    let acks_failures = proto.acks_failures || !p.assumes(H::ConsumerRedeliversFailures);
+    let acks_failures = (proto.acks_failures || !p.assumes(H::ConsumerRedeliversFailures))
+        && !p.excepts(Behavior::ConsumerAcksFailures);
     let drops = acks_failures && p.failures.db_rollback;
     match proto.dedup {
         Dedup::None => {

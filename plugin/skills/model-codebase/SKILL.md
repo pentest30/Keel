@@ -55,6 +55,14 @@ repository being modeled. Do not commit them unless asked.
    instead. `keel_verify`'s verdict counts only cited sources: a property that rests on a
    hypothesis without one is CONDITIONAL, and one that rests on a contradicted hypothesis
    is REJECTED.
+   When the library documents a loss on purpose (it gives up after N retries, deletes
+   failed records after a delay, sends without confirmation by default), model the
+   behavior as the code has it, and declare it in the problem's `exceptions` for the
+   property it breaks (`{"property": "LIV-01", "behavior": "relay_gives_up", "sources":
+   [the documentation]}`). Keel then checks that property without the behavior, so a
+   known cause does not hide a new one. Never declare an exception the documentation
+   does not state: one without a source leaves the property CONDITIONAL. Report the
+   exceptions applied with the verdict.
    The worst case applies to the components the code describes, never to actors it does
    not: a producer, a client, a second consumer or an operator that the code and the
    case leave out are not modeled with worst-case behavior. Model only what is described;

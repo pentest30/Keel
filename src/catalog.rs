@@ -479,6 +479,8 @@ pub fn db_first_problem() -> Problem {
         // verdicts; each verified property lists the ones it depends on.
         assumes: Hypothesis::ALL.into_iter().collect(),
         contradicted_by: Default::default(),
+        exceptions: Vec::new(),
+        excepted: Default::default(),
         evidence: Default::default(),
     }
 }

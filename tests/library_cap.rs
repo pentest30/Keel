@@ -5,7 +5,7 @@
 
 use keel::ablation::{Cause, JudgedProperty, Judgement, Need, Support, judge};
 use keel::hypotheses::{Component, Hypothesis};
-use keel::protocol::{Protocol, Worker};
+use keel::protocol::Protocol;
 use keel::spec::Problem;
 use keel::verify::{Counterexample, PropId, Verdict};
 use serde_json::Value;
@@ -56,10 +56,10 @@ fn the_model_is_valid_and_every_hypothesis_it_asserts_has_a_source() {
     }
 }
 
-/// Both rejections hold with every hypothesis asserted: they are the code's behavior under its
-/// default options, not a missing premise. The bench reproduces each (broker-nacks,
-/// failed-row-expires, broker-down-gives-up). All three are documented or AMQP behavior; the
-/// defect is elsewhere: with PublishConfirms true, a nack is still recorded as a success.
+/// INV-03 fails with every hypothesis asserted: under the default options CAP does not await
+/// the broker's confirmation (AMQP's behavior without publisher confirms; bench test
+/// broker-nacks). LIV-01 fails that way too, and through the documented give-up and expiry;
+/// those three are declared as exceptions of LIV-01, so its verdict comes from what is left.
 #[test]
 fn cap_loses_events_with_every_hypothesis_asserted() {
     let (p, d) = cap();
@@ -75,9 +75,7 @@ fn cap_loses_events_with_every_hypothesis_asserted() {
         actions(inv03)
     );
 
-    let liv01 = property(&j, PropId::Liv01);
-    assert_eq!(liv01.verdict, Verdict::Rejected);
-    assert_eq!(liv01.cause, Cause::EveryHypothesis);
+    assert!(inv03.exceptions.is_empty());
 }
 
 /// What rests on a contradicted premise Keel does not model is UNKNOWN, with its citation:
@@ -110,28 +108,6 @@ fn contradicted_premises_leave_materialization_unknown() {
     assert_eq!(liv05.cause, Cause::UnsourcedPremise);
 }
 
-/// The defect of dotnetcore/CAP#1827, found by Keel itself: the retry pass is batched
-/// (`design.batched`), and one record that fails at every pass stops the whole batch.
-///
-/// In the model as it stands, LIV-01 already fails with every hypothesis asserted (the
-/// documented give-up and expiry, the unconfirmed send), which hides every other trace of
-/// LIV-01. Set aside those three, as if CAP awaited confirmations, retried without limit and
-/// expired only sent rows: LIV-01 then rests on batch_items_isolated alone.
-fn cap_without_its_documented_losses() -> Protocol {
-    let (_, mut d) = cap();
-    d.workers = vec![
-        Worker::OutboxRelay {
-            ordered: false,
-            positional: false,
-            unconfirmed: false,
-            gives_up: false,
-        },
-        Worker::OutboxCleanup { require_sent: true },
-    ];
-    d.evidence.clear();
-    d
-}
-
 const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
 
 #[test]
@@ -156,27 +132,55 @@ fn the_design_declares_its_batched_retry_pass_and_the_bench_contradicts_isolatio
     ] {
         assert!(cited.iter().any(|c| c.ends_with(want)), "{cited:?}");
     }
-    assert_eq!(judge(&p, &d).verdict, Verdict::Rejected);
 }
 
-/// Without a source, batch_items_isolated is a premise of LIV-01, with the trace it
-/// excludes: the rows are committed, a record that fails enters the batch, and no row is
-/// sent again. (LIV-01 is UNKNOWN rather than CONDITIONAL: it also rests on
-/// single_instance(outbox_cleanup), which the code contradicts and Keel does not model.)
+/// LIV-01's documented exceptions, each with its source: the give-up after FailedRetryCount
+/// and the expiry of Failed rows (configuration.md), the send without confirmation by default
+/// (rabbitmq.md:55, AMQP without publisher confirms).
 #[test]
-fn keel_finds_the_stopped_batch_as_an_unsourced_premise() {
-    let (mut p, _) = cap();
-    p.contradicted_by.remove(&Hypothesis::BatchItemsIsolated);
-    let d = cap_without_its_documented_losses();
-
+fn liv01_is_checked_without_its_documented_exceptions() {
+    let (p, d) = cap();
     let j = judge(&p, &d);
     let liv01 = property(&j, PropId::Liv01);
-    assert_eq!(liv01.verdict, Verdict::Unknown, "{}", liv01.detail);
-    assert!(
-        liv01.detail.contains("single_instance(outbox_cleanup)"),
-        "{}",
-        liv01.detail
+    let applied: Vec<&str> = liv01
+        .exceptions
+        .iter()
+        .map(|x| x.behavior.as_str())
+        .collect();
+    assert_eq!(
+        applied,
+        ["relay_gives_up", "expiry_before_done", "relay_unconfirmed"]
     );
+    for x in &liv01.exceptions {
+        assert_eq!(x.support, Support::Sourced, "{}", x.behavior);
+    }
+    let expiry = liv01
+        .exceptions
+        .iter()
+        .find(|x| x.behavior == "expiry_before_done")
+        .unwrap();
+    assert!(
+        expiry
+            .sources
+            .iter()
+            .any(|e| e.source.ends_with("configuration.md") && e.line == Some(192)),
+        "{:?}",
+        expiry.sources
+    );
+    // The exceptions are LIV-01's: INV-03 still sees the unconfirmed send.
+    assert!(property(&j, PropId::Inv03).exceptions.is_empty());
+}
+
+/// The defect of dotnetcore/CAP#1827, found by Keel itself on the real model: once the
+/// documented losses are exceptions, LIV-01 needs batch_items_isolated. Without a source,
+/// it is a needed premise with the trace it excludes: the rows are committed, a record that
+/// fails enters the batch, and no row is sent again.
+#[test]
+fn keel_finds_the_stopped_batch_as_a_needed_premise() {
+    let (mut p, d) = cap();
+    p.contradicted_by.remove(&Hypothesis::BatchItemsIsolated);
+    let j = judge(&p, &d);
+    let liv01 = property(&j, PropId::Liv01);
     let premise = liv01
         .premises
         .iter()
@@ -184,13 +188,7 @@ fn keel_finds_the_stopped_batch_as_an_unsourced_premise() {
         .unwrap_or_else(|| panic!("{:?}", liv01.premises));
     assert_eq!(premise.need, Need::Needed);
     assert_eq!(premise.support, Support::Unsourced);
-
-    // The counterexample: verified under the problem as written, which does not assert it.
-    assert!(!p.assumes.contains(&Hypothesis::BatchItemsIsolated));
-    let r = keel::verify::verify(&p, &d);
-    let x = r.properties.iter().find(|x| x.id == PropId::Liv01).unwrap();
-    assert_eq!(x.verdict, Verdict::Rejected, "{}", x.detail);
-    let trace = match &x.counterexample {
+    let trace = match &premise.counterexample {
         Some(Counterexample::Liveness { prefix, cycle, .. }) => prefix
             .iter()
             .chain(cycle.iter())
@@ -212,14 +210,16 @@ fn keel_finds_the_stopped_batch_as_an_unsourced_premise() {
         !trace[stop..].iter().any(|a| a.contains("RELAY")),
         "{trace:#?}"
     );
+    // LIV-01 also rests on single_instance(outbox_cleanup), which the code contradicts and
+    // Keel does not model: UNKNOWN rather than CONDITIONAL.
+    assert_eq!(liv01.verdict, Verdict::Unknown, "{}", liv01.detail);
 }
 
 /// With the citations of IDataStorage.PostgreSql.cs:367-376 and IProcessor.NeedRetry.cs:
 /// 110-122 in contradicted_by, the needed premise is contradicted: REJECTED, with the trace.
 #[test]
 fn keel_rejects_the_stopped_batch_once_the_code_contradicts_isolation() {
-    let (p, _) = cap();
-    let d = cap_without_its_documented_losses();
+    let (p, d) = cap();
     let j = judge(&p, &d);
     assert_eq!(j.verdict, Verdict::Rejected, "{:?}", j.reasons);
     let liv01 = property(&j, PropId::Liv01);
@@ -231,6 +231,18 @@ fn keel_rejects_the_stopped_batch_once_the_code_contradicts_isolation() {
         liv01.detail
     );
     assert!(actions(liv01).contains(STOP), "{}", actions(liv01));
+}
+
+/// Without the exceptions, the documented losses hide the stopped batch: LIV-01 fails with
+/// every hypothesis asserted, and the contradiction of batch_items_isolated changes nothing.
+#[test]
+fn without_the_exceptions_the_documented_losses_hide_the_stopped_batch() {
+    let (mut p, d) = cap();
+    p.exceptions.clear();
+    let liv01 = property(&judge(&p, &d), PropId::Liv01).clone();
+    assert_eq!(liv01.verdict, Verdict::Rejected);
+    assert_eq!(liv01.cause, Cause::EveryHypothesis);
+    assert!(!actions(&liv01).contains(STOP));
 }
 
 #[test]

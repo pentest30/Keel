@@ -9,6 +9,7 @@ pub mod compare;
 pub mod control;
 pub mod engine;
 pub mod evidence;
+pub mod exceptions;
 pub mod explore;
 pub mod hypotheses;
 pub mod liveness;

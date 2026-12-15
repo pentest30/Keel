@@ -104,6 +104,10 @@ pub struct AblationReport {
     pub hypotheses: Vec<Hypothesis>,
     /// Hypotheses that do not apply to the design: withdrawing them changes nothing.
     pub not_applicable: Vec<Hypothesis>,
+    /// The documented exceptions applied in every run, such as `LIV-01 except
+    /// relay_gives_up`: each property is checked without the behaviors its own name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<String>,
     pub rows: Vec<Row>,
     /// Whether pairs of modeled hypotheses were withdrawn too.
     pub pairs_checked: bool,
@@ -270,6 +274,12 @@ fn ablate_with(
         problem: p.name.clone(),
         hypotheses,
         not_applicable,
+        exceptions: p
+            .exceptions
+            .iter()
+            .filter(|x| x.behavior.in_design(design))
+            .map(|x| x.name())
+            .collect(),
         rows,
         pairs_checked: pairs,
         joint,
@@ -357,6 +367,48 @@ pub struct JudgedProperty {
     pub depends_on: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counterexample: Option<Counterexample>,
+    /// The documented exceptions applied: the property was checked without the behaviors
+    /// they name. One without a source is a premise without a source.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<AppliedException>,
+}
+
+/// A documented exception applied to a property, and what supports it.
+#[derive(Clone, Debug, Serialize)]
+pub struct AppliedException {
+    /// The behavior set aside, such as `relay_gives_up`.
+    pub behavior: String,
+    /// The traces it accepts.
+    pub accepts: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `sourced` or `unsourced` (an exception is never contradicted: it is a choice).
+    pub support: Support,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Evidence>,
+}
+
+impl AppliedException {
+    pub fn name(&self) -> String {
+        format!("exception.{}", self.behavior)
+    }
+}
+
+fn applied_exceptions(p: &Problem, design: &Protocol, id: PropId) -> Vec<AppliedException> {
+    crate::exceptions::applied(p, design, id)
+        .into_iter()
+        .map(|x| AppliedException {
+            behavior: x.behavior.key().into(),
+            accepts: x.behavior.statement().into(),
+            description: x.description.clone(),
+            support: if x.sources.is_empty() {
+                Support::Unsourced
+            } else {
+                Support::Sourced
+            },
+            sources: x.sources.clone(),
+        })
+        .collect()
 }
 
 /// The design with every hypothesis withdrawn: information, not the verdict.
@@ -433,16 +485,30 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
     let mut properties = Vec::new();
     for row in &ablation.rows {
         let base = baseline.properties.iter().find(|x| x.id == row.property);
+        let exceptions = applied_exceptions(p, design, row.property);
+        let excepting = if exceptions.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (checked without its exceptions: {})",
+                exceptions
+                    .iter()
+                    .map(|x| x.behavior.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         if let Some(x) = base.filter(|x| x.verdict != Verdict::Verified) {
             properties.push(JudgedProperty {
                 property: x.id,
                 title: x.title.clone(),
                 verdict: x.verdict,
                 cause: Cause::EveryHypothesis,
-                detail: format!("with every hypothesis asserted: {}", x.detail),
+                detail: format!("with every hypothesis asserted{excepting}: {}", x.detail),
                 premises: Vec::new(),
                 depends_on: Vec::new(),
                 counterexample: x.counterexample.clone(),
+                exceptions,
             });
             continue;
         }
@@ -535,13 +601,19 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
             .iter()
             .filter(|x| x.support == Support::Unsourced)
             .map(Premise::name)
+            .chain(
+                exceptions
+                    .iter()
+                    .filter(|x| x.support == Support::Unsourced)
+                    .map(AppliedException::name),
+            )
             .collect();
         let (verdict, cause, detail, counterexample) = if let Some(x) = contradicted(Need::Needed) {
             (
                 Verdict::Rejected,
                 Cause::ContradictedPremise,
                 format!(
-                    "needs {}, which the sources contradict ({}); without it: {}",
+                    "needs {}, which the sources contradict ({}); without it{excepting}: {}",
                     x.name(),
                     cite(x),
                     x.violation.as_deref().unwrap_or("")
@@ -575,7 +647,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
                 Verdict::Conditional,
                 Cause::UnsourcedPremise,
                 format!(
-                    "holds with every hypothesis; rests on hypotheses without a source: {}",
+                    "holds with every hypothesis{excepting}; rests on premises without a source: {}",
                     unsourced.join(", ")
                 ),
                 None,
@@ -585,9 +657,11 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
                 Verdict::Verified,
                 Cause::Sourced,
                 if premises.is_empty() {
-                    "holds with every hypothesis withdrawn one at a time (and in pairs)".into()
+                    format!(
+                        "holds with every hypothesis withdrawn one at a time (and in pairs){excepting}"
+                    )
                 } else {
-                    "holds with every hypothesis; each one it may need has a source".into()
+                    format!("holds with every hypothesis{excepting}; each premise has a source")
                 },
                 None,
             )
@@ -613,6 +687,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
             premises,
             depends_on,
             counterexample,
+            exceptions,
         });
     }
 
@@ -762,6 +837,23 @@ pub fn render_judgement(j: &Judgement, traces: bool) -> String {
                 let _ = writeln!(out, "        {}", crate::evidence::describe(e));
             }
         }
+        for m in &x.exceptions {
+            let support = match m.support {
+                Support::Sourced => "source",
+                _ => "NO SOURCE",
+            };
+            let _ = writeln!(
+                out,
+                "    exception {} [{}]: accepts that {}",
+                m.behavior, support, m.accepts
+            );
+            if let Some(d) = &m.description {
+                let _ = writeln!(out, "        {d}");
+            }
+            for e in &m.sources {
+                let _ = writeln!(out, "        {}", crate::evidence::describe(e));
+            }
+        }
         if traces && x.verdict == Verdict::Rejected {
             render_trace(&mut out, x.counterexample.as_ref());
         }
@@ -852,6 +944,13 @@ pub fn render_text(r: &AblationReport) -> String {
     if !r.not_applicable.is_empty() {
         let keys: Vec<String> = r.not_applicable.iter().map(|h| h.key()).collect();
         let _ = writeln!(out, "Not applicable to this design: {}", keys.join(", "));
+    }
+    if !r.exceptions.is_empty() {
+        let _ = writeln!(
+            out,
+            "Documented exceptions (each property checked without them): {}",
+            r.exceptions.join(", ")
+        );
     }
     let _ = writeln!(out);
 
