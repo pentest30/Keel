@@ -360,6 +360,11 @@ pub enum Counterexample {
         prefix: Vec<TraceStep>,
         cycle: Vec<TraceStep>,
         stutters: bool,
+        /// Found with documented exceptions applied: the excepted behaviors that stay
+        /// possible along the cycle, so that in the real system the situation lasts only
+        /// until one of them happens (`exceptions.rs`). Empty otherwise.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        until: Vec<String>,
     },
 }
 
@@ -507,7 +512,7 @@ pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
     for id in properties_for(p) {
         let set: BTreeSet<Behavior> = crate::exceptions::applied(p, proto, id)
             .iter()
-            .map(|x| x.behavior)
+            .filter_map(|x| x.behavior.loss())
             .collect();
         if !set.is_empty() {
             sets.entry(set).or_default().push(id);
@@ -532,12 +537,74 @@ pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
                 continue;
             };
             x.exceptions = set.iter().map(|b| b.key().to_string()).collect();
+            if let Some(cx) = x.counterexample.as_mut() {
+                ended_by(&q, proto, id, cx);
+            }
             if let Some(slot) = properties.iter_mut().find(|y| y.id == id) {
                 *slot = x;
             }
         }
     }
     report(p, proto, properties, exploration)
+}
+
+/// A liveness counterexample found without the excepted behaviors (`q.excepted`): fills
+/// `until` with those that stay possible in a state of the cycle (or the state the run
+/// stops in), with what documents them. In the real system they end the situation: a row
+/// stuck in a stopped batch stays stuck only until it expires. The trace is replayed on
+/// the model to recover its states; a trace that does not replay (a stock explored on its
+/// own) is left as it is. A safety violation needs no such note: the excepted model's
+/// states are states of the real one.
+fn ended_by(q: &Problem, proto: &Protocol, id: PropId, cx: &mut Counterexample) {
+    let Counterexample::Liveness {
+        prefix,
+        cycle,
+        stutters,
+        until,
+        ..
+    } = cx
+    else {
+        return;
+    };
+    let mut state = State::initial(q);
+    if prefix.first().is_none_or(|s| s.state != state.describe()) {
+        return;
+    }
+    let mut path = Vec::new();
+    for step in prefix.iter().skip(1).chain(cycle.iter()) {
+        let Some(t) = crate::model::successors(q, proto, &state)
+            .into_iter()
+            .find(|t| t.label == step.action && t.next.describe() == step.state)
+        else {
+            return;
+        };
+        state = t.next;
+        path.push(state.clone());
+    }
+    let looping: Vec<State> = if *stutters {
+        path.last().cloned().into_iter().collect()
+    } else {
+        path.split_off(path.len().saturating_sub(cycle.len()))
+    };
+    for x in crate::exceptions::applied(q, proto, id) {
+        let mut real = q.clone();
+        let Some(b) = x.behavior.loss() else {
+            continue;
+        };
+        real.excepted.remove(&b);
+        let possible = looping.iter().any(|s| {
+            let have: BTreeSet<String> = crate::model::successors(q, proto, s)
+                .into_iter()
+                .map(|t| t.label)
+                .collect();
+            crate::model::successors(&real, proto, s)
+                .iter()
+                .any(|t| !have.contains(&t.label))
+        });
+        if possible {
+            until.push(crate::exceptions::until(x));
+        }
+    }
 }
 
 /// Verification with every behavior of the model, or without those `p.excepted` names.
@@ -972,6 +1039,7 @@ fn check_liveness(p: &Problem, g: &Graph, id: PropId) -> PropertyResult {
                     prefix: lasso.prefix,
                     cycle: lasso.cycle,
                     stutters: lasso.stutters,
+                    until: Vec::new(),
                 }),
             );
         }

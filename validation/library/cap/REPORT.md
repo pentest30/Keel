@@ -120,7 +120,11 @@ unconfirmed send. Declared as LIV-01's exceptions, with their sources, those thr
 hide anything: on the real model, LIV-01 needs `batch_items_isolated`, and Keel gives the
 trace: two rows committed, a record that fails enters the batch, no row is sent again.
 Without a source, the hypothesis is a needed premise with that trace; with the citations
-above in `contradicted_by`, LIV-01 is REJECTED with it (`tests/library_cap.rs`). One
+above in `contradicted_by`, LIV-01 is REJECTED with it (`tests/library_cap.rs`). Since the trace is found
+without the documented losses, it says what ends it in the real system: "only until an
+excepted behavior ends it: expiry_before_done: the collector deletes a Failed row
+FailedMessageExpiredAfter seconds (15 days by default)…". The give-up cannot end it, since the
+stopped relay retries nothing. One
 over-approximation: Keel's relay stands for both the first send and the retry pass, so the
 stopped batch stops first sends too, which CAP does not; the real trace needs the first send
 to fail (a crash after the commit, a broker outage).

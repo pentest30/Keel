@@ -1,0 +1,23 @@
+﻿
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:01.15
+MassTransit under test: 8.5.13
+== kill-mid-delivery
+[kill-mid-delivery] RESULT: CONFIRMED: nothing is lost; the messages sent before the kill are sent again (at least once). after the kill: 3 in the queue, 5 still in the outbox; after a restart: 8 delivered, 5 distinct
+== two-instances
+[two-instances] RESULT: CONFIRMED: both instances delivered, no message twice. 80 messages; instance 1 sent 36, instance 2 sent 44; the queue holds 80, 80 distinct
+== broker-outage
+[broker-outage] RESULT: CONFIRMED: delivered 2 s after the broker came back, without a restart. commits during the outage took at most 89 ms; 5 message(s) waited in the outbox; the queue holds 6 (6 distinct, 1 sent before the outage)
+== oversized-message
+[oversized-message] RESULT: REPRODUCED: one outbox whose message the broker always refuses stops the delivery of every later outbox. after 30 s: 0 of 3 later messages delivered, 0 in the oversized message's queue, 4 outbox(es) waiting, 5 send fault(s) (AlreadyClosedException: Already closed: The AMQP operation was interrupted: AMQP close-reason, initiated by Peer, code=406, text='PRECONDITION_FAILED - message size 17826798 is larger than configured max size 16777216', classId=60, methodId=40); log: Error: S-FAULT rabbitmq://localhost:55673/mt-big 70920000-0001-0ffe-1292-08df5aae4b77 MassTransit.Serialization.SerializedMessageBody [AlreadyClosedException: Already closed: The AMQP operation was interrupted: AMQP clos…; once the oversized outbox is deleted: the 3 are delivered within 1 s
+== full-queue
+[full-queue] RESULT: REPRODUCED: the refused message stays in the outbox (a nack is not taken for a success), and the outbox behind it, to another queue, waits until the queue has room. while the queue is full (15 s): 2 message(s) in the outbox, 0 delivered to the other queue, 3 send fault(s) (RabbitMqConnectionException: BasicPublishAsync failed <- PublishException: Message rejected by broker.); log: Error: S-FAULT rabbitmq://localhost:55673/mt-full 70920000-0001-0ffe-9467-08df5aae604a MassTransit.Serialization.SerializedMessageBody [RabbitMqConnectionException: BasicPublishAsync failed]; after draining it (1 filler): outbox empty within 3 s, 1 in the full queue, 1 in the other
+== summary
+kill-mid-delivery    CONFIRMED: nothing is lost; the messages sent before the kill are sent again (at least once). after the kill: 3 in the queue, 5 still in the outbox; after a restart: 8 delivered, 5 distinct
+two-instances        CONFIRMED: both instances delivered, no message twice. 80 messages; instance 1 sent 36, instance 2 sent 44; the queue holds 80, 80 distinct
+broker-outage        CONFIRMED: delivered 2 s after the broker came back, without a restart. commits during the outage took at most 89 ms; 5 message(s) waited in the outbox; the queue holds 6 (6 distinct, 1 sent before the outage)
+oversized-message    REPRODUCED: one outbox whose message the broker always refuses stops the delivery of every later outbox. after 30 s: 0 of 3 later messages delivered, 0 in the oversized message's queue, 4 outbox(es) waiting, 5 send fault(s) (AlreadyClosedException: Already closed: The AMQP operation was interrupted: AMQP close-reason, initiated by Peer, code=406, text='PRECONDITION_FAILED - message size 17826798 is larger than configured max size 16777216', classId=60, methodId=40); log: Error: S-FAULT rabbitmq://localhost:55673/mt-big 70920000-0001-0ffe-1292-08df5aae4b77 MassTransit.Serialization.SerializedMessageBody [AlreadyClosedException: Already closed: The AMQP operation was interrupted: AMQP clos…; once the oversized outbox is deleted: the 3 are delivered within 1 s
+full-queue           REPRODUCED: the refused message stays in the outbox (a nack is not taken for a success), and the outbox behind it, to another queue, waits until the queue has room. while the queue is full (15 s): 2 message(s) in the outbox, 0 delivered to the other queue, 3 send fault(s) (RabbitMqConnectionException: BasicPublishAsync failed <- PublishException: Message rejected by broker.); log: Error: S-FAULT rabbitmq://localhost:55673/mt-full 70920000-0001-0ffe-9467-08df5aae604a MassTransit.Serialization.SerializedMessageBody [RabbitMqConnectionException: BasicPublishAsync failed]; after draining it (1 filler): outbox empty within 3 s, 1 in the full queue, 1 in the other

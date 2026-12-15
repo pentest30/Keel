@@ -375,7 +375,10 @@ impl Problem {
         }
         let mut seen = BTreeSet::new();
         for (i, x) in self.exceptions.iter().enumerate() {
-            if !seen.insert((x.property.code(), x.behavior)) {
+            if let Some(why) = x.behavior.refusal() {
+                errors.push(format!("exceptions[{i}] ({}): {why}", x.property.code()));
+            }
+            if !seen.insert((x.property.code(), x.behavior.key().to_string())) {
                 errors.push(format!("exceptions[{i}]: {} is listed twice", x.name()));
             }
             for (k, e) in x.sources.iter().enumerate() {

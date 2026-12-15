@@ -210,6 +210,16 @@ fn keel_finds_the_stopped_batch_as_a_needed_premise() {
         !trace[stop..].iter().any(|a| a.contains("RELAY")),
         "{trace:#?}"
     );
+    // Found without the documented losses: in CAP, the row stays stuck only until it
+    // expires. The give-up cannot end it (the relay is stopped), nor the unconfirmed send.
+    let until = match &premise.counterexample {
+        Some(Counterexample::Liveness { until, .. }) => until.clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(until.len(), 1, "{until:?}");
+    assert!(until[0].starts_with("expiry_before_done: "), "{until:?}");
+    assert!(until[0].contains("FailedMessageExpiredAfter"), "{until:?}");
+    assert!(until[0].contains("configuration.md:192-196"), "{until:?}");
     // LIV-01 also rests on single_instance(outbox_cleanup), which the code contradicts and
     // Keel does not model: UNKNOWN rather than CONDITIONAL.
     assert_eq!(liv01.verdict, Verdict::Unknown, "{}", liv01.detail);

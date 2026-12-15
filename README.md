@@ -1067,6 +1067,18 @@ The verdict lists the exceptions applied to each property (`exceptions`, and
 source, so the property is at best `CONDITIONAL`. An exception for a behavior the design
 does not have is not applied.
 
+Only a behavior that loses work can be excepted: the four above. Validation refuses any
+other name, a hypothesis, a component, a retry or a redelivery: setting aside a recovery
+mechanism would hide the traces it leaves undone, which is changing the system, not
+accepting a documented loss.
+
+A liveness counterexample found with exceptions applied says which excepted behaviors stay
+possible along its cycle (`until`): in the real system the situation lasts only until one
+of them happens. On CAP, the stopped batch shows "only until an excepted behavior ends it:
+expiry_before_done: the collector deletes a Failed row FailedMessageExpiredAfter seconds
+(15 days by default)…". A safety violation needs no such note: the states of the model
+without a behavior are states of the real one.
+
 This is not the same as ignoring the runs that take the behavior. Under fairness, a run
 that waits forever while an expiry stays possible is unfair in the real system, since the
 expiry eventually happens; without the expiry, it is fair. That is the point: records
