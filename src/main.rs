@@ -29,6 +29,18 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
+              [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--json]
+                                    Experiment: synthesis from a sketch of primitives (handler,
+                                    database, broker, consumer; no named mechanism). Lists the
+                                    minimal designs and recognizes them afterwards. --strict adds
+                                    no-ghost and quiescence to the three specified properties,
+                                    --rows-settle also asks scanned business rows to end marked;
+                                    --exhaustive checks every design without counterexamples.
+                                    Variants: --updates (two changes to one business row, and
+                                    every-change), --deletes (the second change deletes it),
+                                    --consumers 2 (concurrent; adds a unique constraint),
+                                    --keyed-effect (the effect written twice counts once)
   keel ablate (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
               [--no-pairs] [--json]
                                     Which hypotheses each property needs: every hypothesis
@@ -71,6 +83,7 @@ fn main() -> ExitCode {
         Some("migrate") => migrate(&args[1..]),
         Some("unknowns") => unknowns(&args[1..]),
         Some("ablate") => ablate(&args[1..]),
+        Some("sketch") => sketch(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -959,6 +972,109 @@ fn ablate(args: &[String]) -> ExitCode {
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
     } else {
         print!("{}", keel::ablation::render_text(&r));
+    }
+    ExitCode::SUCCESS
+}
+
+fn sketch(args: &[String]) -> ExitCode {
+    use keel::sketch::{Config, Prop, SPECIFIED, STRICT, compare_with, render_text, search};
+    let mut cfg = Config {
+        props: SPECIFIED.to_vec(),
+        ..Config::default()
+    };
+    let mut json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--strict" => cfg.props = STRICT.to_vec(),
+            "--rows-settle" => {
+                cfg.props = STRICT.to_vec();
+                cfg.props.push(Prop::RowsSettle);
+            }
+            "--business-row" => cfg.business_row = true,
+            "--exhaustive" => cfg.guided = false,
+            "--updates" => cfg.updates = true,
+            "--deletes" => {
+                cfg.updates = true;
+                cfg.deletes = true;
+            }
+            "--keyed-effect" => cfg.keyed_effect = true,
+            "--consumers" => match it.next().map(String::as_str) {
+                Some("1") => cfg.consumers = 1,
+                Some("2") => cfg.consumers = 2,
+                _ => {
+                    eprintln!("--consumers expects 1 or 2\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--messages" => match it.next().map(String::as_str) {
+                Some("1") => cfg.messages = 1,
+                Some("2") => cfg.messages = 2,
+                _ => {
+                    eprintln!("--messages expects 1 or 2\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            other => {
+                eprintln!("unknown option '{other}'\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if cfg.updates {
+        // Two changes to one scannable business row; every-change in place of no-loss.
+        cfg.messages = 2;
+        cfg.business_row = true;
+        cfg.props = vec![
+            Prop::EveryChange,
+            Prop::AtMostOnce,
+            Prop::AckAfterPersist,
+            Prop::NoGhost,
+            Prop::Quiescence,
+            Prop::RowsSettle,
+        ];
+    }
+    let mut r = search(&cfg);
+    let (baseline, what) = if cfg.updates {
+        let b = Config {
+            updates: false,
+            deletes: false,
+            ..cfg.clone()
+        };
+        (b, "with one change per business row")
+    } else if cfg.consumers > 1 {
+        let b = Config {
+            consumers: 1,
+            ..cfg.clone()
+        };
+        (b, "with one consumer")
+    } else if cfg.keyed_effect {
+        let b = Config {
+            keyed_effect: false,
+            ..cfg.clone()
+        };
+        (b, "with an effect that is not keyed")
+    } else if cfg.props.contains(&Prop::RowsSettle) {
+        let b = Config {
+            props: STRICT.to_vec(),
+            ..cfg.clone()
+        };
+        (b, "under the five properties of --strict")
+    } else {
+        let b = Config {
+            props: SPECIFIED.to_vec(),
+            ..cfg.clone()
+        };
+        (b, "under no-loss, at-most-once and ack-after-persist alone")
+    };
+    if cfg.updates || cfg.consumers > 1 || cfg.keyed_effect || cfg.props.len() > SPECIFIED.len() {
+        compare_with(&mut r, &cfg, &baseline, what);
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", render_text(&r));
     }
     ExitCode::SUCCESS
 }

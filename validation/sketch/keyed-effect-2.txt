@@ -1,0 +1,64 @@
+Sketch search: 2 message(s), business row not scannable, effect keyed by the message, properties: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence
+Space: 18000 designs; skipped 252 (contain a smaller valid design); decided 17748: 77334105 states, 277521600 transitions; 186656 ms
+Counterexample-guided: 10966 replayed a stored counterexample (331 stored), 331 failed on one message, 6451 checked in the full model
+
+size  designs  checked  skipped  valid
+   2        1        1        0      0
+   3       14       14        0      0
+   4       95       95        0      0
+   5      398      398        0      0
+   6     1118     1118        0      0
+   7     2242     2242        0      1
+   8     3444     3433       11      0
+   9     4448     4399       49      0
+  10     4440     4338      102      0
+  11     1800     1710       90      0
+
+Minimal with an effect that is not keyed, and not minimal here: 1
+
+  handler: tx(B+O) | scan: scan(O){send; mark} | consumer: check(I); tx(E+I); ack
+    still valid, but contains the smaller solution handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E); ack
+
+1 minimal solution(s):
+
+[1] size 7: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E); ack
+    verified: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence (1499 states, 3279 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: applies every delivery; the effect is keyed by the message; acknowledges after the effect
+    recognized: transactional outbox + idempotent write (the effect is keyed by the message)
+    without O from the handler's tx(B+O): breaks no-loss
+        request 1: handler commits tx(B)
+        request 2: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks no-loss
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        then nothing more can happen
+    without the scan's mark: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E)
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          consumer, message 1: ack
+          consumer done with message 1
+          broker delivers message 1 to the consumer
+          consumer, message 1: commits tx(E)
+    without the consumer's ack: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E)
+        then forever:
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the consumer
+          consumer, message 1: commits tx(E)

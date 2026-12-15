@@ -1,0 +1,173 @@
+Sketch search: 2 message(s), business row scannable, properties: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence, rows-settle
+Space: 32400 designs; skipped 69 (contain a smaller valid design); decided 32331: 26574074 states, 102865855 transitions; 27257 ms
+Counterexample-guided: 27177 replayed a stored counterexample (882 stored), 882 failed on one message, 4272 checked in the full model
+
+size  designs  checked  skipped  valid
+   2        1        1        0      0
+   3       14       14        0      0
+   4       97       97        0      0
+   5      428      428        0      0
+   6     1332     1332        0      0
+   7     3164     3164        0      0
+   8     5988     5988        0      1
+   9     8896     8889        7      1
+  10     8880     8854       26      0
+  11     3600     3564       36      0
+
+Minimal under no-loss, at-most-once, ack-after-persist, no-ghost, quiescence alone, and no longer valid: 1
+
+  handler: tx(B) | scan: scan(B){send} | consumer: check(I); tx(E+I); ack
+    breaks rows-settle
+        request 1: handler commits tx(B)
+        scan picks row 1
+        scan sends message 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        consumer, message 1: ack
+        consumer done with message 1
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I) skipped
+          consumer, message 1: ack
+          consumer done with message 1
+
+2 minimal solution(s):
+
+[1] size 8: handler: tx(B) | scan: scan(B){send; mark} | consumer: check(I); tx(E+I); ack
+    verified: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence, rows-settle (2015 states, 4365 transitions)
+    producer: a scan of the business rows themselves sends, then marks
+    consumer: checks the id, then records it with the effect in one transaction; acknowledges after the effect
+    recognized: polling publisher on the business rows + idempotent consumer (inbox)
+    without the scan's send: breaks no-loss
+        request 1: handler commits tx(B)
+        scan picks row 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        then nothing more can happen
+    without the scan's mark: breaks rows-settle
+        request 1: handler commits tx(B)
+        scan picks row 1
+        scan sends message 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        consumer, message 1: ack
+        consumer done with message 1
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I) skipped
+          consumer, message 1: ack
+          consumer done with message 1
+    without the consumer's check(I): breaks at-most-once
+        request 1: handler commits tx(B)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I): breaks at-most-once
+        request 1: handler commits tx(B)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+    without the consumer's ack: breaks quiescence
+        request 1: handler commits tx(B)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        consumer done with message 1 without an ack: the broker redelivers it
+        then forever:
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I) skipped
+          consumer done with message 1 without an ack: the broker redelivers it
+
+[2] size 9: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: check(I); tx(E+I); ack
+    verified: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence, rows-settle (2015 states, 4365 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: checks the id, then records it with the effect in one transaction; acknowledges after the effect
+    recognized: transactional outbox + idempotent consumer (inbox)
+    without O from the handler's tx(B+O): breaks no-loss
+        request 1: handler commits tx(B)
+        request 2: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks no-loss
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        then nothing more can happen
+    without the scan's mark: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        consumer, message 1: ack
+        consumer done with message 1
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I) skipped
+          consumer, message 1: ack
+          consumer done with message 1
+    without the consumer's check(I): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+    without the consumer's ack: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        consumer done with message 1 without an ack: the broker redelivers it
+        then forever:
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I) skipped
+          consumer done with message 1 without an ack: the broker redelivers it

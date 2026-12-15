@@ -1,0 +1,103 @@
+Sketch search: 1 message(s), business row not scannable, two concurrent consumers (unique constraint available), properties: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence
+Space: 32700 designs; skipped 43 (contain a smaller valid design); decided 32657: 1567806 states, 5908073 transitions; 3241 ms
+Counterexample-guided: 25813 replayed a stored counterexample (907 stored), 0 failed on one message, 6844 checked in the full model
+
+size  designs  checked  skipped  valid
+   2        1        1        0      0
+   3       14       14        0      0
+   4       98       98        0      0
+   5      435      435        0      0
+   6     1332     1332        0      0
+   7     2974     2974        0      0
+   8     5074     5074        0      0
+   9     7068     7068        0      1
+  10     8024     8017        7      0
+  11     5880     5862       18      0
+  12     1800     1782       18      0
+
+Minimal with one consumer, and not minimal here: 1
+
+  handler: tx(B+O) | scan: scan(O){send; mark} | consumer: check(I); tx(E+I); ack
+    breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        CRASH of the service: requests in progress and the scan stop
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        broker delivers message 1 to the second consumer
+        second consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        second consumer, message 1: commits tx(E+I)
+
+1 minimal solution(s):
+
+[1] size 9: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E+I!); ack
+    verified: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence (350 states, 883 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: records the id under a unique constraint with the effect: a duplicate aborts; acknowledges after the effect
+    recognized: transactional outbox + idempotent consumer (inbox) with a unique constraint
+    without O from the handler's tx(B+O): breaks no-loss
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks no-loss
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        then nothing more can happen
+    without the scan's mark: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I!)
+        consumer, message 1: ack
+        consumer done with message 1
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the consumer
+          consumer, message 1: tx(E+I!): I already recorded, aborts and skips
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: tx(E+I!): I already recorded, aborts and skips
+          consumer, message 1: ack
+          consumer done with message 1
+          second consumer, message 1: ack
+          second consumer done with message 1
+    without the unique constraint of the consumer's tx(E+I!): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        consumer, message 1: ack (LOST: the broker keeps the message)
+        broker delivers message 1 to the second consumer
+        second consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I!): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E)
+        consumer, message 1: ack (LOST: the broker keeps the message)
+        broker delivers message 1 to the second consumer
+        second consumer, message 1: commits tx(E)
+    without the consumer's ack: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I!)
+        consumer done with message 1 without an ack: the broker redelivers it
+        then forever:
+          broker delivers message 1 to the consumer
+          consumer, message 1: tx(E+I!): I already recorded, aborts and skips
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: tx(E+I!): I already recorded, aborts and skips
+          second consumer done with message 1 without an ack: the broker redelivers it
