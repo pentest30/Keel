@@ -29,17 +29,23 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
-  keel sketch --saga [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>] [--props <list>]
-                     [--count-in-catch] [--comp-by-id] [--no-keys] [--json]
+  keel sketch --saga [--real] [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>]
+                     [--commit <fails|unknown|fails,unknown>] [--delete-fails always]
+                     [--props <list>] [--count-in-catch] [--no-keys] [--json]
                                     Experiment, saga variant: a creation calls external systems L
-                                    then P, then commits locally; keys, records, compensations
-                                    and a reconciliation are the holes. Faults (default all):
-                                    crash, refusal, lost-reply, delete-fails. Properties (default
-                                    all): no-orphan, no-loss, at-most-once; created-once
-                                    on request. Readings:
-                                    --count-in-catch (a crashed attempt is not counted),
-                                    --comp-by-id (no deletion by key); --no-keys: the external
-                                    systems accept no key
+                                    then P, then commits locally. Holes per system: create
+                                    (plain, create-or-return, replace), find by key, record,
+                                    compensation; where compensations run, whether they are
+                                    owed; a reconciliation. Faults (default): crash, refusal,
+                                    lost-reply, delete-fails; --commit adds commit-fails and/or
+                                    commit-unknown; --delete-fails always: one resource whose
+                                    every deletion fails. Properties (default): no-orphan,
+                                    no-loss, at-most-once; on request: created-once,
+                                    failed-is-clean, no-silent-orphan. --count-in-catch: a
+                                    crashed attempt is not counted; --no-keys: the external
+                                    systems accept no key. --real: the design as built (counts
+                                    in the catch), its smallest fault sets, the fewest changes
+                                    that make it hold, and how the runs of each design end
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--json]
                                     Experiment: synthesis from a sketch of primitives (handler,
@@ -1161,16 +1167,17 @@ fn unknowns(args: &[String]) -> ExitCode {
 }
 
 fn sketch_saga(args: &[String]) -> ExitCode {
-    use keel::sketch_saga::{Config, Fault, Prop, render_text, search};
+    use keel::sketch_saga::{Config, Fault, Prop, real_report, render_real, render_text, search};
     let mut cfg = Config::default();
-    let mut json = false;
+    let (mut json, mut real) = (false, false);
+    let mut extra: Vec<Fault> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--saga" => {}
             "--json" => json = true,
+            "--real" => real = true,
             "--count-in-catch" => cfg.count_in_catch = true,
-            "--comp-by-id" => cfg.comp_by_id = true,
             "--no-keys" => cfg.keys = false,
             "--attempts" => match it.next().and_then(|v| v.parse::<u8>().ok()) {
                 Some(n @ 1..=3) => cfg.attempts = n,
@@ -1186,6 +1193,32 @@ fn sketch_saga(args: &[String]) -> ExitCode {
                     return ExitCode::from(1);
                 }
             },
+            "--commit" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--commit expects fails, unknown, or both\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                for c in list.split(',').filter(|c| !c.is_empty()) {
+                    match c {
+                        "fails" => extra.push(Fault::CommitFails),
+                        "unknown" => extra.push(Fault::CommitUnknown),
+                        _ => {
+                            eprintln!("unknown commit fault '{c}': fails, unknown\n\n{USAGE}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            "--delete-fails" => match it.next().map(String::as_str) {
+                Some("always") => {
+                    cfg.delete_always = true;
+                    extra.push(Fault::DeleteFails);
+                }
+                _ => {
+                    eprintln!("--delete-fails expects always\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
             "--faults" => {
                 let Some(list) = it.next() else {
                     eprintln!("--faults expects a list, or none\n\n{USAGE}");
@@ -1197,7 +1230,7 @@ fn sketch_saga(args: &[String]) -> ExitCode {
                         Some(f) => cfg.faults.push(f),
                         None => {
                             eprintln!(
-                                "unknown fault '{f}': crash, refusal, lost-reply, delete-fails\n\n{USAGE}"
+                                "unknown fault '{f}': crash, refusal, lost-reply, delete-fails, commit-fails, commit-unknown\n\n{USAGE}"
                             );
                             return ExitCode::from(1);
                         }
@@ -1215,7 +1248,7 @@ fn sketch_saga(args: &[String]) -> ExitCode {
                         Some(p) => cfg.props.push(p),
                         None => {
                             eprintln!(
-                                "unknown property '{p}': no-orphan, no-loss, at-most-once, created-once\n\n{USAGE}"
+                                "unknown property '{p}': no-orphan, no-loss, at-most-once, created-once, failed-is-clean, no-silent-orphan\n\n{USAGE}"
                             );
                             return ExitCode::from(1);
                         }
@@ -1231,6 +1264,22 @@ fn sketch_saga(args: &[String]) -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    }
+    for f in extra {
+        if !cfg.faults.contains(&f) {
+            cfg.faults.push(f);
+        }
+    }
+    if real {
+        // The design as built counts an attempt in its catch.
+        cfg.count_in_catch = true;
+        let r = real_report(&cfg);
+        if json {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        } else {
+            print!("{}", render_real(&r));
+        }
+        return ExitCode::SUCCESS;
     }
     let r = search(&cfg);
     if json {

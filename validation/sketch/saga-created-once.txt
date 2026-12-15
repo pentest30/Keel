@@ -1,10 +1,9 @@
 Saga sketch: one transaction, 2 attempt(s); faults: crash, refusal, lost-reply, delete-fails (each at most 2 time(s)); properties: no-orphan, no-loss, at-most-once, created-once
-Readings: the job counts an attempt when it starts it (a crashed attempt is counted); a compensation finds a keyed resource by its key; the external systems accept a key
-Space: 608 designs; skipped 82 (contain a smaller valid design); checked 526: 255056 states, 319657 transitions; 270 ms
+Readings: the job counts an attempt when it starts it (a crashed attempt is counted); the external systems accept a key
+Space: 5472 designs; skipped 82 (contain a smaller valid design) and 972 (a find nothing uses: as a smaller, invalid design); checked 4418: 2235239 states, 2778091 transitions; 538 ms
 
-The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
-
-  with no key: breaks no-orphan, no-loss, at-most-once, created-once; the smallest sets of faults that break it:
+The design as described, no key: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+  breaks no-orphan, no-loss, at-most-once, created-once; the smallest sets of faults that break it:
     {crash}: breaks no-orphan (also no-loss, at-most-once, created-once)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
@@ -16,8 +15,8 @@ The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) |
     {refusal}: breaks created-once
         the handler starts attempt 1 of 2
         call(L) creates L#1
-        call(P) REFUSED: nothing created, the attempt fails
-        catch: comp(P): no id for P, deletes nothing
+        call(P) REFUSED: nothing happens, the attempt fails
+        catch: comp(P): holds no id for P, deletes nothing
         catch: comp(L) deletes L#1
         the retry job starts attempt 2 of 2
         call(L) creates L#2
@@ -25,190 +24,168 @@ The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) |
     {lost-reply}: breaks no-orphan (also no-loss, at-most-once, created-once)
         the handler starts attempt 1 of 2
         call(L) creates L#1, but the reply is LOST: the attempt fails without its id
-        catch: comp(P): no id for P, deletes nothing
-        catch: comp(L): no id for L, deletes nothing
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): holds no id for L, deletes nothing
         the retry job starts attempt 2 of 2
         call(L) creates L#2
         call(P) creates P#1
         tx(B): the contract commits with L#2 and P#1; the transaction is Complete
         end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
 
-  with a key on L only: breaks no-orphan, no-loss, at-most-once, created-once; the smallest sets of faults that break it:
-    {crash}: breaks no-orphan (also no-loss, at-most-once, created-once)
-        the handler starts attempt 1 of 2
-        CRASH of the service: the attempt stops, its catch does not run
-        the retry job starts attempt 2 of 2
-        call(L,key) creates L#1
-        CRASH of the service: the attempt stops, its catch does not run
-        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
-        end: the transaction is Failed; still live, held by no active contract: L#1
-    {refusal}: breaks created-once
-        the handler starts attempt 1 of 2
-        call(L,key) creates L#1
-        call(P) REFUSED: nothing created, the attempt fails
-        catch: comp(P): no id for P, deletes nothing
-        catch: comp(L) deletes L#1
-        the retry job starts attempt 2 of 2
-        call(L,key) creates L#2
-        L has now created 2 resources
-    {lost-reply}: breaks no-orphan (also no-loss, at-most-once, created-once)
-        the handler starts attempt 1 of 2
-        call(L,key) creates L#1
-        call(P) creates P#1, but the reply is LOST: the attempt fails without its id
-        catch: comp(P): no id for P, deletes nothing
-        catch: comp(L) deletes L#1
-        the retry job starts attempt 2 of 2
-        call(L,key) creates L#2
-        call(P) creates P#2
-        tx(B): the contract commits with L#2 and P#2; the transaction is Complete
-        end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
-
-  with a key on P only: breaks no-orphan, no-loss, at-most-once, created-once; the smallest sets of faults that break it:
-    {crash}: breaks no-orphan (also no-loss, at-most-once, created-once)
-        the handler starts attempt 1 of 2
-        CRASH of the service: the attempt stops, its catch does not run
-        the retry job starts attempt 2 of 2
-        call(L) creates L#1
-        CRASH of the service: the attempt stops, its catch does not run
-        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
-        end: the transaction is Failed; still live, held by no active contract: L#1
-    {refusal}: breaks created-once
-        the handler starts attempt 1 of 2
-        call(L) creates L#1
-        call(P,key) REFUSED: nothing created, the attempt fails
-        catch: comp(P): nothing live to delete
-        catch: comp(L) deletes L#1
-        the retry job starts attempt 2 of 2
-        call(L) creates L#2
-        L has now created 2 resources
-    {lost-reply}: breaks no-orphan (also no-loss, at-most-once, created-once)
-        the handler starts attempt 1 of 2
-        call(L) creates L#1, but the reply is LOST: the attempt fails without its id
-        catch: comp(P): nothing live to delete
-        catch: comp(L): no id for L, deletes nothing
-        the retry job starts attempt 2 of 2
-        call(L) creates L#2
-        call(P,key) creates P#1
-        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
-        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
-
-  with keys on L and P: breaks no-orphan, no-loss, created-once; the smallest sets of faults that break it:
+The design as described, both calls create-or-return and found by key: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+  breaks no-orphan, no-loss, created-once; the smallest sets of faults that break it:
     {crash}: breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#1
+        call(L,or-return,find) creates L#1
         CRASH of the service: the attempt stops, its catch does not run
         retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
         end: the transaction is Failed; still live, held by no active contract: L#1
     {refusal}: breaks created-once
         the handler starts attempt 1 of 2
-        call(L,key) creates L#1
-        call(P,key) REFUSED: nothing created, the attempt fails
-        catch: comp(P): nothing live to delete
-        catch: comp(L) deletes L#1
+        call(L,or-return,find) creates L#1
+        call(P,or-return,find) REFUSED: nothing happens, the attempt fails
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#2
+        call(L,or-return,find) creates L#2
         L has now created 2 resources
     {lost-reply}: breaks created-once
         the handler starts attempt 1 of 2
-        call(L,key) creates L#1, but the reply is LOST: the attempt fails without its id
-        catch: comp(P): nothing live to delete
-        catch: comp(L) deletes L#1
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) by key: nothing live to delete
+        catch: comp(L) by key deletes L#1
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#2
+        call(L,or-return,find) creates L#2
         L has now created 2 resources
 
-size  designs  checked  skipped  valid
-   3        1        1        0      0
-   4        5        5        0      0
-   5       14       14        0      0
-   6       38       38        0      1
-   7       90       88        2      0
-   8      147      142        5      0
-   9      155      139       16      1
-  10      104       76       28      0
-  11       43       21       22      0
-  12       10        2        8      0
-  13        1        0        1      0
+size  designs  checked  skipped  idle-find  valid
+   3        1        1        0          0      0
+   4        9        7        0          2      0
+   5       38       25        0         13      0
+   6      114       78        0         36      0
+   7      298      227        0         71      0
+   8      659      519        0        140      1
+   9     1103      869        2        232      0
+  10     1312     1055        5        252      0
+  11     1079      901       16        162      1
+  12      598      514       28         56      0
+  13      213      183       22          8      0
+  14       44       36        8          0      0
+  15        4        3        1          0      0
 
 2 minimal solution(s):
 
-[1] size 6: attempt: call(L,key); call(P,key); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)
-    verified: no-orphan, no-loss, at-most-once, created-once (128 states, 166 transitions)
-    calls: both calls carry the transaction's key
+[1] size 8: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)
+    verified: no-orphan, no-loss, at-most-once, created-once (128 states, 171 transitions)
+    calls: L creates or returns under the key, found by key; P creates or returns under the key, found by key
     cleanup: reconciles L and P with the local state once final
     recognized: idempotent calls (keyed by the transaction) + reconciliation against the external systems
-    without the key on call(L): breaks at-most-once (also created-once)
+    without create-or-return on call(L): breaks at-most-once (also created-once)
         the handler starts attempt 1 of 2
-        call(L) creates L#1, but the reply is LOST: the attempt fails without its id
+        call(L,find) creates L#1, but the reply is LOST: the attempt fails without its id
         the retry job starts attempt 2 of 2
-        call(L) creates L#2
+        call(L,find) creates L#2
         now live at L: L#1, L#2
-    without the key on call(P): breaks at-most-once (also created-once)
+    without create-or-return on call(P): breaks at-most-once (also created-once)
         the handler starts attempt 1 of 2
-        call(L,key) creates L#1
-        call(P) creates P#1, but the reply is LOST: the attempt fails without its id
+        call(L,or-return,find) creates L#1
+        call(P,find) creates P#1, but the reply is LOST: the attempt fails without its id
         the retry job starts attempt 2 of 2
-        call(L,key) returns L#1, created earlier
-        call(P) creates P#2
+        call(L,or-return,find) returns L#1, created earlier
+        call(P,find) creates P#2
         now live at P: P#1, P#2
+    without find by key at L: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        CRASH of the service: the attempt stops, its catch does not run
+        the retry job starts attempt 2 of 2
+        call(L,or-return) creates L#1, but the reply is LOST: the attempt fails without its id
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+    without find by key at P: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        CRASH of the service: the attempt stops, its catch does not run
+        the retry job starts attempt 2 of 2
+        call(L,or-return,find) creates L#1
+        call(P,or-return) creates P#1, but the reply is LOST: the attempt fails without its id
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        reconciliation, against what no active contract holds: deletes L#1
+        end: the transaction is Failed; still live, held by no active contract: P#1
     without the reconciliation: breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#1, but the reply is LOST: the attempt fails without its id
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
         retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
         end: the transaction is Failed; still live, held by no active contract: L#1
 
-[2] size 9: attempt: call(L,key); call(P,key); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
-    verified: no-orphan, no-loss, at-most-once, created-once (176 states, 214 transitions)
-    calls: both calls carry the transaction's key
+[2] size 11: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
+    verified: no-orphan, no-loss, at-most-once, created-once (167 states, 210 transitions)
+    calls: L creates or returns under the key, found by key; P creates or returns under the key, found by key
     cleanup: compensates P and L by the retry job when it gives up, recorded as owed and retried until done
     recognized: idempotent calls (keyed by the transaction) + compensation driven by durable state (the job owes it when it gives up)
-    without the key on call(L): breaks no-orphan (also no-loss, at-most-once, created-once)
+    without create-or-return on call(L): breaks no-orphan (also at-most-once, created-once)
         the handler starts attempt 1 of 2
-        call(L) creates L#1, but the reply is LOST: the attempt fails without its id
+        call(L,find) creates L#1, but the reply is LOST: the attempt fails without its id
         the retry job starts attempt 2 of 2
-        call(L) creates L#2
-        call(P,key) creates P#1
+        call(L,find) creates L#2
+        call(P,or-return,find) creates P#1
         tx(B): the contract commits with L#2 and P#1; the transaction is Complete
         end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
-    without the key on call(P): breaks no-orphan (also no-loss, at-most-once, created-once)
+    without create-or-return on call(P): breaks no-orphan (also at-most-once, created-once)
         the handler starts attempt 1 of 2
-        call(L,key) creates L#1
-        call(P) creates P#1, but the reply is LOST: the attempt fails without its id
+        call(L,or-return,find) creates L#1
+        call(P,find) creates P#1, but the reply is LOST: the attempt fails without its id
         the retry job starts attempt 2 of 2
-        call(L,key) returns L#1, created earlier
-        call(P) creates P#2
+        call(L,or-return,find) returns L#1, created earlier
+        call(P,find) creates P#2
         tx(B): the contract commits with L#1 and P#2; the transaction is Complete
         end: the transaction is Complete, its contract holding L#1 and P#2; still live, held by no active contract: P#1
+    without find by key at L: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        CRASH of the service: the attempt stops, its catch does not run
+        the retry job starts attempt 2 of 2
+        call(L,or-return) creates L#1, but the reply is LOST: the attempt fails without its id
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
+        retry job: owed comp(P) by key: nothing live to delete
+        retry job: nothing owed: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+    without find by key at P: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        CRASH of the service: the attempt stops, its catch does not run
+        the retry job starts attempt 2 of 2
+        call(L,or-return,find) creates L#1
+        call(P,or-return) creates P#1, but the reply is LOST: the attempt fails without its id
+        retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
+        retry job: owed comp(L) by key: deletes L#1
+        retry job: nothing owed: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: P#1
     without comp(P): breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#1
-        call(P,key) creates P#1, but the reply is LOST: the attempt fails without its id
+        call(L,or-return,find) creates L#1
+        call(P,or-return,find) creates P#1, but the reply is LOST: the attempt fails without its id
         retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(L) by key
-        retry job: owed comp(L) deletes L#1
+        retry job: owed comp(L) by key: deletes L#1
         retry job: nothing owed: marks the transaction Failed
         end: the transaction is Failed; still live, held by no active contract: P#1
     without comp(L): breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#1, but the reply is LOST: the attempt fails without its id
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
         retry job: 2 of 2 attempts used, gives up: tx(S:owe) records comp(P) by key
-        retry job: owed comp(P): nothing live to delete
+        retry job: owed comp(P) by key: nothing live to delete
         retry job: nothing owed: marks the transaction Failed
         end: the transaction is Failed; still live, held by no active contract: L#1
     without the owed record (compensations tried once): breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
         the retry job starts attempt 2 of 2
-        call(L,key) creates L#1, but the reply is LOST: the attempt fails without its id
+        call(L,or-return,find) creates L#1, but the reply is LOST: the attempt fails without its id
         retry job: 2 of 2 attempts used, gives up: compensates once: comp(P) by key, comp(L) by key
-        retry job: comp(P): nothing live to delete
-        retry job: comp(L) FAILS: L#1 stays, the error is swallowed
+        retry job: comp(P) by key, comp(L) by key: deleting L#1 FAILS: it stays, the error is swallowed
         retry job: nothing owed: marks the transaction Failed
         end: the transaction is Failed; still live, held by no active contract: L#1

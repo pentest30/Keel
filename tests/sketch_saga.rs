@@ -3,16 +3,9 @@
 //! regression tests.
 
 use keel::sketch_saga::{
-    Config, Design, FAULTS, Fault, L, P, Prop, check, deletions, search, space,
+    Config, Create, Design, FAULTS, Fault, Guard, L, P, PROPS, Prop, causes, check, deletions,
+    references, repair, search, space,
 };
-
-fn without(faults: &[Fault]) -> Vec<Fault> {
-    FAULTS
-        .iter()
-        .copied()
-        .filter(|f| !faults.contains(f))
-        .collect()
-}
 
 fn designs(cfg: &Config) -> Vec<String> {
     search(cfg)
@@ -22,363 +15,519 @@ fn designs(cfg: &Config) -> Vec<String> {
         .collect()
 }
 
-const CURRENT: &str =
+fn faults(fs: &[Fault]) -> Config {
+    Config {
+        faults: fs.to_vec(),
+        ..Config::default()
+    }
+}
+
+fn counted_in_catch() -> Config {
+    Config {
+        count_in_catch: true,
+        ..Config::default()
+    }
+}
+
+fn cause_sets(d: &Design, cfg: &Config) -> Vec<Vec<Fault>> {
+    causes(d, cfg).into_iter().map(|c| c.faults).collect()
+}
+
+const DESCRIBED: &str =
     "attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)";
-const KEYS_RECONCILE: &str =
-    "attempt: call(L,key); call(P,key); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)";
-const KEYS_OWED_AT_GIVE_UP: &str = "attempt: call(L,key); call(P,key); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)";
-const KEYS_OWED_IN_CATCH: &str = "attempt: call(L,key); call(P,key); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)";
+const AS_BUILT: &str = "attempt: call(L,replace,find); call(P,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed)";
+const RECONCILE: &str = "attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)";
+const OWED_AT_GIVE_UP: &str = "attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)";
+const OWED_IN_CATCH: &str = "attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)";
+
+/// The four ways to make both calls idempotent, in the search's order.
+fn idempotent() -> Vec<[Create; 2]> {
+    let k = [Create::OrReturn, Create::Replace];
+    k.iter()
+        .flat_map(|&l| k.iter().map(move |&p| [l, p]))
+        .collect()
+}
+
+fn keyed(create: [Create; 2], d: Design) -> Design {
+    Design {
+        create,
+        find: [true, true],
+        ..d
+    }
+}
+
+fn reconcile(create: [Create; 2]) -> Design {
+    keyed(
+        create,
+        Design {
+            reconcile: true,
+            ..Design::default()
+        },
+    )
+}
+
+fn owed(create: [Create; 2], in_catch: bool) -> Design {
+    keyed(
+        create,
+        Design {
+            comp: [true, true],
+            in_catch,
+            at_give_up: !in_catch,
+            persisted: true,
+            ..Design::default()
+        },
+    )
+}
 
 #[test]
 fn the_sketch_has_every_combination_of_the_holes() {
-    let cfg = Config::default();
-    assert_eq!(space(&cfg).len(), 608);
+    // Per system: 3 ways to create x find or not; then records, compensations, reconcile.
+    assert_eq!(space(&Config::default()).len(), 6 * 6 * 4 * 19 * 2);
     assert_eq!(
         space(&Config {
             keys: false,
             ..Config::default()
         })
         .len(),
-        152
+        4 * 19 * 2
     );
-    let current = Design::current([false, false]);
-    assert_eq!(current.code(), CURRENT);
-    assert_eq!(current.size(), 6);
+    assert_eq!(Design::described().code(), DESCRIBED);
+    assert_eq!(Design::described().size(), 6);
+    assert_eq!(Design::real().code(), AS_BUILT);
+    // replace at L, find at L and P, two compensations, in the catch: the guards are
+    // conditions, not operations.
+    assert_eq!(Design::real().size(), 9);
+    assert_eq!(reconcile([Create::OrReturn; 2]).code(), RECONCILE);
+    assert_eq!(owed([Create::OrReturn; 2], false).code(), OWED_AT_GIVE_UP);
+    assert_eq!(owed([Create::OrReturn; 2], true).code(), OWED_IN_CATCH);
 }
 
 #[test]
-fn every_design_has_an_acyclic_state_graph_under_every_reading() {
-    // `check` asserts it: liveness is checked where runs end, which needs every run to end.
-    for count_in_catch in [false, true] {
-        for comp_by_id in [false, true] {
-            // With three attempts, the searches of the bounds test check it too.
-            let cfg = Config {
-                count_in_catch,
-                comp_by_id,
-                ..Config::default()
-            };
-            for d in space(&cfg) {
-                check(&d, &cfg);
-            }
+fn every_run_ends_or_loops_on_a_deletion_that_never_succeeds() {
+    // `check` asserts that the only cycles are final self-loops: liveness is checked where
+    // runs end or loop. Every design, under each reading, with every fault; one of each
+    // where the state spaces are largest.
+    let all = Config {
+        faults: FAULTS.to_vec(),
+        ..Config::default()
+    };
+    for (count_in_catch, delete_always, budget) in [
+        (false, false, 2),
+        (false, true, 2),
+        (true, false, 1),
+        (true, true, 1),
+    ] {
+        let cfg = Config {
+            count_in_catch,
+            delete_always,
+            budget,
+            ..all.clone()
+        };
+        for d in space(&cfg) {
+            check(&d, &cfg);
+        }
+        for d in [Design::real(), Design::described()] {
+            check(&d, &cfg);
         }
     }
 }
 
 #[test]
-fn without_keys_the_current_design_breaks_no_orphan_and_at_most_once() {
+fn the_described_design_breaks_no_orphan_without_keys_and_with_them() {
     let cfg = Config::default();
-    for key in [[false, false], [true, false], [false, true]] {
-        let r = check(&Design::current(key), &cfg);
-        let broken = r.broken();
-        assert!(broken.contains(&Prop::NoOrphan), "{key:?}: {broken:?}");
-        assert!(broken.contains(&Prop::AtMostOnce), "{key:?}: {broken:?}");
-    }
-    // A lost reply alone is enough: no crash, no failed deletion.
-    let lost = Config {
-        faults: vec![Fault::LostReply],
-        ..Config::default()
-    };
-    let r = check(&Design::current([false, false]), &lost);
-    assert!(r.broken().contains(&Prop::NoOrphan));
-}
-
-#[test]
-fn with_both_keys_the_current_design_still_breaks_no_orphan() {
-    let r = check(&Design::current([true, true]), &Config::default());
-    assert_eq!(r.broken(), vec![Prop::NoOrphan, Prop::NoLoss]);
-    // A failed compensation on the last attempt does it, without any crash.
-    let comp = Config {
-        faults: without(&[Fault::Crash]),
-        ..Config::default()
-    };
-    let r = check(&Design::current([true, true]), &comp);
-    let v = r.verdict(Prop::NoOrphan).unwrap();
-    assert!(!v.holds);
-    assert!(v.trace.iter().any(|t| t.contains("FAILS")), "{:?}", v.trace);
-    // Counting the attempt in the catch does not help there.
-    assert!(
-        !check(
-            &Design::current([true, true]),
-            &Config {
-                count_in_catch: true,
-                ..comp
-            }
-        )
-        .valid()
-    );
-}
-
-#[test]
-fn with_keys_and_compensations_that_never_fail_a_crash_on_the_last_attempt_leaves_an_orphan() {
-    let d = Design::current([true, true]);
-    let cfg = Config {
-        faults: without(&[Fault::DeleteFails]),
-        ..Config::default()
-    };
-    let r = check(&d, &cfg);
-    let v = r.verdict(Prop::NoOrphan).unwrap();
-    assert!(!v.holds);
-    assert!(v.trace.iter().any(|t| t.contains("CRASH")), "{:?}", v.trace);
-    // Holds when a crashed attempt is not counted, or when the service never crashes.
-    assert!(
-        check(
-            &d,
-            &Config {
-                count_in_catch: true,
-                ..cfg.clone()
-            }
-        )
-        .valid()
-    );
-    assert!(
-        check(
-            &d,
-            &Config {
-                faults: vec![Fault::Refusal, Fault::LostReply],
-                ..cfg.clone()
-            }
-        )
-        .valid()
-    );
-    // But not if the catch deletes only what it holds an id for: a lost reply on the last
-    // attempt leaves the resource.
-    let by_id = check(
-        &d,
-        &Config {
-            count_in_catch: true,
-            comp_by_id: true,
-            ..cfg
-        },
-    );
-    let v = by_id.verdict(Prop::NoOrphan).unwrap();
-    assert!(!v.holds);
-    assert!(v.trace.iter().any(|t| t.contains("LOST")), "{:?}", v.trace);
-}
-
-#[test]
-fn the_minimal_designs_are_keys_with_a_reconciliation_or_a_compensation_owed_at_give_up() {
-    let r = search(&Config::default());
-    let found: Vec<&str> = r.solutions.iter().map(|s| s.design.as_str()).collect();
-    assert_eq!(found, vec![KEYS_RECONCILE, KEYS_OWED_AT_GIVE_UP]);
-    let needs = |k: usize| -> Vec<(String, Prop)> {
-        r.solutions[k]
-            .needs
-            .iter()
-            .map(|n| (n.without.clone(), n.breaks[0]))
-            .collect()
-    };
-    let reconcile = needs(0);
-    assert!(reconcile.contains(&("the key on call(L)".to_string(), Prop::AtMostOnce)));
-    assert!(reconcile.contains(&("the reconciliation".to_string(), Prop::NoOrphan)));
-    // Without a key, the reconciliation still cleans up: only the duplicate remains.
-    let without_key = &r.solutions[0].needs[0];
-    assert_eq!(without_key.breaks, vec![Prop::AtMostOnce]);
-    let owed = needs(1);
-    assert!(owed.contains(&("the key on call(P)".to_string(), Prop::NoOrphan)));
-    assert!(r.solutions[1].needs[1].breaks.contains(&Prop::AtMostOnce));
-    assert!(owed.contains(&(
-        "the owed record (compensations tried once)".to_string(),
-        Prop::NoOrphan
-    )));
-    assert!(owed.contains(&("comp(L)".to_string(), Prop::NoOrphan)));
-}
-
-#[test]
-fn when_a_crashed_attempt_is_not_counted_the_catch_may_record_the_compensation() {
-    let found = designs(&Config {
-        count_in_catch: true,
-        ..Config::default()
-    });
+    let r = check(&Design::described(), &cfg);
     assert_eq!(
-        found,
-        vec![KEYS_RECONCILE, KEYS_OWED_AT_GIVE_UP, KEYS_OWED_IN_CATCH]
+        r.broken(),
+        vec![Prop::NoOrphan, Prop::NoLoss, Prop::AtMostOnce]
+    );
+    assert_eq!(
+        cause_sets(&Design::described(), &cfg),
+        vec![
+            vec![Fault::Crash],
+            vec![Fault::LostReply],
+            vec![Fault::Refusal, Fault::DeleteFails]
+        ]
+    );
+    // Idempotent calls found by key: a lost reply alone no longer does it, a failed
+    // compensation on the last attempt still does.
+    let k = Design::described_keyed();
+    assert_eq!(check(&k, &cfg).broken(), vec![Prop::NoOrphan, Prop::NoLoss]);
+    assert_eq!(
+        cause_sets(&k, &cfg),
+        vec![
+            vec![Fault::Crash],
+            vec![Fault::Refusal, Fault::DeleteFails],
+            vec![Fault::LostReply, Fault::DeleteFails]
+        ]
     );
 }
 
 #[test]
-fn when_a_compensation_cannot_find_a_resource_by_its_key_only_the_reconciliation_holds() {
-    for count_in_catch in [false, true] {
-        let found = designs(&Config {
-            comp_by_id: true,
-            count_in_catch,
-            ..Config::default()
-        });
-        assert_eq!(
-            found,
-            vec![KEYS_RECONCILE],
-            "count_in_catch {count_in_catch}"
-        );
-    }
-}
-
-#[test]
-fn without_keys_nothing_holds_at_most_once_and_no_orphan_needs_the_reconciliation() {
-    let no_keys = Config {
-        keys: false,
-        ..Config::default()
+fn the_described_design_with_keys_holds_only_if_a_crashed_attempt_is_not_counted() {
+    let no_delete = faults(&[Fault::Crash, Fault::Refusal, Fault::LostReply]);
+    let k = Design::described_keyed();
+    let r = check(&k, &no_delete);
+    let v = r.verdict(Prop::NoOrphan).unwrap();
+    assert!(!v.holds);
+    assert!(v.trace.iter().any(|t| t.contains("CRASH")), "{v:?}");
+    let in_catch = Config {
+        count_in_catch: true,
+        ..no_delete.clone()
     };
-    assert!(designs(&no_keys).is_empty());
-    let r = search(&Config {
-        props: vec![Prop::NoOrphan, Prop::NoLoss],
-        ..no_keys.clone()
-    });
-    assert!(!r.solutions.is_empty());
-    for s in &r.solutions {
-        assert!(s.design.contains("reconcile"), "{}", s.design);
-    }
-    // Without crashes and lost replies, every resource's id is known: a compensation
-    // suffices, and the reconciliation is no longer needed.
-    let r = search(&Config {
-        props: vec![Prop::NoOrphan, Prop::NoLoss],
-        faults: vec![Fault::Refusal, Fault::DeleteFails],
-        ..no_keys
-    });
-    assert!(r.solutions.iter().any(|s| !s.design.contains("reconcile")));
+    assert!(check(&k, &in_catch).valid());
+    assert!(check(&k, &faults(&[Fault::Refusal, Fault::LostReply])).valid());
+    // Without find, the catch deletes only by the id it holds: a reply lost on the last
+    // attempt leaves the resource.
+    let by_id = Design {
+        find: [false, false],
+        ..k
+    };
+    let r = check(&by_id, &in_catch);
+    let v = r.verdict(Prop::NoOrphan).unwrap();
+    assert!(!v.holds);
+    assert!(v.trace.iter().any(|t| t.contains("LOST")), "{v:?}");
 }
 
 #[test]
-fn every_removal_from_a_solution_breaks_a_property() {
-    let cfg = Config::default();
-    for s in search(&cfg).solutions {
-        assert_eq!(s.needs.len(), {
-            let d = space(&cfg)
-                .into_iter()
-                .find(|d| d.code() == s.design)
-                .unwrap();
-            deletions(&d).len()
-        });
+fn the_minimal_designs_are_a_reconciliation_or_a_compensation_owed_at_give_up() {
+    let r = search(&Config::default());
+    let expected: Vec<String> = idempotent()
+        .into_iter()
+        .map(|c| reconcile(c).code())
+        .chain(idempotent().into_iter().map(|c| owed(c, false).code()))
+        .collect();
+    let got: Vec<String> = r.solutions.iter().map(|s| s.design.clone()).collect();
+    assert_eq!(got, expected);
+    assert_eq!(r.solutions[0].size, 8);
+    assert_eq!(r.solutions[4].size, 11);
+    // The reconciliation: without an idempotent creation only at-most-once breaks (it
+    // cleans the duplicate up later); without find or the reconciliation, no-orphan.
+    let needs = &r.solutions[0].needs;
+    let breaks = |w: &str| {
+        needs
+            .iter()
+            .find(|n| n.without == w)
+            .unwrap_or_else(|| panic!("no need {w}: {needs:?}"))
+            .breaks
+            .clone()
+    };
+    assert_eq!(
+        breaks("create-or-return on call(L)"),
+        vec![Prop::AtMostOnce]
+    );
+    assert_eq!(
+        breaks("find by key at L"),
+        vec![Prop::NoOrphan, Prop::NoLoss]
+    );
+    assert_eq!(
+        breaks("the reconciliation"),
+        vec![Prop::NoOrphan, Prop::NoLoss]
+    );
+    // Every removal from every solution breaks something.
+    for s in &r.solutions {
         for n in &s.needs {
-            assert!(!n.breaks.is_empty(), "{} without {}", s.design, n.without);
+            assert!(!n.breaks.is_empty(), "{}: {}", s.design, n.without);
         }
     }
 }
 
 #[test]
 fn the_minimal_designs_do_not_depend_on_the_bounds() {
-    for cfg in [
-        Config {
+    let base = designs(&Config::default());
+    assert_eq!(
+        designs(&Config {
             budget: 1,
             ..Config::default()
-        },
-        Config {
+        }),
+        base
+    );
+    assert_eq!(
+        designs(&Config {
             attempts: 3,
             ..Config::default()
-        },
+        }),
+        base
+    );
+}
+
+#[test]
+fn when_a_crashed_attempt_is_not_counted_the_catch_may_record_what_it_owes() {
+    let got = designs(&counted_in_catch());
+    assert_eq!(got.len(), 12);
+    assert!(got.contains(&OWED_IN_CATCH.to_string()));
+    // A crash counted when the attempt starts: the catch-recorded compensation falls.
+    let d = owed([Create::OrReturn; 2], true);
+    assert!(check(&d, &counted_in_catch()).valid());
+    let r = check(&d, &Config::default());
+    assert!(!r.valid());
+    assert!(
+        r.first_failure()
+            .unwrap()
+            .trace
+            .iter()
+            .any(|t| t.contains("CRASH"))
+    );
+}
+
+#[test]
+fn for_cleanup_alone_a_reconciliation_needs_find_but_not_idempotent_calls() {
+    let cfg = Config {
+        props: vec![Prop::NoOrphan, Prop::NoLoss],
+        ..Config::default()
+    };
+    let got = designs(&cfg);
+    assert_eq!(
+        got[0],
+        "attempt: call(L,find); call(P,find); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)"
+    );
+    // A compensation owed at give-up still needs them: a later attempt that succeeds
+    // leaves the duplicate of an earlier one, and the job never gives up.
+    assert_eq!(&got[1..], &designs(&Config::default())[4..]);
+}
+
+#[test]
+fn without_keys() {
+    let no_keys = Config {
+        keys: false,
+        ..Config::default()
+    };
+    assert!(designs(&no_keys).is_empty());
+    let cleanup = Config {
+        props: vec![Prop::NoOrphan, Prop::NoLoss],
+        ..no_keys.clone()
+    };
+    assert!(designs(&cleanup).is_empty());
+    // Every id comes back when nothing crashes and no reply is lost.
+    let known = Config {
+        faults: vec![Fault::Refusal, Fault::DeleteFails],
+        ..cleanup
+    };
+    assert_eq!(
+        designs(&known),
+        vec![
+            "attempt: call(L); tx(S:L); call(P); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)",
+            "attempt: call(L); call(P); tx(B) | catch: tx(S:owe comp(L)) | give-up: tx(Failed)",
+            "attempt: call(L); tx(S:L); call(P); tx(B) | catch: - | give-up: tx(S:owe comp(L)); tx(Failed)",
+        ]
+    );
+}
+
+#[test]
+fn the_design_as_built() {
+    let cfg = counted_in_catch();
+    let d = Design::real();
+    assert_eq!(d.create, [Create::Replace, Create::Plain]);
+    assert_eq!(d.guard, [Guard::IfHeld, Guard::IfCalled]);
+    let r = check(&d, &cfg);
+    assert_eq!(
+        r.broken(),
+        vec![Prop::NoOrphan, Prop::NoLoss, Prop::AtMostOnce]
+    );
+    let cs = causes(&d, &cfg);
+    let sets: Vec<Vec<Fault>> = cs.iter().map(|c| c.faults.clone()).collect();
+    assert_eq!(
+        sets,
+        vec![
+            vec![Fault::Crash],
+            vec![Fault::LostReply],
+            vec![Fault::Refusal, Fault::DeleteFails]
+        ]
+    );
+    // A crash after call(P): the plain retry creates P#2, P#1 stays beside the contract.
+    assert!(
+        cs[0]
+            .end
+            .contains("still live, held by no active contract: P#1")
+    );
+    // A reply of call(L) lost on the last attempt: the catch holds no id and does not
+    // look L up by its key.
+    assert!(
+        cs[1]
+            .trace
+            .iter()
+            .any(|t| t.contains("comp(L) if held: holds no id"))
+    );
+    assert!(cs[1].end.contains("Failed"));
+}
+
+#[test]
+fn the_design_as_built_needs_two_changes() {
+    let cfg = counted_in_catch();
+    let (r, repaired) = repair(&Design::real(), &cfg, 3);
+    assert_eq!(r.distance, Some(2));
+    let expected: Vec<Design> = [Create::OrReturn, Create::Replace]
+        .into_iter()
+        .map(|p| Design {
+            create: [Create::Replace, p],
+            reconcile: true,
+            ..Design::real()
+        })
+        .collect();
+    assert_eq!(repaired, expected);
+    for p in &r.repairs {
+        assert_eq!(p.changes.len(), 2);
+        assert_eq!(p.changes[1], "add the reconciliation");
+        for n in &p.needs {
+            assert!(!n.breaks.is_empty(), "{}: {}", p.design, n.without);
+        }
+        assert_eq!(p.needs[0].breaks, vec![Prop::AtMostOnce]);
+        // The catch compensations are no longer needed once the reconciliation runs.
+        assert_eq!(p.removable, vec!["comp(P)", "comp(L)"]);
+    }
+}
+
+#[test]
+fn a_commit_whose_outcome_is_unknown_makes_the_catch_delete_a_complete_contract() {
+    let unknown = faults(&[Fault::CommitUnknown]);
+    for (d, cfg) in [
+        (Design::described(), unknown.clone()),
+        (Design::described_keyed(), unknown.clone()),
+        (
+            Design::real(),
+            Config {
+                count_in_catch: true,
+                ..unknown.clone()
+            },
+        ),
     ] {
-        assert_eq!(
-            designs(&cfg),
-            vec![KEYS_RECONCILE, KEYS_OWED_AT_GIVE_UP],
-            "{} attempts, budget {}",
-            cfg.attempts,
-            cfg.budget
+        let r = check(&d, &cfg);
+        assert_eq!(r.broken(), vec![Prop::NoLoss], "{}", d.code());
+        let v = r.verdict(Prop::NoLoss).unwrap();
+        assert!(v.trace.iter().any(|t| t.contains("ERROR")), "{v:?}");
+        assert!(
+            v.end.contains("Complete") && v.end.contains("(deleted)"),
+            "{v:?}"
+        );
+    }
+    // The minimal designs do not delete in the catch: they hold.
+    let with = |cfg: Config| Config {
+        faults: [cfg.faults.clone(), vec![Fault::CommitUnknown]].concat(),
+        ..cfg
+    };
+    assert_eq!(
+        designs(&with(Config::default())),
+        designs(&Config::default())
+    );
+    // Neither does the catch that records what it owes: the job runs it only while the
+    // transaction is Planned.
+    assert!(
+        check(
+            &owed([Create::OrReturn; 2], true),
+            &with(counted_in_catch())
+        )
+        .valid()
+    );
+    // The design as built: three changes, the catch's deletions becoming owed records.
+    let (r, _) = repair(&Design::real(), &with(counted_in_catch()), 3);
+    assert_eq!(r.distance, Some(3));
+    assert_eq!(r.repairs.len(), 4);
+    for p in &r.repairs {
+        assert!(
+            p.changes
+                .iter()
+                .any(|c| c.starts_with("record the compensations owed")),
+            "{:?}",
+            p.changes
         );
     }
 }
 
 #[test]
-fn with_one_failure_per_fault_a_deletion_tried_twice_passes_for_a_retried_one() {
-    // A budget artefact, and why the default budget is two: with one failed deletion, a
-    // compensation run in the catch and again at give-up always succeeds once.
-    let twice = Design {
-        key: [true, true],
-        comp: [true, true],
-        in_catch: true,
-        at_give_up: true,
-        ..Design::default()
-    };
-    let one = Config {
-        budget: 1,
-        count_in_catch: true,
+fn a_commit_that_fails_is_retried_like_a_refusal() {
+    let cfg = Config {
+        faults: [FAULTS[..4].to_vec(), vec![Fault::CommitFails]].concat(),
         ..Config::default()
     };
-    assert!(check(&twice, &one).valid());
-    assert!(!check(&twice, &Config { budget: 2, ..one }).valid());
-}
-
-#[test]
-fn the_smallest_fault_sets_that_break_the_current_design() {
-    let r = search(&Config::default());
-    let sets = |k: usize| -> Vec<Vec<Fault>> {
-        r.current[k]
-            .causes
-            .iter()
-            .map(|c| c.faults.clone())
-            .collect()
-    };
-    use Fault::*;
-    // No key: a crash, or a lost reply, alone; or a refused call whose compensation fails.
-    assert_eq!(
-        sets(0),
-        vec![vec![Crash], vec![LostReply], vec![Refusal, DeleteFails]]
-    );
-    // Keys on L and P: the lost reply no longer breaks it alone.
-    assert_eq!(
-        r.current[3].check.design,
-        Design::current([true, true]).code()
-    );
-    assert_eq!(
-        sets(3),
-        vec![
-            vec![Crash],
-            vec![Refusal, DeleteFails],
-            vec![LostReply, DeleteFails]
-        ]
-    );
-    // Without a key, a compensation that fails on the first attempt is enough: the retry
-    // creates another L, and the first is forgotten.
-    let refusal = &r.current[0].causes[2];
-    let first_fail = refusal
-        .trace
-        .iter()
-        .position(|t| t.contains("FAILS"))
-        .unwrap();
-    let second_start = refusal
-        .trace
-        .iter()
-        .position(|t| t.contains("starts attempt 2"))
-        .unwrap();
-    assert!(first_fail < second_start, "{:?}", refusal.trace);
-    assert!(refusal.end.contains("Complete"), "{}", refusal.end);
-}
-
-#[test]
-fn the_ids_and_names_of_the_systems_are_stable() {
-    assert_eq!((L, P), (0, 1));
-    let d = Design {
-        key: [true, false],
-        ..Design::current([false, false])
-    };
-    assert!(d.code().starts_with("attempt: call(L,key); call(P);"));
-}
-
-#[test]
-fn a_compensation_recorded_by_the_catch_falls_when_a_crashed_attempt_is_counted() {
-    let d = Design {
-        key: [true, true],
-        comp: [true, true],
-        in_catch: true,
-        persisted: true,
-        ..Design::default()
-    };
-    assert_eq!(d.code(), KEYS_OWED_IN_CATCH);
-    let r = check(&d, &Config::default());
-    let v = r.verdict(Prop::NoOrphan).unwrap();
-    assert!(!v.holds);
-    assert!(v.trace.iter().any(|t| t.contains("CRASH")), "{:?}", v.trace);
+    assert_eq!(designs(&cfg), designs(&Config::default()));
     assert!(
-        check(
-            &d,
-            &Config {
-                count_in_catch: true,
-                ..Config::default()
-            }
-        )
-        .valid()
+        cause_sets(&Design::described(), &cfg)
+            .contains(&vec![Fault::DeleteFails, Fault::CommitFails])
     );
 }
 
+fn always(props: &[Prop]) -> Config {
+    Config {
+        delete_always: true,
+        props: props.to_vec(),
+        ..Config::default()
+    }
+}
+
+const DEBT: [Prop; 3] = [Prop::FailedIsClean, Prop::NoSilentOrphan, Prop::AtMostOnce];
+
 #[test]
-fn the_minimal_designs_also_create_each_resource_once() {
+fn a_deletion_that_always_fails_leaves_an_orphan_silent_or_owed() {
+    // No design can delete it: no-orphan has no solution.
+    assert!(designs(&always(&[Prop::NoOrphan])).is_empty());
+    // Keeping it named by an owed compensation, and never marking Failed while it lives:
+    // the compensations owed at give-up.
+    let expected: Vec<String> = idempotent()
+        .into_iter()
+        .map(|c| owed(c, false).code())
+        .collect();
+    assert_eq!(designs(&always(&DEBT)), expected);
+    // How the runs of each reference design end.
+    let every = always(&PROPS);
+    let ends = |d: &Design| {
+        let r = check(d, &every);
+        (r.silent.is_some(), r.debt.is_some())
+    };
+    let refs = references(&every);
+    let get = |name: &str| refs.iter().find(|(n, _)| n == name).unwrap().1;
+    assert_eq!(ends(&Design::real()), (true, false));
+    assert_eq!(ends(&get("as described, keyed")), (true, false));
+    // The as-built design's smallest repair, by a reconciliation, stays silent too.
+    assert_eq!(
+        ends(&get(
+            "as built, call(P) create-or-return, and a reconciliation"
+        )),
+        (true, false)
+    );
+    // The reconciliation retries forever, but nothing names what it cannot delete.
+    let r = check(&get("reconciliation"), &every);
+    assert!(r.debt.is_none());
+    let silent = r.silent.unwrap();
+    assert!(
+        silent.end.contains("the reconciliation retries"),
+        "{silent:?}"
+    );
+    assert!(silent.end.contains("Failed"), "{silent:?}");
+    // The compensation owed keeps the debt in sight, and never marks Failed.
+    let r = check(&get("owed at give-up"), &every);
+    assert!(r.silent.is_none());
+    assert!(r.debt.as_ref().unwrap().end.contains("(owed)"));
+    assert_eq!(r.broken(), vec![Prop::NoOrphan, Prop::NoLoss]);
+}
+
+#[test]
+fn under_a_deletion_that_always_fails_the_design_as_built_needs_three_changes() {
+    let cfg = Config {
+        count_in_catch: true,
+        ..always(&DEBT)
+    };
+    let (r, repaired) = repair(&Design::real(), &cfg, 3);
+    assert_eq!(r.distance, Some(3));
+    assert_eq!(repaired.len(), 2);
+    for (p, d) in r.repairs.iter().zip(&repaired) {
+        assert!(d.at_give_up && d.persisted && d.in_catch);
+        assert_eq!(p.removable, vec!["the compensation in the catch"]);
+        assert!(check(d, &cfg).debt.is_some());
+    }
+}
+
+#[test]
+fn failed_is_clean_separates_the_reconciliation_from_the_owed_compensation() {
+    let every = Config {
+        props: PROPS.to_vec(),
+        ..Config::default()
+    };
+    let r = check(&reconcile([Create::OrReturn; 2]), &every);
+    assert_eq!(r.broken(), vec![Prop::FailedIsClean]);
+    assert!(check(&owed([Create::OrReturn; 2], false), &every).valid());
+}
+
+#[test]
+fn the_stricter_reading_of_at_most_once() {
     let strict = Config {
         props: vec![
             Prop::NoOrphan,
@@ -388,23 +537,62 @@ fn the_minimal_designs_also_create_each_resource_once() {
         ],
         ..Config::default()
     };
-    assert_eq!(designs(&strict), vec![KEYS_RECONCILE, KEYS_OWED_AT_GIVE_UP]);
-    // The current design with keys deletes, then creates again: a refusal is enough.
+    // Replacing creates again: only create-or-return remains.
+    assert_eq!(designs(&strict), vec![RECONCILE, OWED_AT_GIVE_UP]);
     let r = check(
-        &Design::current([true, true]),
+        &Design::described_keyed(),
         &Config {
             faults: vec![Fault::Refusal],
-            ..strict.clone()
+            ..strict
         },
     );
     assert_eq!(r.broken(), vec![Prop::CreatedOnce]);
-    // So does the catch that records its compensation, which no longer is minimal.
-    let found = designs(&Config {
-        count_in_catch: true,
-        ..strict
-    });
-    assert!(
-        !found.contains(&KEYS_OWED_IN_CATCH.to_string()),
-        "{found:?}"
+}
+
+#[test]
+fn one_failure_of_each_kind_lets_a_twice_tried_compensation_pass() {
+    // In the catch and again at give-up, each tried once: with one failed deletion per
+    // run, the second try always succeeds. Two of each make it fall.
+    let d = keyed(
+        [Create::OrReturn; 2],
+        Design {
+            comp: [true, true],
+            in_catch: true,
+            at_give_up: true,
+            ..Design::default()
+        },
     );
+    let budget = |b: u8| Config {
+        budget: b,
+        count_in_catch: true,
+        ..Config::default()
+    };
+    assert!(check(&d, &budget(1)).valid());
+    assert!(!check(&d, &budget(2)).valid());
+}
+
+#[test]
+fn every_removal_makes_a_smaller_design_of_the_space() {
+    // One operation, or, for the only compensation, it with where it runs and its record.
+    let cfg = Config::default();
+    let all: std::collections::HashSet<Design> = space(&cfg).into_iter().collect();
+    for d in &all {
+        for (label, e) in deletions(d) {
+            assert!(e.size() < d.size(), "{}: {label}", d.code());
+            assert!(all.contains(&e), "{}: {label}", d.code());
+        }
+    }
+}
+
+#[test]
+fn codes_are_stable() {
+    for p in PROPS {
+        assert_eq!(Prop::parse(p.code()), Some(p));
+    }
+    for f in FAULTS {
+        assert_eq!(Fault::parse(f.code()), Some(f));
+    }
+    assert_eq!(Config::default().faults, FAULTS[..4].to_vec());
+    assert_eq!(L, 0);
+    assert_eq!(P, 1);
 }

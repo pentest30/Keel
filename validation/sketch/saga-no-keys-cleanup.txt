@@ -1,10 +1,9 @@
 Saga sketch: one transaction, 2 attempt(s); faults: crash, refusal, lost-reply, delete-fails (each at most 2 time(s)); properties: no-orphan, no-loss
-Readings: the job counts an attempt when it starts it (a crashed attempt is counted); a compensation finds a keyed resource by its key; the external systems accept no key
-Space: 152 designs; skipped 75 (contain a smaller valid design); checked 77: 24615 states, 28820 transitions; 43 ms
+Readings: the job counts an attempt when it starts it (a crashed attempt is counted); the external systems accept no key
+Space: 152 designs; skipped 0 (contain a smaller valid design) and 0 (a find nothing uses: as a smaller, invalid design); checked 152: 53674 states, 62670 transitions; 12 ms
 
-The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
-
-  with no key: breaks no-orphan, no-loss; the smallest sets of faults that break it:
+The design as described, no key: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+  breaks no-orphan, no-loss; the smallest sets of faults that break it:
     {crash}: breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         CRASH of the service: the attempt stops, its catch does not run
@@ -16,8 +15,8 @@ The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) |
     {lost-reply}: breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         call(L) creates L#1, but the reply is LOST: the attempt fails without its id
-        catch: comp(P): no id for P, deletes nothing
-        catch: comp(L): no id for L, deletes nothing
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): holds no id for L, deletes nothing
         the retry job starts attempt 2 of 2
         call(L) creates L#2
         call(P) creates P#1
@@ -26,37 +25,24 @@ The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) |
     {refusal, delete-fails}: breaks no-orphan (also no-loss)
         the handler starts attempt 1 of 2
         call(L) creates L#1
-        call(P) REFUSED: nothing created, the attempt fails
-        catch: comp(P): no id for P, deletes nothing
-        catch: comp(L) FAILS: L#1 stays, the error is swallowed
+        call(P) REFUSED: nothing happens, the attempt fails
+        catch: comp(P): holds no id for P, deletes nothing
+        catch: comp(L): deleting L#1 FAILS: it stays, the error is swallowed
         the retry job starts attempt 2 of 2
         call(L) creates L#2
         call(P) creates P#1
         tx(B): the contract commits with L#2 and P#1; the transaction is Complete
         end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
 
-size  designs  checked  skipped  valid
-   3        1        1        0      0
-   4        3        3        0      1
-   5        7        5        2      0
-   6       21       16        5      0
-   7       41       25       16      0
-   8       44       19       25      0
-   9       26        7       19      0
-  10        8        1        7      0
-  11        1        0        1      0
+size  designs  checked  skipped  idle-find  valid
+   3        1        1        0          0      0
+   4        3        3        0          0      0
+   5        7        7        0          0      0
+   6       21       21        0          0      0
+   7       41       41        0          0      0
+   8       44       44        0          0      0
+   9       26       26        0          0      0
+  10        8        8        0          0      0
+  11        1        1        0          0      0
 
-1 minimal solution(s):
-
-[1] size 4: attempt: call(L); call(P); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)
-    verified: no-orphan, no-loss (325 states, 409 transitions)
-    calls: neither call carries a key
-    cleanup: reconciles L and P with the local state once final
-    recognized: reconciliation against the external systems
-    without the reconciliation: breaks no-orphan (also no-loss)
-        the handler starts attempt 1 of 2
-        CRASH of the service: the attempt stops, its catch does not run
-        the retry job starts attempt 2 of 2
-        call(L) creates L#1, but the reply is LOST: the attempt fails without its id
-        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
-        end: the transaction is Failed; still live, held by no active contract: L#1
+0 minimal solution(s):

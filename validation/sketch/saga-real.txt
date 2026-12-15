@@ -1,0 +1,144 @@
+Saga sketch, the design as built: one transaction, 2 attempt(s); faults: crash, refusal, lost-reply, delete-fails (each at most 2 time(s)); properties: no-orphan, no-loss, at-most-once
+Readings: the catch counts an attempt, last (a crashed attempt is not counted); the external systems accept a key
+
+The design as built: attempt: call(L,replace,find); call(P,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed)
+  breaks no-orphan, no-loss, at-most-once; the smallest sets of faults that break it:
+    {crash}: breaks no-orphan (also at-most-once)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        tx(B): the contract commits with L#2 and P#2; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
+    {lost-reply}: breaks no-orphan (also no-loss)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#2
+    {refusal, delete-fails}: breaks no-orphan (also no-loss)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) REFUSED: nothing happens, the attempt fails
+        catch: comp(P) if called, by key: nothing live to delete
+        catch: comp(L) if held: deleting L#1 FAILS: it stays, the error is swallowed
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) FAILS: it cannot delete L#1 under the key; nothing created, the attempt fails
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+
+Repairs: the fewest changes that make it hold no-orphan, no-loss, at-most-once: 2 (146 designs checked within 2 changes); 2 design(s):
+
+[1] size 11: attempt: call(L,replace,find); call(P,or-return,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed) | reconcile(L,P)
+    change 1: call(P) create-or-return, instead of plain
+    change 2: add the reconciliation
+    verified: no-orphan, no-loss, at-most-once (7284 states, 10565 transitions)
+    without change 1: breaks at-most-once
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        now live at P: P#1, P#2
+    without change 2: breaks no-orphan (also no-loss)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#2
+    still holds without any one of: comp(P); comp(L)
+
+[2] size 11: attempt: call(L,replace,find); call(P,replace,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed) | reconcile(L,P)
+    change 1: call(P) replace, instead of plain
+    change 2: add the reconciliation
+    verified: no-orphan, no-loss, at-most-once (8600 states, 12485 transitions)
+    without change 1: breaks at-most-once
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1
+        call(P,find) creates P#1
+        CRASH of the service: the attempt stops, its catch does not run
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2
+        call(P,find) creates P#2
+        now live at P: P#1, P#2
+    without change 2: breaks no-orphan (also no-loss)
+        an attempt starts (0 of 2 counted so far, by the catches)
+        call(L,replace,find) creates L#1, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (1 of 2)
+        an attempt starts (1 of 2 counted so far, by the catches)
+        call(L,replace,find) deletes L#1 and creates L#2, but the reply is LOST: the attempt fails without its id
+        catch: comp(P) if called, by key: the attempt did not call P, deletes nothing
+        catch: comp(L) if held: holds no id for L, deletes nothing
+        catch: counts the attempt (2 of 2)
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#2
+    still holds without any one of: comp(P); comp(L)
+
+How the runs end, every property checked (no-orphan, no-loss, at-most-once, created-once, failed-is-clean, no-silent-orphan):
+
+  as built: attempt: call(L,replace,find); call(P,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed)
+    breaks no-orphan, no-loss, at-most-once, created-once, failed-is-clean, no-silent-orphan
+    silent orphan: end: the transaction is Complete, its contract holding L#2 and P#2; still live, held by no active contract: P#1
+    visible debt: none
+
+  repair 1: attempt: call(L,replace,find); call(P,or-return,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed) | reconcile(L,P)
+    breaks created-once, failed-is-clean
+    silent orphan: none
+    visible debt: none
+
+  repair 2: attempt: call(L,replace,find); call(P,replace,find); tx(B) | catch: comp(P) if called; comp(L) if held | give-up: tx(Failed) | reconcile(L,P)
+    breaks created-once, failed-is-clean
+    silent orphan: none
+    visible debt: none
+
+  as described, no key: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+    breaks no-orphan, no-loss, at-most-once, created-once, failed-is-clean, no-silent-orphan
+    silent orphan: end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+    visible debt: none
+
+  as described, keyed: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+    breaks no-orphan, no-loss, created-once, failed-is-clean, no-silent-orphan
+    silent orphan: end: the transaction is Failed; still live, held by no active contract: L#2
+    visible debt: none
+
+  reconciliation: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)
+    breaks failed-is-clean
+    silent orphan: none
+    visible debt: none
+
+  owed at give-up: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: - | give-up: tx(S:owe comp(P), comp(L)); tx(Failed)
+    holds every property
+    silent orphan: none
+    visible debt: none
+
+  owed in the catch: attempt: call(L,or-return,find); call(P,or-return,find); tx(B) | catch: tx(S:owe comp(P), comp(L)) | give-up: tx(Failed)
+    breaks created-once
+    silent orphan: none
+    visible debt: none
+
+332 ms in all
