@@ -97,21 +97,68 @@ later outbox, to every destination, for as long as it stays.
   queue waits as long as that queue stays full; once it has room, both are delivered within
   3 s.
 
-**How to classify it.** The documentation says the delivery service uses the `OutboxState` table
-"to ensure that messages are delivered to the broker in the order they were published/sent".
-Stopping at the first failure follows from that ordering: delivering a later outbox would break
-it. The block is therefore a consequence of a documented guarantee, not a defect of the
-implementation. Two things are not documented:
+**What the documentation promises, and how far.** The sentence, word for word
+(`doc/content/3.documentation/3.patterns/11.transactional-outbox.md:31` in MassTransit's
+repository at tag `v8.5.8`, commit `c1e5caa9a49ba4e56dbad6ed1b9c8f7843a9dba5`, the last tag that
+still carries the documentation; the same sentence is on the current site,
+<https://masstransit.massient.com/concepts/outbox>, section "Bus Outbox Behavior"):
 
-- that the ordering covers unrelated outboxes, to unrelated destinations, so that one full
-  queue delays the whole service's publications;
-- what happens to a message that can never be delivered: no retry count, no dead letter. Each
-  attempt is logged as a send fault (`S-FAULT`), and nothing marks the message undeliverable.
-  The only way out is to delete the row.
+> The delivery service uses the _OutboxState_ table to ensure that messages are delivered to
+> the broker in the order they were published/sent. The _OutboxState_ table is also used to
+> lock messages so that multiple instances of the delivery service can coexist without conflict.
 
-A search of MassTransit's issues and discussions (read-only) found nothing on this block. The
-closest are about send faults in a loop for other causes (#5609, #5477) and about the delivery
-order (discussion #6180). Nothing is reported upstream.
+The sentence names no scope. Everything else points to an order **within one outbox**, that is
+within one `SaveChanges`:
+
+- `OutboxState` holds one row per outbox, and the position it keeps, `LastSequenceNumber`, is
+  per outbox (`BusOutboxDeliveryService.cs:226-231`, `312-318`). The messages of an outbox are
+  read in `SequenceNumber` order (lines 54-59), and the delivery stops at the first fault
+  (lines 296-302), so a later message of the same outbox never overtakes an earlier one. That
+  stop is what the order needs.
+- Across outboxes, the code does not keep an order, by design:
+  - the second sentence lets several instances run, and each skips the rows the others locked
+    (`SKIP LOCKED`, `PostgresLockStatementFormatter.cs:29`);
+  - within one instance, the delivery loop runs up to 10 requests at a time, each on its own
+    outbox (`BusOutboxDeliveryService.cs:66-70`, `79`; `RequestRateAlgorithm.cs:394-396`). That
+    concurrency was added on purpose, to deliver outboxes in parallel (MassTransit/MassTransit
+    #5114).
+  - `ORDER BY "Created"` only picks which outbox comes next; with several requests or instances,
+    outboxes are delivered side by side.
+- The consumer outbox's sentence is scoped to one consumer's messages: "delivered to the message
+  broker in the order they were produced" (same file, line 47).
+- No test of MassTransit checks an order between outboxes. The one test of a send that always
+  fails, `Should_not_spin_when_send_repeatedly_fails`
+  (`tests/MassTransit.EntityFrameworkCoreIntegration.Tests/ReliableMessaging/BusOutbox_Specs.cs:342-410`,
+  after discussion #5768), checks only that the loop backs off instead of spinning; it uses a
+  single outbox.
+- In discussion #6180, a maintainer describes the design as running in order, about the
+  messages of one outbox ("there is no mechanism to track individual messages, by design").
+
+**Classification.** Two things, kept apart:
+
+1. **The block between unrelated outboxes is an implementation choice that the documentation
+   does not require.** The documented order holds within an outbox; across outboxes, the code
+   already delivers in parallel when it has several requests or instances. The block comes from
+   the loop falling back to one request at a time: a request that delivers fewer than 10
+   messages halves the request count (`RequestRateAlgorithm.cs:394-396`), and a request stopped
+   at the failing outbox delivers none, so the count stays at 1 and every pass starts from that
+   outbox. (Read in the code: under a burst, while several requests run, later outboxes may still
+   go out until the count falls back to 1. The bench ran at low load, one request.)
+2. **A message that can never be delivered has no way out, and stops the whole delivery until it
+   is deleted by hand: an undocumented design limit.** No retry count is kept, no dead letter or
+   set-aside exists, and the documentation says nothing of this case. Each attempt is logged as a
+   send fault (`S-FAULT`), and nothing marks the message undeliverable. Within its own outbox,
+   stopping is what the order needs; that it also stops every other outbox is point 1.
+
+Keel's verdict does not depend on the classification: the code stops at the failing record, so
+`batch_items_isolated` stays contradicted and LIV-01 REJECTED.
+
+**Upstream.** A search of MassTransit's issues and discussions (read-only) found nothing on this
+block. The closest are send faults in a loop for other causes (#5609, #5477, discussion #5768,
+whose fix added the back-off) and the delivery order within an outbox (discussion #6180).
+MassTransit asks for questions in GitHub Discussions, not issues (README, "GitHub Issues"; the
+issue form is for bugs only). A draft, framed as a question, is in
+`issues/undeliverable-message-stops-the-bus-outbox.md`; nothing is posted.
 
 ## Observed along the way
 
