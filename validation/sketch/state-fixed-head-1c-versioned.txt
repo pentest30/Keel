@@ -1,0 +1,59 @@
+Sketch search: 2 message(s), business row scannable, two changes to one business row, the effect sets a value (versioned write available), producer fixed to tx(B+O) and scan(O){send; mark}, FIFO broker taking messages back at the head, scan in commit order, properties: every-change, ack-after-persist, no-ghost, quiescence, rows-settle, converges
+Space: 120 designs; skipped 45 (contain a smaller valid design); decided 75: 17300 states, 36529 transitions; 20 ms
+Counterexample-guided: 41 replayed a stored counterexample (5 stored), 5 failed on one message, 29 checked in the full model
+
+size  designs  checked  skipped  valid
+   6        1        1        0      0
+   7        8        8        0      1
+   8       29       21        8      0
+   9       52       30       22      0
+  10       30       15       15      0
+
+Minimal without the versioned write, and not minimal here: 0
+
+1 minimal solution(s):
+
+[1] size 7: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E); ack
+    verified: every-change, ack-after-persist, no-ghost, quiescence, rows-settle, converges (934 states, 1947 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: applies every delivery; acknowledges after the effect
+    recognized: transactional outbox
+    without O from the handler's tx(B+O): breaks every-change
+        request 1: handler commits tx(B)
+        request 2: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks every-change
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        then nothing more can happen
+    without the scan's mark: breaks every-change
+        request 2: handler commits tx(B+O)
+        request 1: handler commits tx(B+O)
+        scan picks row 2
+        scan sends message 2
+        broker delivers message 2 to the consumer
+        consumer, message 2: commits tx(E)
+        then forever:
+          scan picks row 2
+          scan sends message 2
+          consumer, message 2: ack
+          consumer done with message 2
+          broker delivers message 2 to the consumer
+          consumer, message 2: commits tx(E)
+    without the consumer's ack: breaks every-change
+        request 2: handler commits tx(B+O)
+        request 1: handler commits tx(B+O)
+        scan picks row 2
+        scan sends message 2
+        scan marks row 2
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        broker delivers message 2 to the consumer
+        consumer, message 2: commits tx(E)
+        then forever:
+          consumer done with message 2 without an ack: the broker redelivers it
+          broker delivers message 2 to the consumer
+          consumer, message 2: commits tx(E)

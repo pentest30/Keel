@@ -2,8 +2,9 @@
 //! The searches below are the experiment's results, kept as regression tests.
 
 use keel::sketch::{
-    BIZ, COp, Config, Design, EFF, HOp, Prop, REC, SEEN, SOp, SPECIFIED, STRICT, Scan,
-    SearchReport, Table, UNIQ, check, compare_with, search, space,
+    BIZ, COp, Config, Design, EFF, HOp, OnError, Prop, REC, Requeue, SEEN, SOp, SPECIFIED, STRICT,
+    Scan, SearchReport, Table, UNIQ, VER, check, compare_with, mermaid, render_mermaid, search,
+    space,
 };
 
 fn cfg(messages: usize, props: &[Prop], business_row: bool, guided: bool) -> Config {
@@ -31,6 +32,7 @@ fn outbox_inbox() -> Design {
             body: vec![SOp::Send, SOp::Mark],
         }),
         consumer: vec![COp::Check, COp::Tx(EFF | SEEN), COp::Ack],
+        on_error: None,
     }
 }
 
@@ -386,4 +388,302 @@ fn an_effect_keyed_by_the_message_needs_neither_the_id_nor_the_check() {
         r.fallen[0].contains.as_deref(),
         Some("handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E); ack")
     );
+}
+
+/// `--db-errors`: a transient error on a consumer transaction, and the unique violation
+/// is an exception too.
+fn db_errors(consumers: usize) -> Config {
+    Config {
+        messages: 1,
+        consumers,
+        db_errors: true,
+        ..cfg(1, &STRICT, false, true)
+    }
+}
+
+fn unique_consumer(on_error: OnError) -> Design {
+    Design {
+        consumer: vec![COp::Tx(EFF | SEEN | UNIQ), COp::Ack],
+        on_error: Some(on_error),
+        ..outbox_inbox()
+    }
+}
+
+#[test]
+fn with_database_errors_only_acking_on_the_unique_violation_holds() {
+    let c = db_errors(2);
+    // Ack on any error: a transient error acknowledges a message whose effect never
+    // committed, and it is lost.
+    let r = check(&unique_consumer(OnError::Always), &c, false);
+    let fails: Vec<Prop> = r
+        .verdicts
+        .iter()
+        .filter(|v| !v.holds)
+        .map(|v| v.property)
+        .collect();
+    assert_eq!(fails, [Prop::NoLoss, Prop::AckAfterPersist]);
+    let v = r
+        .verdicts
+        .iter()
+        .find(|v| v.property == Prop::NoLoss)
+        .unwrap();
+    assert!(
+        v.trace
+            .iter()
+            .any(|t| t.contains("TRANSIENT DB ERROR, caught: ack"))
+    );
+    // No handler: the duplicate's unique violation propagates, and the broker redelivers
+    // it forever.
+    let r = check(&unique_consumer(OnError::Never), &c, false);
+    let fails: Vec<Prop> = r
+        .verdicts
+        .iter()
+        .filter(|v| !v.holds)
+        .map(|v| v.property)
+        .collect();
+    assert_eq!(fails, [Prop::Quiescence]);
+    // Ack on the unique violation only.
+    let r = check(&unique_consumer(OnError::OnUnique), &c, false);
+    assert!(r.verdicts.iter().all(|v| v.holds));
+}
+
+#[test]
+fn with_database_errors_the_minimal_consumers_use_the_duplicate_to_ack() {
+    let c = db_errors(2);
+    let mut r = search(&c);
+    compare_with(
+        &mut r,
+        &c,
+        &Config {
+            db_errors: false,
+            ..c.clone()
+        },
+        "no errors",
+    );
+    let mut found: Vec<(usize, String)> = r
+        .solutions
+        .iter()
+        .map(|s| (s.size, s.design.clone()))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (
+                9,
+                "handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E+I!) \
+                 | on error: ack on a unique violation only"
+                    .to_string()
+            ),
+            (
+                10,
+                "handler: tx(B+O) | scan: scan(O){send; mark} | consumer: check(I); tx(E+I!); ack"
+                    .to_string()
+            ),
+        ]
+    );
+    // The minimal design without errors falls: its unique violation now propagates.
+    assert_eq!(r.fallen.len(), 1);
+    assert_eq!(r.fallen[0].breaks, Some(Prop::Quiescence));
+}
+
+/// `--state-effect`: two changes to one row, and the effect sets the consumer's value.
+fn state(consumers: usize, requeue: Requeue, versioned: bool, fix_producer: bool) -> Config {
+    Config {
+        messages: 2,
+        business_row: true,
+        updates: true,
+        state_effect: true,
+        versioned,
+        consumers,
+        requeue,
+        fix_producer,
+        props: vec![
+            Prop::EveryChange,
+            Prop::AckAfterPersist,
+            Prop::NoGhost,
+            Prop::Quiescence,
+            Prop::RowsSettle,
+            Prop::Converges,
+        ],
+        ..Config::default()
+    }
+}
+
+const OUTBOX_PLAIN: &str = "handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E); ack";
+const OUTBOX_VERSIONED: &str =
+    "handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E>v); ack";
+
+#[test]
+fn a_value_needs_no_deduplication_with_one_consumer_and_redelivery_at_the_head() {
+    let r = search(&state(1, Requeue::Head, true, true));
+    assert_eq!(designs(&r), [OUTBOX_PLAIN]);
+    assert_eq!(r.solutions[0].size, 7);
+}
+
+#[test]
+fn a_value_needs_the_versioned_write_once_order_can_break() {
+    for (consumers, requeue) in [(1, Requeue::Tail), (2, Requeue::Head), (2, Requeue::Tail)] {
+        // Deduplication is not enough: no consumer without the versioned write holds.
+        let r = search(&state(consumers, requeue, false, true));
+        assert!(
+            r.solutions.is_empty(),
+            "{consumers} {requeue:?}: {:?}",
+            designs(&r)
+        );
+        let r = search(&state(consumers, requeue, true, true));
+        assert_eq!(designs(&r), [OUTBOX_VERSIONED], "{consumers} {requeue:?}");
+        let s = &r.solutions[0];
+        assert_eq!(s.size, 8);
+        let n = s
+            .needs
+            .iter()
+            .find(|n| n.without.starts_with("the version condition"))
+            .expect("the version condition is needed");
+        assert_eq!(n.breaks, Prop::Converges);
+    }
+    // The inbox of run 1 does not help: an older message applied last still wins.
+    let inbox = Design {
+        consumer: vec![COp::Check, COp::Tx(EFF | SEEN), COp::Ack],
+        ..outbox_inbox()
+    };
+    let r = check(&inbox, &state(1, Requeue::Tail, false, false), false);
+    let v = r
+        .verdicts
+        .iter()
+        .find(|v| v.property == Prop::Converges)
+        .unwrap();
+    assert!(!v.holds);
+    assert!(
+        v.trace
+            .iter()
+            .any(|t| t.starts_with("CRASH of the consumer"))
+    );
+}
+
+#[test]
+fn the_polling_publisher_cannot_carry_a_value() {
+    // The scan reads change 1, change 2 commits, and the mark covers both: change 2 is
+    // never sent, whatever the consumer.
+    let polling = Design {
+        handler: vec![HOp::Tx(BIZ)],
+        scan: Some(Scan {
+            table: Table::Business,
+            body: vec![SOp::Send, SOp::Mark],
+        }),
+        consumer: vec![COp::Tx(EFF | VER), COp::Ack],
+        on_error: None,
+    };
+    for requeue in [Requeue::Head, Requeue::Tail] {
+        let r = check(&polling, &state(1, requeue, true, false), false);
+        let fails: Vec<Prop> = r
+            .verdicts
+            .iter()
+            .filter(|v| !v.holds)
+            .map(|v| v.property)
+            .collect();
+        assert_eq!(fails, [Prop::EveryChange, Prop::Converges]);
+        assert!(!r.verdicts[0].trace.iter().any(|t| t.contains("CRASH")));
+    }
+}
+
+/// What a Mermaid sequence diagram needs to parse: every actor declared before use,
+/// arrows and notes of the known forms, and every `rect` and `loop` closed.
+fn assert_mermaid(d: &str) {
+    let mut lines = d.lines();
+    assert_eq!(lines.next(), Some("sequenceDiagram"), "{d}");
+    let mut declared: Vec<String> = Vec::new();
+    let mut open = 0usize;
+    for l in lines {
+        let t = l.trim();
+        if let Some(rest) = t.strip_prefix("participant ") {
+            let (id, label) = rest.split_once(" as ").expect("participant X as label");
+            assert!(!label.is_empty());
+            declared.push(id.to_string());
+        } else if t.starts_with("rect rgb(") || t.starts_with("loop ") {
+            open += 1;
+        } else if t == "end" {
+            assert!(open > 0, "an end with nothing open:\n{d}");
+            open -= 1;
+        } else if let Some(rest) = t.strip_prefix("Note over ") {
+            let (who, text) = rest.split_once(": ").expect("Note over X: text");
+            assert!(!text.is_empty());
+            for w in who.split(',') {
+                assert!(declared.iter().any(|x| x == w), "{w} undeclared:\n{d}");
+            }
+        } else {
+            let (arrow, text) = t.split_once(": ").expect("an arrow with a text");
+            let bare = text.replace("#59;", "").replace("#35;", "");
+            assert!(
+                !text.is_empty() && !bare.contains(';') && !bare.contains('#'),
+                "{t}"
+            );
+            let (from, to) = arrow
+                .split_once("->>")
+                .or_else(|| arrow.split_once("-x"))
+                .unwrap_or_else(|| panic!("unknown line {t:?}:\n{d}"));
+            for w in [from, to] {
+                assert!(declared.iter().any(|x| x == w), "{w} undeclared:\n{d}");
+            }
+        }
+    }
+    assert_eq!(open, 0, "a rect or loop left open:\n{d}");
+}
+
+#[test]
+fn a_counterexample_draws_as_a_sequence_diagram() {
+    // No-ghost without a crash: the message leaves before the business write commits.
+    let ghost = Design {
+        handler: vec![HOp::Send, HOp::Tx(BIZ)],
+        scan: None,
+        consumer: vec![COp::Check, COp::Tx(EFF | SEEN)],
+        on_error: None,
+    };
+    let c = check(&ghost, &cfg(1, &STRICT, false, false), false);
+    let f = c
+        .verdicts
+        .iter()
+        .find(|v| v.property == Prop::NoGhost)
+        .expect("no-ghost is checked");
+    assert!(!f.holds);
+    let d = mermaid(&f.steps, &f.loop_steps, f.property);
+    assert_mermaid(&d);
+    assert!(d.contains("R1->>Broker: message 1"), "{d}");
+    assert!(
+        d.contains("Note over R1,C1: no-ghost is broken here"),
+        "{d}"
+    );
+    assert!(!d.contains("CRASH"), "no fault is needed:\n{d}");
+
+    // A fair cycle: the inbox without its ack redelivers forever, in a loop.
+    let mut no_ack = outbox_inbox();
+    no_ack.consumer.pop();
+    let c = check(&no_ack, &cfg(1, &STRICT, false, false), false);
+    let q = c
+        .verdicts
+        .iter()
+        .find(|v| v.property == Prop::Quiescence)
+        .expect("quiescence is checked");
+    assert!(!q.holds && !q.loop_steps.is_empty());
+    let d = mermaid(&q.steps, &q.loop_steps, q.property);
+    assert_mermaid(&d);
+    assert!(d.contains("loop forever: quiescence never holds"), "{d}");
+}
+
+#[test]
+fn the_mermaid_report_draws_every_counterexample_of_the_search() {
+    let mut r = search(&cfg(1, &STRICT, false, true));
+    compare_with(
+        &mut r,
+        &cfg(1, &STRICT, false, true),
+        &cfg(1, &SPECIFIED, false, true),
+        "x",
+    );
+    let md = render_mermaid(&r);
+    let needs: usize = r.solutions.iter().map(|s| s.needs.len()).sum();
+    let fallen = r.fallen.iter().filter(|f| f.breaks.is_some()).count();
+    assert_eq!(md.matches("```mermaid").count(), needs + fallen, "{md}");
+    for block in md.split("```mermaid\n").skip(1) {
+        assert_mermaid(block.split("```").next().expect("a closed block"));
+    }
 }

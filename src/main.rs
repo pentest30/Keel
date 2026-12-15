@@ -47,7 +47,9 @@ USAGE:
                                     in the catch), its smallest fault sets, the fewest changes
                                     that make it hold, and how the runs of each design end
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
-              [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--json]
+              [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--db-errors]
+              [--state-effect [--versioned-write]] [--requeue <any|head|tail>] [--no-compare]
+              [--fix-producer] [--mermaid | --json]
                                     Experiment: synthesis from a sketch of primitives (handler,
                                     database, broker, consumer; no named mechanism). Lists the
                                     minimal designs and recognizes them afterwards. --strict adds
@@ -57,7 +59,15 @@ USAGE:
                                     Variants: --updates (two changes to one business row, and
                                     every-change), --deletes (the second change deletes it),
                                     --consumers 2 (concurrent; adds a unique constraint),
-                                    --keyed-effect (the effect written twice counts once)
+                                    --keyed-effect (the effect written twice counts once),
+                                    --db-errors (a transient error on a consumer transaction;
+                                    the error handler is a hole), --state-effect (the effect
+                                    sets a value; implies --updates; converges),
+                                    --versioned-write (adds a write conditional on a newer
+                                    version), --requeue head|tail (FIFO broker, scan in
+                                    commit order; where a message taken back goes).
+                                    --mermaid prints the counterexamples as Markdown with
+                                    Mermaid sequence diagrams
   keel ablate (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
               [--no-pairs] [--json]
                                     Which hypotheses each property needs: every hypothesis
@@ -995,12 +1005,16 @@ fn ablate(args: &[String]) -> ExitCode {
 }
 
 fn sketch(args: &[String]) -> ExitCode {
-    use keel::sketch::{Config, Prop, SPECIFIED, STRICT, compare_with, render_text, search};
+    use keel::sketch::{
+        Config, Prop, Requeue, SPECIFIED, STRICT, compare_with, render_mermaid, render_text, search,
+    };
     let mut cfg = Config {
         props: SPECIFIED.to_vec(),
         ..Config::default()
     };
     let mut json = false;
+    let mut compare = true;
+    let mut mermaid = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -1018,6 +1032,24 @@ fn sketch(args: &[String]) -> ExitCode {
                 cfg.deletes = true;
             }
             "--keyed-effect" => cfg.keyed_effect = true,
+            "--db-errors" => cfg.db_errors = true,
+            "--state-effect" => {
+                cfg.updates = true;
+                cfg.state_effect = true;
+            }
+            "--versioned-write" => cfg.versioned = true,
+            "--no-compare" => compare = false,
+            "--fix-producer" => cfg.fix_producer = true,
+            "--mermaid" => mermaid = true,
+            "--requeue" => match it.next().map(String::as_str) {
+                Some("any") => cfg.requeue = Requeue::Any,
+                Some("head") => cfg.requeue = Requeue::Head,
+                Some("tail") => cfg.requeue = Requeue::Tail,
+                _ => {
+                    eprintln!("--requeue expects any, head or tail\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
             "--consumers" => match it.next().map(String::as_str) {
                 Some("1") => cfg.consumers = 1,
                 Some("2") => cfg.consumers = 2,
@@ -1052,9 +1084,32 @@ fn sketch(args: &[String]) -> ExitCode {
             Prop::Quiescence,
             Prop::RowsSettle,
         ];
+        if cfg.state_effect {
+            // Setting a value twice is setting it once: at-most-once gives way to
+            // converges, which catches an older value written last.
+            cfg.deletes = false;
+            cfg.props.retain(|&p| p != Prop::AtMostOnce);
+            cfg.props.push(Prop::Converges);
+        }
     }
     let mut r = search(&cfg);
-    let (baseline, what) = if cfg.updates {
+    let (baseline, what) = if cfg.state_effect && cfg.versioned {
+        let b = Config {
+            versioned: false,
+            ..cfg.clone()
+        };
+        (b, "without the versioned write")
+    } else if cfg.db_errors {
+        let b = Config {
+            db_errors: false,
+            ..cfg.clone()
+        };
+        (b, "without database errors")
+    } else if cfg.state_effect {
+        // An effect that counts has no value to converge: nothing to compare with.
+        compare = false;
+        (cfg.clone(), "")
+    } else if cfg.updates {
         let b = Config {
             updates: false,
             deletes: false,
@@ -1086,11 +1141,19 @@ fn sketch(args: &[String]) -> ExitCode {
         };
         (b, "under no-loss, at-most-once and ack-after-persist alone")
     };
-    if cfg.updates || cfg.consumers > 1 || cfg.keyed_effect || cfg.props.len() > SPECIFIED.len() {
+    if compare
+        && (cfg.updates
+            || cfg.consumers > 1
+            || cfg.keyed_effect
+            || cfg.db_errors
+            || cfg.props.len() > SPECIFIED.len())
+    {
         compare_with(&mut r, &cfg, &baseline, what);
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else if mermaid {
+        print!("{}", render_mermaid(&r));
     } else {
         print!("{}", render_text(&r));
     }

@@ -1,0 +1,201 @@
+Sketch search: 1 message(s), business row not scannable, two concurrent consumers (unique constraint available), one transient database error, the consumer's error handler a hole, properties: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence
+Space: 98100 designs; skipped 141 (contain a smaller valid design); decided 97959: 5352536 states, 20547037 transitions; 6608 ms
+Counterexample-guided: 81128 replayed a stored counterexample (1122 stored), 0 failed on one message, 16831 checked in the full model
+
+size  designs  checked  skipped  valid
+   2        1        1        0      0
+   3       16       16        0      0
+   4      126      126        0      0
+   5      631      631        0      0
+   6     2202     2202        0      0
+   7     5638     5638        0      0
+   8    11022    11022        0      0
+   9    17216    17216        0      1
+  10    22160    22152        8      1
+  11    21928    21895       33      0
+  12    13560    13502       58      0
+  13     3600     3558       42      0
+
+Minimal without database errors, and not minimal here: 1
+
+  handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E+I!); ack
+    breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I!)
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        then forever:
+          broker delivers message 1 to the consumer
+          consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+          second consumer done with message 1 without an ack: the broker redelivers it
+
+2 minimal solution(s):
+
+[1] size 9: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E+I!) | on error: ack on a unique violation only
+    verified: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence (266 states, 613 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: records the id under a unique constraint with the effect: a duplicate aborts; never acknowledges: relies on endless redelivery; acks on a unique violation, not on any other failure
+    recognized: transactional outbox + idempotent consumer (inbox) with a unique constraint, never acking + ack on a duplicate key only
+    without O from the handler's tx(B+O): breaks no-loss
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks no-loss
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        then nothing more can happen
+    without the scan's mark: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I!)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          consumer, message 1: tx(E+I!): UNIQUE VIOLATION, caught: ack
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: tx(E+I!): UNIQUE VIOLATION, caught: ack
+          scan picks row 1
+          scan sends message 1
+          consumer done with message 1
+          broker delivers message 1 to the consumer
+          second consumer done with message 1
+    without the consumer's error handler: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I!)
+        then forever:
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the consumer
+          consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+          second consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the consumer
+          consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+    without the unique constraint of the consumer's tx(E+I!): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I!): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E)
+        consumer done with message 1 without an ack: the broker redelivers it
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E)
+
+[2] size 10: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: check(I); tx(E+I!); ack
+    verified: no-loss, at-most-once, ack-after-persist, no-ghost, quiescence (1084 states, 2730 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: checks the id, then records it under a unique constraint with the effect; acknowledges after the effect; on a failed transaction, no ack
+    recognized: transactional outbox + idempotent consumer (inbox) with a unique constraint
+    without O from the handler's tx(B+O): breaks no-loss
+        request 1: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks no-loss
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        then nothing more can happen
+    without the scan's mark: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I!)
+        consumer, message 1: ack
+        consumer done with message 1
+        then forever:
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          scan picks row 1
+          scan sends message 1
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I!) skipped
+          consumer, message 1: ack
+          consumer done with message 1
+          second consumer, message 1: tx(E+I!) skipped
+          second consumer, message 1: ack
+          second consumer done with message 1
+    without the consumer's check(I): breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E+I!)
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        then forever:
+          broker delivers message 1 to the consumer
+          consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: tx(E+I!): UNIQUE VIOLATION, the exception propagates, no ack
+          second consumer done with message 1 without an ack: the broker redelivers it
+    without the unique constraint of the consumer's tx(E+I!): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        CRASH of the service: requests in progress and the scan stop
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        broker delivers message 1 to the second consumer
+        second consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I)
+        second consumer, message 1: commits tx(E+I)
+    without I from the consumer's tx(E+I!): breaks at-most-once
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E)
+        consumer, message 1: ack (LOST: the broker keeps the message)
+        broker delivers message 1 to the second consumer
+        second consumer, message 1: check(I): not recorded
+        second consumer, message 1: commits tx(E)
+    without the consumer's ack: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        broker delivers message 1 to the consumer
+        consumer, message 1: check(I): not recorded
+        consumer, message 1: commits tx(E+I!)
+        consumer done with message 1 without an ack: the broker redelivers it
+        then forever:
+          broker delivers message 1 to the consumer
+          consumer, message 1: check(I): already recorded, skips
+          consumer, message 1: tx(E+I!) skipped
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the second consumer
+          second consumer, message 1: check(I): already recorded, skips
+          second consumer, message 1: tx(E+I!) skipped
+          second consumer done with message 1 without an ack: the broker redelivers it

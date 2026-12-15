@@ -39,6 +39,34 @@ pub const SEEN: u8 = 2;
 /// The id is inserted under a unique constraint: if it is already recorded, the
 /// transaction aborts and the consumer skips what follows (`--consumers 2` only).
 pub const UNIQ: u8 = 4;
+/// The effect is written only if its version is newer than the one stored
+/// (`--state-effect --versioned-write` only).
+pub const VER: u8 = 8;
+
+/// What the consumer does when a transaction fails (`--db-errors` only): the error is an
+/// exception, and its handler is a hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub enum OnError {
+    /// No handler: the exception propagates, the message is not acknowledged, and the
+    /// broker redelivers it.
+    Never,
+    /// Catch every error and acknowledge.
+    Always,
+    /// Catch the unique violation alone and acknowledge; anything else propagates.
+    OnUnique,
+}
+
+/// Where the broker puts a message it takes back (a consumer crash, a lost ack, a
+/// delivery that ends without an ack).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum Requeue {
+    /// No order at all: the broker delivers any message it holds (the default).
+    Any,
+    /// A FIFO queue; a message taken back goes to its head.
+    Head,
+    /// A FIFO queue; a message taken back goes to its tail.
+    Tail,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum HOp {
@@ -85,6 +113,8 @@ pub struct Design {
     pub handler: Vec<HOp>,
     pub scan: Option<Scan>,
     pub consumer: Vec<COp>,
+    /// `--db-errors` only: the consumer's reaction to a failed transaction.
+    pub on_error: Option<OnError>,
 }
 
 fn writes(m: u8, a: &str, b: &str) -> String {
@@ -115,7 +145,8 @@ fn cop(o: COp) -> String {
         COp::Check => "check(I)".into(),
         COp::Tx(m) => {
             let bang = if m & UNIQ != 0 { "!" } else { "" };
-            format!("tx({}{bang})", writes(m & 3, "E", "I"))
+            let e = if m & VER != 0 { "E>v" } else { "E" };
+            format!("tx({}{bang})", writes(m & 3, e, "I"))
         }
         COp::Ack => "ack".into(),
     }
@@ -140,7 +171,11 @@ impl Design {
                 _ => 1,
             })
             .sum();
-        h + s + c
+        let e = match self.on_error {
+            Some(OnError::Always | OnError::OnUnique) => 1,
+            _ => 0,
+        };
+        h + s + c + e
     }
 
     pub fn code(&self) -> String {
@@ -157,8 +192,14 @@ impl Design {
             }
         };
         let c: Vec<String> = self.consumer.iter().map(|&o| cop(o)).collect();
+        // The default reaction (no handler) is left unwritten.
+        let e = match self.on_error {
+            Some(OnError::Always) => " | on error: ack",
+            Some(OnError::OnUnique) => " | on error: ack on a unique violation only",
+            _ => "",
+        };
         format!(
-            "handler: {} | scan: {} | consumer: {}",
+            "handler: {} | scan: {} | consumer: {}{e}",
             h.join("; "),
             s,
             c.join("; ")
@@ -185,6 +226,9 @@ pub enum Prop {
     /// effect. Each change is its own request and message, so this is no-loss read
     /// per change.
     EveryChange,
+    /// With `state_effect`: once nothing is left to do, the consumer's value for the row
+    /// is the value of its last committed change.
+    Converges,
 }
 
 impl Prop {
@@ -197,6 +241,7 @@ impl Prop {
             Prop::Quiescence => "quiescence",
             Prop::RowsSettle => "rows-settle",
             Prop::EveryChange => "every-change",
+            Prop::Converges => "converges",
         }
     }
 
@@ -217,6 +262,9 @@ impl Prop {
             }
             Prop::RowsSettle => "every business row a scan reads ends up marked",
             Prop::EveryChange => "every committed change eventually has its effect",
+            Prop::Converges => {
+                "once quiet, the consumer holds the value of the last committed change"
+            }
         }
     }
 }
@@ -249,6 +297,19 @@ pub struct Config {
     pub deletes: bool,
     /// The effect is keyed by the message: writing it twice leaves one effect.
     pub keyed_effect: bool,
+    /// One transient database error may fail a consumer transaction, and the unique
+    /// violation is an error too; the consumer's reaction is a hole.
+    pub db_errors: bool,
+    /// With `updates`: the effect sets the consumer's value for the row to the change's
+    /// value, so the last write wins.
+    pub state_effect: bool,
+    /// With `state_effect`: the consumer may write the effect only if its version is newer.
+    pub versioned: bool,
+    /// The broker's order.
+    pub requeue: Requeue,
+    /// Search the consumer alone: the producer is fixed to `tx(B+O)` and
+    /// `scan(O){send; mark}`.
+    pub fix_producer: bool,
 }
 
 impl Default for Config {
@@ -262,6 +323,11 @@ impl Default for Config {
             updates: false,
             deletes: false,
             keyed_effect: false,
+            db_errors: false,
+            state_effect: false,
+            versioned: false,
+            requeue: Requeue::Any,
+            fix_producer: false,
         }
     }
 }
@@ -274,6 +340,9 @@ struct Model {
     updates: bool,
     deletes: bool,
     keyed: bool,
+    db_errors: bool,
+    state: bool,
+    requeue: Requeue,
 }
 
 impl Model {
@@ -284,6 +353,9 @@ impl Model {
             updates: cfg.updates,
             deletes: cfg.deletes,
             keyed: cfg.keyed_effect,
+            db_errors: cfg.db_errors,
+            state: cfg.state_effect,
+            requeue: cfg.requeue,
         }
     }
 }
@@ -346,6 +418,11 @@ pub fn handlers() -> Vec<Vec<HOp>> {
 /// Every consumer program: one effect, at most one id write, one check, one ack.
 /// With `unique`, the id write may also be under a unique constraint.
 pub fn consumers(unique: bool) -> Vec<Vec<COp>> {
+    consumers_with(unique, false)
+}
+
+/// The same, with the versioned write when `versioned`.
+pub fn consumers_with(unique: bool, versioned: bool) -> Vec<Vec<COp>> {
     let mut items = vec![
         COp::Tx(EFF),
         COp::Tx(SEEN),
@@ -356,6 +433,10 @@ pub fn consumers(unique: bool) -> Vec<Vec<COp>> {
     if unique {
         items.push(COp::Tx(SEEN | UNIQ));
         items.push(COp::Tx(EFF | SEEN | UNIQ));
+    }
+    if versioned {
+        items.push(COp::Tx(EFF | VER));
+        items.push(COp::Tx(EFF | SEEN | VER));
     }
     arrangements(&items, &|seq| {
         let count = |bit| {
@@ -394,17 +475,40 @@ pub fn space_for(cfg: &Config) -> Vec<Design> {
     let (hs, ss, cs) = (
         handlers(),
         scans(cfg.business_row || cfg.updates),
-        consumers(cfg.consumers > 1),
+        consumers_with(cfg.consumers > 1, cfg.state_effect && cfg.versioned),
     );
-    let mut out = Vec::with_capacity(hs.len() * ss.len() * cs.len());
+    let reactions: Vec<Option<OnError>> = if cfg.db_errors {
+        vec![
+            Some(OnError::Never),
+            Some(OnError::Always),
+            Some(OnError::OnUnique),
+        ]
+    } else {
+        vec![None]
+    };
+    let mut out = Vec::with_capacity(hs.len() * ss.len() * cs.len() * reactions.len());
+    let outbox_handler = vec![HOp::Tx(BIZ | REC)];
+    let outbox_scan = Some(Scan {
+        table: Table::Record,
+        body: vec![SOp::Send, SOp::Mark],
+    });
     for h in &hs {
+        if cfg.fix_producer && *h != outbox_handler {
+            continue;
+        }
         for s in &ss {
+            if cfg.fix_producer && *s != outbox_scan {
+                continue;
+            }
             for c in &cs {
-                out.push(Design {
-                    handler: h.clone(),
-                    scan: s.clone(),
-                    consumer: c.clone(),
-                });
+                for &on_error in &reactions {
+                    out.push(Design {
+                        handler: h.clone(),
+                        scan: s.clone(),
+                        consumer: c.clone(),
+                        on_error,
+                    });
+                }
             }
         }
     }
@@ -457,7 +561,29 @@ pub fn deletions(d: &Design) -> Vec<(String, Design)> {
             out.push((what, Design { scan, ..d.clone() }));
         }
     }
+    if let Some(OnError::Always | OnError::OnUnique) = d.on_error {
+        out.push((
+            "the consumer's error handler".to_string(),
+            Design {
+                on_error: Some(OnError::Never),
+                ..d.clone()
+            },
+        ));
+    }
     for (i, &o) in d.consumer.iter().enumerate() {
+        if let COp::Tx(m) = o
+            && m & VER != 0
+        {
+            let mut c = d.consumer.clone();
+            c[i] = COp::Tx(m & !VER);
+            out.push((
+                format!("the version condition of the consumer's {}", cop(o)),
+                Design {
+                    consumer: c,
+                    ..d.clone()
+                },
+            ));
+        }
         if let COp::Tx(m) = o
             && m & UNIQ != 0
         {
@@ -508,6 +634,9 @@ const NONE: u8 = 255;
 /// sends a bounded number of times never reaches it (at most 4 copies: one inline send,
 /// two from a scan cut by the crash, one from the lost ack).
 const CAP: u8 = 5;
+/// With an ordered broker: a send waits while the queue holds this many messages. A
+/// message taken back never waits (two more slots, one per consumer).
+const QL: usize = 4;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct St {
@@ -526,6 +655,19 @@ struct St {
     cacked: [bool; 2],
     eff: [u8; 2],
     seen: [bool; 2],
+    /// Transient database errors left (`db_errors`).
+    dberr: u8,
+    /// `state_effect`: the consumer's value for the row (0: none), which is the version of
+    /// the change it came from.
+    cval: u8,
+    /// Ordered broker: the queue, head first, and its length.
+    seq: [u8; QL + 2],
+    qlen: u8,
+    /// Commit order (1, 2) of each request's O row and business write, kept only when an
+    /// order is needed; `nseq` counts the commits.
+    oseq: [u8; 2],
+    bseq: [u8; 2],
+    nseq: u8,
     crash: u8,
     lost: u8,
     bad_ack: bool,
@@ -563,6 +705,13 @@ impl St {
             dun: [false; 2],
             bver: 0,
             bgone: false,
+            dberr: 0,
+            cval: 0,
+            seq: [NONE; QL + 2],
+            qlen: 0,
+            oseq: [0; 2],
+            bseq: [0; 2],
+            nseq: 0,
         }
     }
 }
@@ -577,11 +726,27 @@ enum Act {
     /// Consumer, message.
     Deliver(u8, u8),
     /// Consumer, op index, message, note: 0 plain, 1 ack lost, 2 check finds the id,
-    /// 3 tx skipped, 4 the unique constraint aborts the transaction.
+    /// 3 tx skipped, 4 the unique constraint aborts the transaction, 5 (6) unique
+    /// violation raised, no ack (acked), 7 (8) transient error raised, no ack (acked),
+    /// 9 the versioned write finds a version as new or newer and writes no effect.
     Consume(u8, u8, u8, u8),
     Finish(u8, u8, bool),
     CrashService,
     CrashConsumer(u8),
+}
+
+/// One step of a counterexample, structured: who acts, on whom, and whether it is a
+/// fault. `to` is `None` for a step that stays with its actor (a note).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Event {
+    /// `R1`, `R2` (the requests' handlers), `DB`, `Scan`, `Broker`, `C1`, `C2`, or
+    /// `Service` (the handlers and the scan together, for their crash).
+    pub from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    pub text: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fault: bool,
 }
 
 fn consumer_name(c: u8) -> &'static str {
@@ -600,9 +765,144 @@ impl Act {
             Act::Pick(r, _) => Some(2 + r),
             Act::ScanStep(..) => Some(4),
             Act::Deliver(_, m) => Some(5 + m),
-            Act::Consume(_, _, _, 1) => None,
+            Act::Consume(_, _, _, 1 | 7 | 8) => None,
             Act::Consume(c, ..) | Act::Finish(c, ..) => Some(7 + c),
             Act::CrashService | Act::CrashConsumer(_) => None,
+        }
+    }
+
+    fn event(self, d: &Design) -> Event {
+        let ev = |from: String, to: Option<&str>, text: String, fault: bool| Event {
+            from,
+            to: to.map(str::to_string),
+            text,
+            fault,
+        };
+        let req = |r: u8| format!("R{}", r + 1);
+        let con = |c: u8| format!("C{}", c + 1);
+        match self {
+            Act::Handler(r, i, note) => match d.handler[i as usize] {
+                HOp::Tx(m) if note == 1 => ev(
+                    req(r),
+                    Some("DB"),
+                    format!("commits tx({}): B deletes the row", writes(m, "B", "O")),
+                    false,
+                ),
+                HOp::Tx(m) => ev(
+                    req(r),
+                    Some("DB"),
+                    format!("commits tx({})", writes(m, "B", "O")),
+                    false,
+                ),
+                HOp::Send => ev(req(r), Some("Broker"), format!("message {}", r + 1), false),
+                HOp::Mark => ev(req(r), Some("DB"), "marks its O row".into(), false),
+            },
+            Act::Pick(r, false) => ev(
+                "Scan".into(),
+                Some("DB"),
+                format!("picks row {}", r + 1),
+                false,
+            ),
+            Act::Pick(r, true) => ev(
+                "Scan".into(),
+                Some("DB"),
+                format!("reads the row: last change is change {}", r + 1),
+                false,
+            ),
+            Act::ScanStep(i, r, shared) => {
+                let s = d.scan.as_ref().expect("a scan step needs a scan");
+                match (s.body[i as usize], shared) {
+                    (SOp::Send, _) => ev(
+                        "Scan".into(),
+                        Some("Broker"),
+                        format!("message {}", r + 1),
+                        false,
+                    ),
+                    (SOp::Mark, false) => ev(
+                        "Scan".into(),
+                        Some("DB"),
+                        format!("marks row {}", r + 1),
+                        false,
+                    ),
+                    (SOp::Mark, true) => {
+                        ev("Scan".into(), Some("DB"), "marks the row".into(), false)
+                    }
+                }
+            }
+            Act::Deliver(c, m) => ev(
+                "Broker".into(),
+                Some(&con(c)),
+                format!("message {}", m + 1),
+                false,
+            ),
+            Act::Consume(c, i, m, note) => {
+                let op = d.consumer[i as usize];
+                let k = m + 1;
+                let (to, text, fault) = match (op, note) {
+                    (COp::Check, 2) => (
+                        Some("DB"),
+                        format!("check(I) of {k}: recorded, skip"),
+                        false,
+                    ),
+                    (COp::Check, _) => {
+                        (Some("DB"), format!("check(I) of {k}: not recorded"), false)
+                    }
+                    (COp::Ack, 1) => (Some("Broker"), format!("ack {k} LOST"), true),
+                    (COp::Ack, _) => (Some("Broker"), format!("ack {k}"), false),
+                    (_, 3) => (None, format!("{} of {k} skipped", cop(op)), false),
+                    (_, 4) => (
+                        Some("DB"),
+                        format!("{} of {k}: duplicate, aborts", cop(op)),
+                        false,
+                    ),
+                    (_, 5) => (
+                        Some("DB"),
+                        format!("{} of {k}: UNIQUE VIOLATION, raised, no ack", cop(op)),
+                        false,
+                    ),
+                    (_, 6) => (
+                        Some("DB"),
+                        format!("{} of {k}: UNIQUE VIOLATION, caught, ack", cop(op)),
+                        false,
+                    ),
+                    (_, 7) => (
+                        Some("DB"),
+                        format!("{} of {k}: TRANSIENT ERROR, raised, no ack", cop(op)),
+                        true,
+                    ),
+                    (_, 8) => (
+                        Some("DB"),
+                        format!("{} of {k}: TRANSIENT ERROR, caught, ack", cop(op)),
+                        true,
+                    ),
+                    (_, 9) => (
+                        Some("DB"),
+                        format!("{} of {k}: not newer, no write", cop(op)),
+                        false,
+                    ),
+                    (COp::Tx(_), _) => (Some("DB"), format!("commits {} of {k}", cop(op)), false),
+                };
+                ev(con(c), to, text, fault)
+            }
+            Act::Finish(c, m, true) => ev(
+                con(c),
+                Some("Broker"),
+                format!("done with {}, no ack: redelivered", m + 1),
+                false,
+            ),
+            Act::Finish(c, m, false) => ev(con(c), None, format!("done with {}", m + 1), false),
+            Act::CrashService => ev(
+                "Service".into(),
+                None,
+                "CRASH: requests in progress and the scan stop".into(),
+                true,
+            ),
+            Act::CrashConsumer(c) => ev(
+                con(c),
+                None,
+                "CRASH: an unacknowledged message goes back".into(),
+                true,
+            ),
         }
     }
 
@@ -645,6 +945,17 @@ impl Act {
                     (COp::Ack, 1) => "ack (LOST: the broker keeps the message)".to_string(),
                     (_, 3) => format!("{} skipped", cop(op)),
                     (_, 4) => format!("{}: I already recorded, aborts and skips", cop(op)),
+                    (_, 5) => format!(
+                        "{}: UNIQUE VIOLATION, the exception propagates, no ack",
+                        cop(op)
+                    ),
+                    (_, 6) => format!("{}: UNIQUE VIOLATION, caught: ack", cop(op)),
+                    (_, 7) => format!(
+                        "{}: TRANSIENT DB ERROR, the exception propagates, no ack",
+                        cop(op)
+                    ),
+                    (_, 8) => format!("{}: TRANSIENT DB ERROR, caught: ack", cop(op)),
+                    (_, 9) => format!("commits {}: not newer, the effect is not written", cop(op)),
                     (COp::Tx(_), _) => format!("commits {}", cop(op)),
                     (COp::Ack, _) => "ack".to_string(),
                 };
@@ -673,10 +984,53 @@ fn inc(x: u8) -> u8 {
     (x + 1).min(CAP)
 }
 
+fn ordered(md: &Model) -> bool {
+    md.requeue != Requeue::Any
+}
+
+/// A send: false when an ordered broker is full and the send must wait.
+fn send(t: &mut St, md: &Model, m: usize) -> bool {
+    if !ordered(md) {
+        t.q[m] = inc(t.q[m]);
+        return true;
+    }
+    if t.qlen as usize >= QL {
+        return false;
+    }
+    t.seq[t.qlen as usize] = m as u8;
+    t.qlen += 1;
+    t.q[m] += 1;
+    true
+}
+
+/// The broker takes a delivered message back.
+fn take_back(t: &mut St, md: &Model, m: usize) {
+    match md.requeue {
+        Requeue::Any => t.q[m] = inc(t.q[m]),
+        Requeue::Tail => {
+            t.seq[t.qlen as usize] = m as u8;
+            t.qlen += 1;
+            t.q[m] += 1;
+        }
+        Requeue::Head => {
+            t.seq.copy_within(0..t.qlen as usize, 1);
+            t.seq[0] = m as u8;
+            t.qlen += 1;
+            t.q[m] += 1;
+        }
+    }
+}
+
+/// Whether message `m` is dealt with: its effect written, or, for a value, a newer one.
+fn handled(s: &St, md: &Model, m: usize) -> bool {
+    s.eff[m] > 0 || (md.state && s.bseq[m] > 0 && s.cval >= s.bseq[m])
+}
+
 /// The messages the scan can pick: one per unmarked row; with `updates`, the last
-/// change of the shared business row while it is unmarked.
+/// change of the shared business row while it is unmarked. With an ordered broker the
+/// scan reads in commit order, so it picks the oldest row.
 fn picks(t: Table, s: &St, m: &Model) -> Vec<u8> {
-    match t {
+    let mut rows: Vec<u8> = match t {
         Table::Record => (0..m.n)
             .filter(|&r| s.rec[r] == 1)
             .map(|r| r as u8)
@@ -692,11 +1046,21 @@ fn picks(t: Table, s: &St, m: &Model) -> Vec<u8> {
             .filter(|&r| s.biz[r] && !s.bmark[r])
             .map(|r| r as u8)
             .collect(),
+    };
+    if ordered(m) && rows.len() > 1 {
+        let key = |r: u8| match t {
+            Table::Record => s.oseq[r as usize],
+            Table::Business => s.bseq[r as usize],
+        };
+        let first = *rows.iter().min_by_key(|&&r| key(r)).expect("non-empty");
+        rows = vec![first];
     }
+    rows
 }
 
 fn successors(d: &Design, md: &Model, s: &St, out: &mut Vec<(Act, St)>) {
     let n = md.n;
+    let keep_order = ordered(md) || md.state;
     for r in 0..n {
         let pc = s.h[r];
         if pc >= DONE {
@@ -708,6 +1072,10 @@ fn successors(d: &Design, md: &Model, s: &St, out: &mut Vec<(Act, St)>) {
             HOp::Tx(m) => {
                 if m & BIZ != 0 {
                     t.biz[r] = true;
+                    if keep_order {
+                        t.nseq += 1;
+                        t.bseq[r] = t.nseq;
+                    }
                     if md.updates {
                         // The change committed second deletes the row, with --deletes.
                         if md.deletes && s.bver != 0 {
@@ -720,9 +1088,19 @@ fn successors(d: &Design, md: &Model, s: &St, out: &mut Vec<(Act, St)>) {
                 }
                 if m & REC != 0 && t.rec[r] == 0 {
                     t.rec[r] = 1;
+                    if keep_order {
+                        if m & BIZ == 0 {
+                            t.nseq += 1;
+                        }
+                        t.oseq[r] = t.nseq;
+                    }
                 }
             }
-            HOp::Send => t.q[r] = inc(t.q[r]),
+            HOp::Send => {
+                if !send(&mut t, md, r) {
+                    continue;
+                }
+            }
             HOp::Mark => {
                 if t.rec[r] == 1 {
                     t.rec[r] = 2;
@@ -749,8 +1127,9 @@ fn successors(d: &Design, md: &Model, s: &St, out: &mut Vec<(Act, St)>) {
         } else {
             let (r, i) = (s.lrow as usize, s.lpc as usize);
             let mut t = s.clone();
+            let mut blocked = false;
             match sc.body[i] {
-                SOp::Send => t.q[r] = inc(t.q[r]),
+                SOp::Send => blocked = !send(&mut t, md, r),
                 SOp::Mark => match sc.table {
                     Table::Record => {
                         if t.rec[r] == 1 {
@@ -762,13 +1141,15 @@ fn successors(d: &Design, md: &Model, s: &St, out: &mut Vec<(Act, St)>) {
                     Table::Business => t.bmark[r] = true,
                 },
             }
-            if i + 1 == sc.body.len() {
-                t.lrow = NONE;
-                t.lpc = 0;
-            } else {
-                t.lpc += 1;
+            if !blocked {
+                if i + 1 == sc.body.len() {
+                    t.lrow = NONE;
+                    t.lpc = 0;
+                } else {
+                    t.lpc += 1;
+                }
+                out.push((Act::ScanStep(i as u8, r as u8, shared), t));
             }
-            out.push((Act::ScanStep(i as u8, r as u8, shared), t));
         }
     }
 
@@ -799,16 +1180,32 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
         t.cacked[c] = false;
     };
     if s.cmsg[c] == NONE {
-        for m in 0..md.n {
-            if s.q[m] == 0 {
-                continue;
-            }
-            let mut t = s.clone();
+        let take = |t: &mut St, m: usize| {
             t.cmsg[c] = m as u8;
             t.cpc[c] = 0;
             t.cskip[c] = false;
             t.cacked[c] = false;
             t.dun[m] = true;
+        };
+        if ordered(md) {
+            if s.qlen > 0 {
+                let mut t = s.clone();
+                let m = t.seq[0] as usize;
+                t.seq.copy_within(1..t.qlen as usize, 0);
+                t.qlen -= 1;
+                t.seq[t.qlen as usize] = NONE;
+                t.q[m] -= 1;
+                take(&mut t, m);
+                out.push((Act::Deliver(cu, m as u8), t));
+            }
+            return;
+        }
+        for m in 0..md.n {
+            if s.q[m] == 0 {
+                continue;
+            }
+            let mut t = s.clone();
+            take(&mut t, m);
             t.q[m] -= 1;
             out.push((Act::Deliver(cu, m as u8), t.clone()));
             if s.q[m] == CAP {
@@ -821,6 +1218,30 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
     }
 
     let (m, i) = (s.cmsg[c] as usize, s.cpc[c] as usize);
+    let len = d.consumer.len() as u8;
+    // A failed transaction: the exception ends the consumer's run, and its handler
+    // decides on the ack.
+    let raise = |t: &mut St, unique: bool| -> u8 {
+        t.cpc[c] = len;
+        let ack = match d.on_error.unwrap_or(OnError::Never) {
+            OnError::Never => false,
+            OnError::Always => true,
+            OnError::OnUnique => unique,
+        };
+        if ack {
+            if !handled(t, md, m) {
+                t.bad_ack = true;
+            }
+            t.cacked[c] = true;
+            t.dun[m] = false;
+        }
+        match (unique, ack) {
+            (true, false) => 5,
+            (true, true) => 6,
+            (false, false) => 7,
+            (false, true) => 8,
+        }
+    };
     if i < d.consumer.len() {
         let mut t = s.clone();
         t.cpc[c] += 1;
@@ -836,11 +1257,35 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
                 if t.cskip[c] {
                     note = 3;
                 } else if w & UNIQ != 0 && t.seen[m] {
-                    t.cskip[c] = true;
-                    note = 4;
+                    if md.db_errors {
+                        note = raise(&mut t, true);
+                    } else {
+                        t.cskip[c] = true;
+                        note = 4;
+                    }
                 } else {
+                    if md.db_errors && s.dberr > 0 {
+                        // The fault: the transaction fails and writes nothing.
+                        let mut e = s.clone();
+                        e.cpc[c] += 1;
+                        e.dberr -= 1;
+                        let n = raise(&mut e, false);
+                        out.push((Act::Consume(cu, i as u8, m as u8, n), e));
+                    }
                     if w & EFF != 0 {
-                        t.eff[m] = if md.keyed { 1 } else { (t.eff[m] + 1).min(2) };
+                        if md.state {
+                            let v = if t.bseq[m] == 0 { NONE } else { t.bseq[m] };
+                            if w & VER != 0 && v != NONE && v <= t.cval {
+                                note = 9;
+                            } else {
+                                t.cval = v;
+                                t.eff[m] = 1;
+                            }
+                        } else if md.keyed {
+                            t.eff[m] = 1;
+                        } else {
+                            t.eff[m] = (t.eff[m] + 1).min(2);
+                        }
                     }
                     if w & SEEN != 0 {
                         t.seen[m] = true;
@@ -848,14 +1293,14 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
                 }
             }
             COp::Ack => {
-                if t.eff[m] == 0 {
+                if !handled(&t, md, m) {
                     t.bad_ack = true;
                 }
                 t.cacked[c] = true;
                 if s.lost > 0 {
                     let mut l = t.clone();
                     l.lost -= 1;
-                    l.q[m] = inc(l.q[m]);
+                    take_back(&mut l, md, m);
                     out.push((Act::Consume(cu, i as u8, m as u8, 1), l));
                 }
                 t.dun[m] = false;
@@ -866,7 +1311,7 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
         let mut t = s.clone();
         let redeliver = !s.cacked[c];
         if redeliver {
-            t.q[m] = inc(t.q[m]);
+            take_back(&mut t, md, m);
         }
         reset(&mut t);
         out.push((Act::Finish(cu, m as u8, redeliver), t));
@@ -875,7 +1320,7 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
         let mut t = s.clone();
         t.crash -= 1;
         if !s.cacked[c] {
-            t.q[m] = inc(t.q[m]);
+            take_back(&mut t, md, m);
         }
         reset(&mut t);
         out.push((Act::CrashConsumer(cu), t));
@@ -903,19 +1348,9 @@ impl Graph {
         out
     }
 
-    fn trace_to(&self, d: &Design, mut i: u32) -> Vec<String> {
-        let mut out = Vec::new();
-        while let Some((p, a)) = self.parent[i as usize] {
-            out.push(a.describe(d));
-            i = p;
-        }
-        out.reverse();
-        out
-    }
-
     /// A way back from `s` to itself inside `comp` that takes every fairness class
     /// the component takes inside, so that repeating it is a fair run.
-    fn cycle(&self, d: &Design, s: u32, comp: &HashSet<u32>) -> Vec<String> {
+    fn cycle(&self, s: u32, comp: &HashSet<u32>) -> Vec<Act> {
         let mut need = 0u16;
         for &u in comp {
             for (a, w) in &self.edges[u as usize] {
@@ -976,7 +1411,7 @@ impl Graph {
                 break;
             }
         }
-        path.into_iter().map(|a| a.describe(d)).collect()
+        path
     }
 }
 
@@ -987,7 +1422,10 @@ fn explore(d: &Design, md: &Model) -> Graph {
 /// Breadth-first exploration that stops at the first state where `stop` holds, and
 /// returns its index: the shortest run to it is then in `parent`.
 fn explore_until(d: &Design, md: &Model, stop: &dyn Fn(&St) -> bool) -> (Graph, Option<u32>) {
-    let init = St::initial(md.n);
+    let mut init = St::initial(md.n);
+    if md.db_errors {
+        init.dberr = 1;
+    }
     let mut index: HashMap<St, u32> = HashMap::new();
     index.insert(init.clone(), 0);
     let mut g = Graph {
@@ -1196,6 +1634,35 @@ pub struct Verdict {
     /// nothing fair can happen any more.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cycle: Vec<String>,
+    /// The same run and cycle, structured.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Event>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loop_steps: Vec<Event>,
+}
+
+impl Verdict {
+    fn holds(property: Prop) -> Verdict {
+        Verdict {
+            property,
+            holds: true,
+            trace: vec![],
+            cycle: vec![],
+            steps: vec![],
+            loop_steps: vec![],
+        }
+    }
+
+    fn fails(property: Prop, d: &Design, run: &[Act], cycle: &[Act]) -> Verdict {
+        Verdict {
+            property,
+            holds: false,
+            trace: run.iter().map(|a| a.describe(d)).collect(),
+            cycle: cycle.iter().map(|a| a.describe(d)).collect(),
+            steps: run.iter().map(|a| a.event(d)).collect(),
+            loop_steps: cycle.iter().map(|a| a.event(d)).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1205,6 +1672,8 @@ pub struct CheckReport {
     pub states: usize,
     pub transitions: usize,
     pub verdicts: Vec<Verdict>,
+    /// With an ordered broker: some run filled the queue, and a send had to wait.
+    pub bound_reached: bool,
 }
 
 impl CheckReport {
@@ -1226,7 +1695,11 @@ fn violates(p: Prop, s: &St, n: usize) -> bool {
         Prop::AtMostOnce => s.eff.iter().any(|&e| e >= 2),
         Prop::AckAfterPersist => s.bad_ack,
         Prop::NoGhost => (0..n).any(|r| s.eff[r] > 0 && !s.biz[r]),
-        Prop::NoLoss | Prop::Quiescence | Prop::RowsSettle | Prop::EveryChange => false,
+        Prop::NoLoss
+        | Prop::Quiescence
+        | Prop::RowsSettle
+        | Prop::EveryChange
+        | Prop::Converges => false,
     }
 }
 
@@ -1244,13 +1717,19 @@ pub struct Pattern {
     scan: Option<(Table, Vec<SOp>, bool)>,
     consumer: Vec<COp>,
     consumer_exact: bool,
+    /// When the run raised an error in the consumer: the reaction it ran.
+    on_error: Option<Option<OnError>>,
 }
 
 impl Pattern {
     fn from_run(d: &Design, n: usize, property: Prop, acts: &[Act]) -> Pattern {
         let (mut h, mut c, mut c_exact) = (0usize, 0usize, false);
         let mut scan: Option<(usize, bool)> = None;
+        let mut raised = false;
         for a in acts {
+            if let Act::Consume(_, _, _, 5..=8) = *a {
+                raised = true;
+            }
             match *a {
                 Act::Handler(_, i, _) => h = h.max(i as usize + 1),
                 Act::Pick(..) => {
@@ -1282,6 +1761,7 @@ impl Pattern {
             }),
             consumer: d.consumer[..c].to_vec(),
             consumer_exact: c_exact,
+            on_error: raised.then_some(d.on_error),
         }
     }
 
@@ -1304,6 +1784,7 @@ impl Pattern {
             } else {
                 d.consumer.starts_with(&self.consumer)
             }
+            && self.on_error.is_none_or(|e| d.on_error == e)
     }
 }
 
@@ -1329,12 +1810,8 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
                 size: d.size(),
                 states: g.states.len(),
                 transitions: g.transitions(),
-                verdicts: vec![Verdict {
-                    property: p,
-                    holds: false,
-                    trace: acts.iter().map(|a| a.describe(d)).collect(),
-                    cycle: vec![],
-                }],
+                bound_reached: g.states.iter().any(|s| s.qlen as usize >= QL),
+                verdicts: vec![Verdict::fails(p, d, &acts, &[])],
             };
             return (report, Some(Pattern::from_run(d, n, p, &acts)));
         }
@@ -1345,18 +1822,8 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
     for &p in &cfg.props {
         let v = if safety(p) {
             match g.states.iter().position(|s| violates(p, s, n)) {
-                None => Verdict {
-                    property: p,
-                    holds: true,
-                    trace: vec![],
-                    cycle: vec![],
-                },
-                Some(i) => Verdict {
-                    property: p,
-                    holds: false,
-                    trace: g.trace_to(d, i as u32),
-                    cycle: vec![],
-                },
+                None => Verdict::holds(p),
+                Some(i) => Verdict::fails(p, d, &g.acts_to(i as u32), &[]),
             }
         } else {
             let en = en.get_or_insert_with(|| enabled(&g));
@@ -1379,8 +1846,20 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
                     .collect()
             } else if matches!(p, Prop::NoLoss | Prop::EveryChange) {
                 (0..n)
-                    .map(|r| g.states.iter().map(|s| s.biz[r] && s.eff[r] == 0).collect())
+                    .map(|r| {
+                        g.states
+                            .iter()
+                            .map(|s| s.biz[r] && !handled(s, &md, r))
+                            .collect()
+                    })
                     .collect()
+            } else if p == Prop::Converges {
+                vec![
+                    g.states
+                        .iter()
+                        .map(|s| s.bver > 0 && s.cval != s.bseq[s.bver as usize - 1])
+                        .collect(),
+                ]
             } else {
                 // Each delivered message until acknowledged, each O row until marked.
                 (0..n)
@@ -1389,27 +1868,12 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
                     .collect()
             };
             match pendings.iter().find_map(|pend| fair_stuck(&g, en, pend)) {
-                None => Verdict {
-                    property: p,
-                    holds: true,
-                    trace: vec![],
-                    cycle: vec![],
-                },
-                Some(Stuck::Dead(s)) => Verdict {
-                    property: p,
-                    holds: false,
-                    trace: g.trace_to(d, s),
-                    cycle: vec![],
-                },
+                None => Verdict::holds(p),
+                Some(Stuck::Dead(s)) => Verdict::fails(p, d, &g.acts_to(s), &[]),
                 Some(Stuck::Cycle(comp)) => {
                     let s = *comp.iter().min().expect("non-empty");
                     let set: HashSet<u32> = comp.into_iter().collect();
-                    Verdict {
-                        property: p,
-                        holds: false,
-                        trace: g.trace_to(d, s),
-                        cycle: g.cycle(d, s, &set),
-                    }
+                    Verdict::fails(p, d, &g.acts_to(s), &g.cycle(s, &set))
                 }
             }
         };
@@ -1424,6 +1888,7 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
         size: d.size(),
         states: g.states.len(),
         transitions: g.transitions(),
+        bound_reached: g.states.iter().any(|s| s.qlen as usize >= QL),
         verdicts,
     };
     (report, None)
@@ -1568,6 +2033,22 @@ pub fn recognize(d: &Design, keyed_effect: bool) -> Recognition {
         Some(a) if a < effect => "acknowledges before the effect".to_string(),
         Some(_) => "acknowledges after the effect".to_string(),
     };
+    let versioned = matches!(d.consumer[effect], COp::Tx(m) if m & VER != 0);
+    let dedup = if versioned {
+        names.push("versioned write (an older value never overwrites a newer one)".to_string());
+        format!("{dedup}; writes the value only if its version is newer")
+    } else {
+        dedup
+    };
+    let acks = match d.on_error {
+        Some(OnError::Never) => format!("{acks}; on a failed transaction, no ack"),
+        Some(OnError::Always) => format!("{acks}; on a failed transaction, acks"),
+        Some(OnError::OnUnique) => {
+            names.push("ack on a duplicate key only".to_string());
+            format!("{acks}; acks on a unique violation, not on any other failure")
+        }
+        None => acks,
+    };
     Recognition {
         producer,
         consumer: format!("{dedup}; {acks}"),
@@ -1597,6 +2078,9 @@ pub struct Need {
     pub trace: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cycle: Vec<String>,
+    pub steps: Vec<Event>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loop_steps: Vec<Event>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1608,6 +2092,10 @@ pub struct Solution {
     pub recognition: Recognition,
     /// Why each operation is there: the counterexample once it is removed.
     pub needs: Vec<Need>,
+    /// With an ordered broker: some run filled the queue (the result holds for a broker
+    /// of that size).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bound_reached: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1660,6 +2148,10 @@ pub struct Fallen {
     pub trace: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cycle: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Event>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loop_steps: Vec<Event>,
 }
 
 /// Every strict sub-design of `d`.
@@ -1699,6 +2191,8 @@ pub fn compare_with(r: &mut SearchReport, cfg: &Config, baseline: &Config, what:
                 contains: None,
                 trace: f.trace.clone(),
                 cycle: f.cycle.clone(),
+                steps: f.steps.clone(),
+                loop_steps: f.loop_steps.clone(),
             },
             None => {
                 let subs = sub_designs(d);
@@ -1713,6 +2207,8 @@ pub fn compare_with(r: &mut SearchReport, cfg: &Config, baseline: &Config, what:
                     contains: smaller,
                     trace: vec![],
                     cycle: vec![],
+                    steps: vec![],
+                    loop_steps: vec![],
                 }
             }
         };
@@ -1810,16 +2306,21 @@ pub fn search(cfg: &Config) -> SearchReport {
                 .iter()
                 .any(|(_, smaller)| dominated.contains(smaller))
         });
-        let chunk = todo.len().div_ceil(threads).max(1);
-        let results: Vec<(&Design, Step)> = std::thread::scope(|sc| {
-            let handles: Vec<_> = todo
-                .chunks(chunk)
-                .map(|part| {
-                    let patterns = &patterns;
+        // Each thread takes the next design: the checks differ in cost by orders of
+        // magnitude, so fixed shares leave threads idle.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut results: Vec<(usize, &Design, Step)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let (patterns, next, todo) = (&patterns, &next, &todo);
                     sc.spawn(move || {
-                        part.iter()
-                            .map(|&d| (d, evaluate(d, cfg, patterns)))
-                            .collect::<Vec<_>>()
+                        let mut out = Vec::new();
+                        loop {
+                            let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&d) = todo.get(k) else { break };
+                            out.push((k, d, evaluate(d, cfg, patterns)));
+                        }
+                        out
                     })
                 })
                 .collect();
@@ -1828,8 +2329,17 @@ pub fn search(cfg: &Config) -> SearchReport {
                 .flat_map(|h| h.join().expect("checker thread"))
                 .collect()
         });
+        results.sort_by_key(|(k, _, _)| *k);
+        if std::env::var_os("KEEL_SKETCH_PROGRESS").is_some() {
+            eprintln!(
+                "size {size}: {} designs, {} checked, {:.1} s",
+                bucket.len(),
+                todo.len(),
+                start.elapsed().as_secs_f64()
+            );
+        }
         let mut valid = 0;
-        for (d, step) in results {
+        for (_, d, step) in results {
             states += step.states;
             transitions += step.transitions;
             match step.decided {
@@ -1868,6 +2378,7 @@ pub fn search(cfg: &Config) -> SearchReport {
             states: r.states,
             transitions: r.transitions,
             recognition: recognize(&d, cfg.keyed_effect),
+            bound_reached: r.bound_reached,
             needs: deletions(&d)
                 .into_iter()
                 .map(|(without, smaller)| {
@@ -1881,6 +2392,8 @@ pub fn search(cfg: &Config) -> SearchReport {
                         breaks: f.property,
                         trace: f.trace.clone(),
                         cycle: f.cycle.clone(),
+                        steps: f.steps.clone(),
+                        loop_steps: f.loop_steps.clone(),
                     }
                 })
                 .collect(),
@@ -1899,6 +2412,26 @@ pub fn search(cfg: &Config) -> SearchReport {
     }
     if cfg.keyed_effect {
         variants.push_str(", effect keyed by the message");
+    }
+    if cfg.db_errors {
+        variants.push_str(", one transient database error, the consumer's error handler a hole");
+    }
+    if cfg.state_effect {
+        variants.push_str(if cfg.versioned {
+            ", the effect sets a value (versioned write available)"
+        } else {
+            ", the effect sets a value"
+        });
+    }
+    if cfg.fix_producer {
+        variants.push_str(", producer fixed to tx(B+O) and scan(O){send; mark}");
+    }
+    match cfg.requeue {
+        Requeue::Any => {}
+        Requeue::Head => variants
+            .push_str(", FIFO broker taking messages back at the head, scan in commit order"),
+        Requeue::Tail => variants
+            .push_str(", FIFO broker taking messages back at the tail, scan in commit order"),
     }
     SearchReport {
         messages: cfg.messages,
@@ -2002,6 +2535,12 @@ pub fn render_text(r: &SearchReport) -> String {
             s.states,
             s.transitions
         );
+        if s.bound_reached {
+            let _ = writeln!(
+                o,
+                "    (some run filled the broker's {QL} places: verified for that size)"
+            );
+        }
         let _ = writeln!(o, "    producer: {}", s.recognition.producer);
         let _ = writeln!(o, "    consumer: {}", s.recognition.consumer);
         if !s.recognition.names.is_empty() {
@@ -2022,6 +2561,135 @@ pub fn render_text(r: &SearchReport) -> String {
             } else if !safety(n.breaks) {
                 let _ = writeln!(o, "        then nothing more can happen");
             }
+        }
+    }
+    o
+}
+
+// ---------------------------------------------------------------------------
+// Mermaid
+
+const PARTICIPANTS: [(&str, &str); 7] = [
+    ("R1", "request 1"),
+    ("R2", "request 2"),
+    ("DB", "database"),
+    ("Scan", "scan"),
+    ("Broker", "broker"),
+    ("C1", "consumer"),
+    ("C2", "second consumer"),
+];
+
+/// Mermaid escapes for a message: `;` and `#` would end or break the line.
+fn mermaid_text(t: &str) -> String {
+    t.replace('#', "#35;").replace(';', "#59;")
+}
+
+fn span(ids: &[&str]) -> String {
+    match ids {
+        [] => "DB".to_string(),
+        [one] => one.to_string(),
+        [first, .., last] => format!("{first},{last}"),
+    }
+}
+
+/// A counterexample to `broken` as a Mermaid sequence diagram: faults in red, the cycle
+/// a fair run can repeat forever in a `loop`, and a closing note.
+pub fn mermaid(steps: &[Event], loop_steps: &[Event], broken: Prop) -> String {
+    use std::fmt::Write;
+    let all: Vec<&Event> = steps.iter().chain(loop_steps).collect();
+    let acts = |id: &str| {
+        all.iter()
+            .any(|e| e.from == id || e.to.as_deref() == Some(id))
+    };
+    let crash = all.iter().any(|e| e.from == "Service");
+    let used: Vec<&str> = PARTICIPANTS
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| acts(id) || (crash && *id == "R1"))
+        .collect();
+    let service: Vec<&str> = used
+        .iter()
+        .copied()
+        .filter(|id| matches!(*id, "R1" | "R2" | "Scan"))
+        .collect();
+    let mut o = String::from("sequenceDiagram\n");
+    for (id, label) in PARTICIPANTS {
+        if used.contains(&id) {
+            let _ = writeln!(o, "    participant {id} as {label}");
+        }
+    }
+    let line = |o: &mut String, e: &Event, indent: &str| {
+        let text = mermaid_text(&e.text);
+        let body = match &e.to {
+            Some(t) if e.fault => format!("{}-x{t}: {text}", e.from),
+            Some(t) => format!("{}->>{t}: {text}", e.from),
+            None if e.from == "Service" => format!("Note over {}: {text}", span(&service)),
+            None => format!("Note over {}: {text}", e.from),
+        };
+        if e.fault {
+            let _ = writeln!(o, "{indent}rect rgb(255, 221, 221)");
+            let _ = writeln!(o, "{indent}    {body}");
+            let _ = writeln!(o, "{indent}end");
+        } else {
+            let _ = writeln!(o, "{indent}{body}");
+        }
+    };
+    for e in steps {
+        line(&mut o, e, "    ");
+    }
+    let all_of = span(&used);
+    if !loop_steps.is_empty() {
+        let _ = writeln!(o, "    loop forever: {} never holds", broken.code());
+        for e in loop_steps {
+            line(&mut o, e, "        ");
+        }
+        let _ = writeln!(o, "    end");
+    } else if safety(broken) {
+        let _ = writeln!(
+            o,
+            "    Note over {all_of}: {} is broken here",
+            broken.code()
+        );
+    } else {
+        let _ = writeln!(
+            o,
+            "    Note over {all_of}: nothing more can happen, and {} never holds",
+            broken.code()
+        );
+    }
+    o
+}
+
+/// The search's counterexamples as Markdown with Mermaid sequence diagrams: each design
+/// that fell, then each solution's "without …" lines.
+pub fn render_mermaid(r: &SearchReport) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    let props: Vec<&str> = r.properties.iter().map(|p| p.code()).collect();
+    let _ = writeln!(
+        o,
+        "# Sketch counterexamples\n\n{} message(s){}; properties: {}.",
+        r.messages,
+        r.variants,
+        props.join(", ")
+    );
+    let block = |o: &mut String, steps: &[Event], loop_steps: &[Event], p: Prop| {
+        let _ = writeln!(o, "\n```mermaid\n{}```", mermaid(steps, loop_steps, p));
+    };
+    if r.fallen.iter().any(|f| f.breaks.is_some()) {
+        let _ = writeln!(o, "\n## Minimal {}, and not minimal here", r.baseline);
+        for f in &r.fallen {
+            if let Some(p) = f.breaks {
+                let _ = writeln!(o, "\n### `{}` breaks {}", f.design, p.code());
+                block(&mut o, &f.steps, &f.loop_steps, p);
+            }
+        }
+    }
+    for (k, s) in r.solutions.iter().enumerate() {
+        let _ = writeln!(o, "\n## [{}] size {}: `{}`", k + 1, s.size, s.design);
+        for n in &s.needs {
+            let _ = writeln!(o, "\n### Without {}: breaks {}", n.without, n.breaks.code());
+            block(&mut o, &n.steps, &n.loop_steps, n.breaks);
         }
     }
     o

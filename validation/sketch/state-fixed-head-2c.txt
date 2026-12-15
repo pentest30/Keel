@@ -1,0 +1,12 @@
+Sketch search: 2 message(s), business row scannable, two changes to one business row, two concurrent consumers (unique constraint available), the effect sets a value, producer fixed to tx(B+O) and scan(O){send; mark}, FIFO broker taking messages back at the head, scan in commit order, properties: every-change, ack-after-persist, no-ghost, quiescence, rows-settle, converges
+Space: 109 designs; skipped 0 (contain a smaller valid design); decided 109: 652205 states, 1877810 transitions; 840 ms
+Counterexample-guided: 35 replayed a stored counterexample (14 stored), 14 failed on one message, 60 checked in the full model
+
+size  designs  checked  skipped  valid
+   6        1        1        0      0
+   7        7        7        0      0
+   8       25       25        0      0
+   9       46       46        0      0
+  10       30       30        0      0
+
+0 minimal solution(s):
