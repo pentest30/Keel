@@ -247,9 +247,17 @@ Cases the vocabulary does not express (rule 7):
   INV-07).
 - A relay that gives up on any error, a permanent one included (a poison row): leave
   `assumes.relay_loses_only_in_outage` out; Keel then gives up without an outage.
-- A relay whose pass stops at the first failing row, or behind other work in the same
-  job: leave `assumes.fair_progress` out, so no liveness property is VERIFIED, and report
-  the head-of-line blocking.
+- A component whose pass reads a batch of records and processes it in one go (a retry
+  job that fetches its waiting rows, a consumer that takes a batch of messages): name it
+  in the design's `batched`, citing the read in `design.batched`. Keel then takes the
+  worst case: one record that fails at every pass (unreadable, refused for good) stops the
+  whole pass, and no record of the batch advances. Assert `assumes.batch_items_isolated`
+  only when the code sets a failing record aside and goes on (a `try` per record, inside
+  the loop); cite in `contradicted_by` the loop where one failure ends the batch, and the
+  handler that swallows it.
+- A relay whose pass waits behind other work in the same job: leave
+  `assumes.fair_progress` out, so no liveness property is VERIFIED, and report the
+  head-of-line blocking.
 - Two relay instances that can take the same row (a read without a lock or a conditional
   claim): leave `assumes.single_instance(outbox_relay)` out, cite the unlocked read in
   `contradicted_by` when the code shows several instances, and report the duplicate

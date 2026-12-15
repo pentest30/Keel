@@ -30,6 +30,7 @@ fn proto(
         workers,
         dedup,
         acks_failures: false,
+        batched: Vec::new(),
         outside_model: Vec::new(),
         description: description.into(),
         evidence: Default::default(),

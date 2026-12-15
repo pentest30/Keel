@@ -975,6 +975,7 @@ takes the worst case, in one of two ways:
 | `relay_loses_only_in_outage` | yes | a relay that gives up or skips confirmation loses rows without an outage |
 | `consumer_dedup_kept` | yes | dedup records can expire (as `failures.dedup_expiry`) |
 | `consumer_redelivers_failures` | yes | a consumer can acknowledge a failed delivery (as `acks_failures`) |
+| `batch_items_isolated` | yes | in a component the design declares `batched`, one record that fails at every pass stops the pass: no record of the batch advances |
 | `serializable_check`, `stable_operation_ids`, `broker_keeps_accepted`, `release_exactly_once`, `workers_keep_no_volatile_state`, `projector_checkpoint_atomic`, `resolver_reads_consistently`, `expiry_reads_current_state`, `fifo_per_key_consumer`, `fair_progress`, `single_instance(<component>)` | no | the properties each affects are UNKNOWN |
 
 `single_instance(<component>)` is one hypothesis per component: `handler` (a retry
@@ -983,6 +984,10 @@ never runs alongside the first attempt), `outbox_relay`, `outbox_cleanup`, `proj
 `journal_relay`, `journal_expiry` and `consumer`. Keel runs each component as one
 instance, so several instances are the default: what they could break is UNKNOWN until
 the hypothesis is established. Components are named by kind: a design has one of each.
+
+`batched` lists the components whose pass reads a batch of records and processes it in
+one go (a retry job that fetches its waiting rows, a consumer that takes a batch of
+messages). `batch_items_isolated` applies only to them.
 
 `keel_schema` part `problem` gives each hypothesis's statement and the properties it
 affects. The reference scenarios assert every hypothesis, which keeps their verdicts;

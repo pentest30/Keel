@@ -15,9 +15,10 @@
 //! it the model takes the worst case: a replayed commit commits again, a commit or a send
 //! can succeed while the handler sees a failure, a relay can mark a row it did not send,
 //! a weaker relay can lose a row without an outage, a consumer can drop a failed
-//! delivery, dedup records and append windows can lapse.
+//! delivery, dedup records and append windows can lapse, and a record that fails at every
+//! pass can stop the whole pass of a batched component.
 
-use crate::hypotheses::Hypothesis as H;
+use crate::hypotheses::{Component, Hypothesis as H};
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Authority, Problem};
 
@@ -155,6 +156,14 @@ pub struct State {
     pub durable: Vec<Durable>,
     pub volatile: Vec<Volatile>,
     pub crashes: u8,
+    /// Batched components whose pass is stopped for good by a record that fails at every
+    /// pass (one bit per `Component::ALL` index). Durable: the record stays, and a
+    /// restarted component reads the same batch.
+    pub blocked: u16,
+}
+
+fn bit(c: Component) -> u16 {
+    1 << Component::ALL.iter().position(|&x| x == c).unwrap_or(0)
 }
 
 impl State {
@@ -164,6 +173,7 @@ impl State {
             durable: vec![Durable::default(); n],
             volatile: vec![Volatile::default(); n],
             crashes: 0,
+            blocked: 0,
         }
     }
 
@@ -216,6 +226,11 @@ impl State {
                     && d.seq < se
                     && !confirmed(d)
             })
+    }
+
+    /// Whether a failing record has stopped the batched pass of `c`.
+    pub fn is_blocked(&self, c: Component) -> bool {
+        self.blocked & bit(c) != 0
     }
 
     pub fn describe(&self) -> String {
@@ -307,6 +322,9 @@ impl State {
         let mut s = parts.join("  ");
         if self.crashes > 0 {
             s.push_str(&format!("  crashes={}", self.crashes));
+        }
+        for c in Component::ALL.into_iter().filter(|&c| self.is_blocked(c)) {
+            s.push_str(&format!("  {}:BATCH-STOPPED", c.key()));
         }
         s
     }
@@ -472,13 +490,41 @@ pub fn successors_of(
             next: t,
         });
     }
+    // Without `batch_items_isolated`, a record that fails at every pass (one the code
+    // cannot read, one the broker refuses for good) can enter the batch of a batched
+    // component. It is not one of the operations: the model does not follow it, only what
+    // it does to the others. The pass stops at it each time, so no record of the batch
+    // advances again.
+    if !p.assumes(H::BatchItemsIsolated) {
+        for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
+            if s.is_blocked(c) {
+                continue;
+            }
+            let mut t = s.clone();
+            t.blocked |= bit(c);
+            out.push(Transition {
+                label: format!(
+                    "BATCH: a record that fails at every pass enters the {}'s batch; the pass stops at it, and no record of the batch advances",
+                    c.label()
+                ),
+                fair: false,
+                next: t,
+            });
+        }
+    }
     for w in &proto.workers {
+        if s.is_blocked(Component::of(w)) {
+            continue;
+        }
         for e in (0..s.durable.len()).filter(|&e| on(e)) {
             worker(p, *w, s, e, &mut out);
         }
     }
+    let consumer_stopped = s.is_blocked(Component::Consumer);
     for e in (0..s.durable.len()).filter(|&e| on(e)) {
-        consumer(p, proto, s, e, &mut out);
+        if !consumer_stopped {
+            consumer(p, proto, s, e, &mut out);
+        }
         let d = s.durable[e];
         if p.append_window()
             && (d.log || d.journal)

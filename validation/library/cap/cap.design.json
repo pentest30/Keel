@@ -24,6 +24,9 @@
       "require_sent": false
     }
   ],
+  "batched": [
+    "outbox_relay"
+  ],
   "dedup": "none",
   "evidence": {
     "design.authority": [
@@ -104,6 +107,15 @@
         "end_line": 87,
         "quote": "In CAP, the **At Least Once** delivery guarantee is used.",
         "note": "no deduplication; idempotency is left to the subscriber. The consumer is outside this model (publish path only)"
+      }
+    ],
+    "design.batched": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 348,
+        "end_line": 382,
+        "quote": "AND \"Added\"<@Added AND \"StatusName\" IN ('{StatusName.Failed}','{StatusName.Scheduled}') LIMIT 200;",
+        "note": "the retry pass of MessageNeedToRetryProcessor reads up to 200 waiting rows in one query and hands them to the dispatcher together. First sends are not batched: they run on the caller's thread after the commit. Keel's outbox relay stands for both, so a stopped batch stops its first sends too, which CAP does not do; the real trace needs the first send to fail (a crash after the commit, a broker outage), which the model has"
       }
     ]
   }

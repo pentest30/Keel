@@ -106,18 +106,18 @@
         "note": "CAP is documented for several instances sharing one database"
       }
     ],
-    "fair_progress": [
+    "batch_items_isolated": [
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
-        "line": 348,
+        "line": 367,
         "end_line": 376,
         "quote": "Origin = _serializer.Deserialize(reader.GetString(1))!,",
-        "note": "the retry pass reads up to 200 waiting rows in one query and deserializes each inside the read loop: one row that does not deserialize fails the whole read"
+        "note": "the retry pass deserializes each row inside the read loop: one row that does not deserialize ends the read of the whole batch"
       },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessor.NeedRetry.cs",
         "line": 110,
-        "end_line": 121,
+        "end_line": 122,
         "quote": "return Enumerable.Empty<T>();",
         "note": "a failed read is logged as a warning and the pass retries nothing; the next pass reads the same rows and fails the same way"
       },

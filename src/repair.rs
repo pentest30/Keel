@@ -308,7 +308,7 @@ impl Diff {
             .map(|(i, _)| (i + 1).to_string())
             .collect::<Vec<_>>()
             .join("+");
-        Protocol {
+        let mut proto = Protocol {
             id: format!("{}+{tag}", self.from.id),
             name: format!("{} with change(s) {tag}", self.from.name),
             pattern: None,
@@ -329,10 +329,20 @@ impl Diff {
             } else {
                 self.from.acks_failures
             },
+            batched: Vec::new(),
             outside_model: self.from.outside_model.clone(),
             description: String::new(),
             evidence: Default::default(),
-        }
+        };
+        // A batched pass stays batched in every intermediate design that keeps it.
+        proto.batched = self
+            .from
+            .batched
+            .iter()
+            .copied()
+            .filter(|c| c.in_design(&proto))
+            .collect();
+        proto
     }
 }
 
@@ -501,9 +511,16 @@ pub fn repair_ctl(
     let mut en = enumerate(&space, &authorities, true);
     report.search_truncated = en.truncated;
     // A mechanism outside the model belongs to the system, not to the design: no edit
-    // removes it, so every candidate is checked with it.
+    // removes it, so every candidate is checked with it. So does a batched pass: the
+    // candidate's component of the same kind is assumed to read its records the same way.
     for cand in &mut en.candidates {
         cand.outside_model = current.outside_model.clone();
+        cand.batched = current
+            .batched
+            .iter()
+            .copied()
+            .filter(|c| c.in_design(cand))
+            .collect();
     }
     let results: Vec<(CandidateReport, Option<u64>)> = verify_parallel_ctl(p, &en.candidates, ctl)
         .into_iter()
