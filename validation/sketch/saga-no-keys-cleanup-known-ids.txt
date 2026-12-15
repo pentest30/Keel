@@ -1,0 +1,103 @@
+Saga sketch: one transaction, 2 attempt(s); faults: refusal, delete-fails (each at most 2 time(s)); properties: no-orphan, no-loss
+Readings: the job counts an attempt when it starts it (a crashed attempt is counted); a compensation finds a keyed resource by its key; the external systems accept no key
+Space: 152 designs; skipped 93 (contain a smaller valid design); checked 59: 1899 states, 1917 transitions; 3 ms
+
+The current design: attempt: call(L); call(P); tx(B) | catch: comp(P); comp(L) | give-up: tx(Failed)
+
+  with no key: breaks no-orphan, no-loss; the smallest sets of faults that break it:
+    {refusal, delete-fails}: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) creates L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        catch: comp(P): no id for P, deletes nothing
+        catch: comp(L) FAILS: L#1 stays, the error is swallowed
+        the retry job starts attempt 2 of 2
+        call(L) creates L#2
+        call(P) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+
+size  designs  checked  skipped  valid
+   3        1        1        0      0
+   4        3        3        0      1
+   5        7        5        2      0
+   6       21       16        5      1
+   7       41       21       20      1
+   8       44       11       33      0
+   9       26        2       24      0
+  10        8        0        8      0
+  11        1        0        1      0
+
+3 minimal solution(s):
+
+[1] size 4: attempt: call(L); call(P); tx(B) | catch: - | give-up: tx(Failed) | reconcile(L,P)
+    verified: no-orphan, no-loss (39 states, 41 transitions)
+    calls: neither call carries a key
+    cleanup: reconciles L and P with the local state once final
+    recognized: reconciliation against the external systems
+    without the reconciliation: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) creates L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        the retry job starts attempt 2 of 2
+        call(L) REFUSED: nothing created, the attempt fails
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+
+[2] size 6: attempt: call(L); call(P); tx(B) | catch: tx(S:owe comp(L)) | give-up: tx(Failed)
+    verified: no-orphan, no-loss (58 states, 62 transitions)
+    calls: neither call carries a key
+    cleanup: compensates L in the catch of each failed attempt, recorded as owed and retried until done
+    recognized: compensation recorded by the catch, retried by the job
+    without comp(L), the only compensation: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) creates L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        the retry job starts attempt 2 of 2
+        call(L) REFUSED: nothing created, the attempt fails
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+    without the owed record (compensations tried once): breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) creates L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        catch: comp(L) FAILS: L#1 stays, the error is swallowed
+        the retry job starts attempt 2 of 2
+        call(L) creates L#2
+        call(P) creates P#1
+        tx(B): the contract commits with L#2 and P#1; the transaction is Complete
+        end: the transaction is Complete, its contract holding L#2 and P#1; still live, held by no active contract: L#1
+
+[3] size 7: attempt: call(L); tx(S:L); call(P); tx(B) | catch: - | give-up: tx(S:owe comp(L)); tx(Failed)
+    verified: no-orphan, no-loss (27 states, 27 transitions)
+    calls: neither call carries a key; L's id recorded after its call
+    cleanup: compensates L by the retry job when it gives up, recorded as owed and retried until done
+    recognized: compensation driven by durable state (the job owes it when it gives up)
+    without tx(S:L), the record of its id: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) creates L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        the retry job starts attempt 2 of 2
+        call(L) REFUSED: nothing created, the attempt fails
+        retry job: 2 of 2 attempts used, gives up: no key and no recorded id to compensate with: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+    without comp(L), the only compensation: breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) REFUSED: nothing created, the attempt fails
+        the retry job starts attempt 2 of 2
+        call(L) creates L#1
+        tx(S:L) records L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        retry job: 2 of 2 attempts used, gives up: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1
+    without the owed record (compensations tried once): breaks no-orphan (also no-loss)
+        the handler starts attempt 1 of 2
+        call(L) REFUSED: nothing created, the attempt fails
+        the retry job starts attempt 2 of 2
+        call(L) creates L#1
+        tx(S:L) records L#1
+        call(P) REFUSED: nothing created, the attempt fails
+        retry job: 2 of 2 attempts used, gives up: compensates once: comp(L#1)
+        retry job: comp(L) FAILS: L#1 stays, the error is swallowed
+        retry job: nothing owed: marks the transaction Failed
+        end: the transaction is Failed; still live, held by no active contract: L#1

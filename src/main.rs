@@ -29,6 +29,17 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel sketch --saga [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>] [--props <list>]
+                     [--count-in-catch] [--comp-by-id] [--no-keys] [--json]
+                                    Experiment, saga variant: a creation calls external systems L
+                                    then P, then commits locally; keys, records, compensations
+                                    and a reconciliation are the holes. Faults (default all):
+                                    crash, refusal, lost-reply, delete-fails. Properties (default
+                                    all): no-orphan, no-loss, at-most-once; created-once
+                                    on request. Readings:
+                                    --count-in-catch (a crashed attempt is not counted),
+                                    --comp-by-id (no deletion by key); --no-keys: the external
+                                    systems accept no key
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--json]
                                     Experiment: synthesis from a sketch of primitives (handler,
@@ -83,6 +94,7 @@ fn main() -> ExitCode {
         Some("migrate") => migrate(&args[1..]),
         Some("unknowns") => unknowns(&args[1..]),
         Some("ablate") => ablate(&args[1..]),
+        Some("sketch") if args[1..].iter().any(|a| a == "--saga") => sketch_saga(&args[1..]),
         Some("sketch") => sketch(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
@@ -1146,4 +1158,85 @@ fn unknowns(args: &[String]) -> ExitCode {
     } else {
         ExitCode::from(2)
     }
+}
+
+fn sketch_saga(args: &[String]) -> ExitCode {
+    use keel::sketch_saga::{Config, Fault, Prop, render_text, search};
+    let mut cfg = Config::default();
+    let mut json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--saga" => {}
+            "--json" => json = true,
+            "--count-in-catch" => cfg.count_in_catch = true,
+            "--comp-by-id" => cfg.comp_by_id = true,
+            "--no-keys" => cfg.keys = false,
+            "--attempts" => match it.next().and_then(|v| v.parse::<u8>().ok()) {
+                Some(n @ 1..=3) => cfg.attempts = n,
+                _ => {
+                    eprintln!("--attempts expects 1, 2 or 3\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--budget" => match it.next().and_then(|v| v.parse::<u8>().ok()) {
+                Some(n @ 1..=2) => cfg.budget = n,
+                _ => {
+                    eprintln!("--budget expects 1 or 2\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--faults" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--faults expects a list, or none\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                cfg.faults.clear();
+                for f in list.split(',').filter(|f| !f.is_empty() && *f != "none") {
+                    match Fault::parse(f) {
+                        Some(f) => cfg.faults.push(f),
+                        None => {
+                            eprintln!(
+                                "unknown fault '{f}': crash, refusal, lost-reply, delete-fails\n\n{USAGE}"
+                            );
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            "--props" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--props expects a list\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                cfg.props.clear();
+                for p in list.split(',').filter(|p| !p.is_empty()) {
+                    match Prop::parse(p) {
+                        Some(p) => cfg.props.push(p),
+                        None => {
+                            eprintln!(
+                                "unknown property '{p}': no-orphan, no-loss, at-most-once, created-once\n\n{USAGE}"
+                            );
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+                if cfg.props.is_empty() {
+                    eprintln!("--props expects at least one property\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            }
+            other => {
+                eprintln!("unknown option '{other}' for keel sketch --saga\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let r = search(&cfg);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", render_text(&r));
+    }
+    ExitCode::SUCCESS
 }
