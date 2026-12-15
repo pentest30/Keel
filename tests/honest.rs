@@ -2,8 +2,9 @@
 //! (`assumes`). Without it Keel takes the worst case, or answers UNKNOWN when it cannot
 //! model the worst case; every VERIFIED property lists the hypotheses it depends on.
 
+use keel::ablation::{Cause, Need, Support, judge};
 use keel::catalog::{self, db_first_problem};
-use keel::hypotheses::{Hypothesis, OutsideModel};
+use keel::hypotheses::{Component, Hypothesis, OutsideModel};
 use keel::protocol::Protocol;
 use keel::spec::Problem;
 use keel::verify::{CandidateReport, PropId, Verdict, verify};
@@ -41,7 +42,10 @@ fn the_catalog_states_every_hypothesis_and_keeps_its_verdict() {
     let r = verify(&db_first_problem(), &proto("outbox"));
     assert_eq!(r.verdict, Verdict::Verified, "{:?}", r.reasons);
     let inv04 = r.properties.iter().find(|p| p.id == PropId::Inv04).unwrap();
-    for h in ["assumes.consumer_dedup_kept", "assumes.single_consumer"] {
+    for h in [
+        "assumes.consumer_dedup_kept",
+        "assumes.single_instance(consumer)",
+    ] {
         assert!(
             inv04.depends_on.iter().any(|d| d == h),
             "{:?}",
@@ -180,7 +184,7 @@ fn range_marking_crosses_aggregates() {
 
 #[test]
 fn an_unmodeled_hypothesis_makes_what_it_affects_unknown() {
-    let p = all_but(&[Hypothesis::SingleConsumer]);
+    let p = all_but(&[Hypothesis::SingleInstance(Component::Consumer)]);
     let r = verify(&p, &proto("outbox"));
     assert_eq!(prop(&r, PropId::Inv04), Verdict::Unknown);
     assert_eq!(prop(&r, PropId::Inv01), Verdict::Verified);
@@ -267,4 +271,169 @@ fn a_stock_range_is_the_union_of_its_stocks() {
         p.domain.stock_max = max;
         assert_eq!(p.validate().is_ok(), ok, "{max:?}");
     }
+}
+
+fn cite(source: &str, quote: &str) -> Vec<keel::evidence::Evidence> {
+    vec![keel::evidence::Evidence {
+        source: source.into(),
+        line: Some(1),
+        end_line: None,
+        quote: Some(quote.into()),
+        note: None,
+    }]
+}
+
+/// The main verdict comes from the ablation: VERIFIED only when each hypothesis a property
+/// may need has a source, CONDITIONAL while one has none, REJECTED when one it needs is
+/// contradicted. The worst case is shown beside it.
+#[test]
+fn the_main_verdict_rests_on_sourced_hypotheses() {
+    let d = proto("outbox");
+    let mut p = db_first_problem();
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Conditional, "{:?}", j.reasons);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert_eq!(inv04.verdict, Verdict::Conditional);
+    assert!(
+        inv04
+            .premises
+            .iter()
+            .any(|m| m.hypotheses == [Hypothesis::ConsumerDedupKept]
+                && m.need == Need::Needed
+                && m.support == Support::Unsourced)
+    );
+    assert_eq!(j.worst_case.verdict, Verdict::Rejected);
+
+    // A source for every hypothesis: VERIFIED, and each property lists what it rests on.
+    for h in Hypothesis::ALL {
+        p.evidence.insert(
+            format!("assumes.{}", h.key()),
+            cite("design-notes.md", "stated"),
+        );
+    }
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Verified, "{:?}", j.reasons);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert!(
+        inv04
+            .depends_on
+            .contains(&"assumes.consumer_dedup_kept".to_string()),
+        "{:?}",
+        inv04.depends_on
+    );
+    assert!(j.depends_on.last().unwrap().starts_with("bounds:"));
+
+    // The sources contradict a needed hypothesis: REJECTED, with the trace it excluded.
+    p.evidence.remove("assumes.consumer_dedup_kept");
+    p.assumes.remove(&Hypothesis::ConsumerDedupKept);
+    p.contradicted_by.insert(
+        Hypothesis::ConsumerDedupKept,
+        cite("retention.md", "dedup ids are purged after 7 days"),
+    );
+    assert!(p.validate().is_ok());
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Rejected);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert_eq!(inv04.verdict, Verdict::Rejected);
+    assert!(inv04.detail.contains("retention.md"), "{}", inv04.detail);
+    assert!(inv04.counterexample.is_some());
+
+    // A contradicted hypothesis cannot be asserted, nor sourced.
+    p.assumes.insert(Hypothesis::ConsumerDedupKept);
+    let errors = p.validate().unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("also asserted")),
+        "{errors:?}"
+    );
+}
+
+/// `single_instance(<component>)` names any component, and parses back.
+#[test]
+fn single_instance_is_one_hypothesis_per_component() {
+    for c in Component::ALL {
+        let h = Hypothesis::SingleInstance(c);
+        assert_eq!(Hypothesis::parse(&h.key()), Some(h));
+    }
+    assert_eq!(
+        Hypothesis::parse("single_instance( projector )"),
+        Some(Hypothesis::SingleInstance(Component::Projector))
+    );
+    assert_eq!(Hypothesis::parse("single_instance(sweeper)"), None);
+    let with = |name: &str| {
+        let mut v = serde_json::to_value(db_first_problem()).unwrap();
+        v["assumes"] = serde_json::json!([name]);
+        serde_json::from_value::<Problem>(v)
+    };
+    let p = with("single_instance(outbox_relay)").unwrap();
+    assert!(p.assumes(Hypothesis::SingleInstance(Component::OutboxRelay)));
+    let e = with("single_instance(sweeper)").unwrap_err().to_string();
+    assert!(e.contains("single_instance(<component>)"), "{e}");
+
+    // Several relay instances: what they could break is UNKNOWN, never VERIFIED.
+    let r = verify(
+        &all_but(&[Hypothesis::SingleInstance(Component::OutboxRelay)]),
+        &proto("outbox"),
+    );
+    assert_eq!(prop(&r, PropId::Inv04), Verdict::Unknown);
+    assert_eq!(prop(&r, PropId::Inv01), Verdict::Verified);
+}
+
+/// A contradicted premise that Keel does not model gives UNKNOWN, with its own cause and
+/// citation, apart from the ordinary UNKNOWN of a mechanism outside the model.
+#[test]
+fn a_contradicted_unmodeled_premise_is_unknown_with_its_citation() {
+    let d = proto("outbox");
+    let mut p = db_first_problem();
+    let h = Hypothesis::SingleInstance(Component::Consumer);
+    p.assumes.remove(&h);
+    p.contradicted_by
+        .insert(h, cite("deploy.yaml", "replicas: 3 # competing consumers"));
+    let j = judge(&p, &d);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert_eq!(inv04.verdict, Verdict::Unknown);
+    assert_eq!(inv04.cause, Cause::ContradictedPremise);
+    assert!(
+        inv04.detail.starts_with("contradicted premise:"),
+        "{}",
+        inv04.detail
+    );
+    assert!(inv04.detail.contains("deploy.yaml:1"), "{}", inv04.detail);
+    assert!(
+        j.reasons
+            .iter()
+            .any(|r| r.starts_with("INV-04") && r.contains("(contradicted premise)")),
+        "{:?}",
+        j.reasons
+    );
+
+    // An ordinary UNKNOWN: a mechanism outside the model.
+    let mut d = proto("outbox");
+    d.outside_model.push(OutsideModel {
+        mechanism: "a lease that can expire mid-send".into(),
+        affects: vec![PropId::Inv04],
+    });
+    let j = judge(&db_first_problem(), &d);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert_eq!(inv04.verdict, Verdict::Unknown);
+    assert_eq!(inv04.cause, Cause::EveryHypothesis);
 }

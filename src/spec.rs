@@ -255,9 +255,14 @@ pub struct Problem {
     /// otherwise (the worst case), or that Keel cannot model (UNKNOWN without it).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub assumes: BTreeSet<Hypothesis>,
-    /// What supports each fact of the problem (never used to decide a verdict).
+    /// What supports each fact of the problem. For a hypothesis (`assumes.<name>`), a
+    /// source is what lets the main verdict rest on it (see `ablation::judge`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub evidence: crate::evidence::EvidenceMap,
+    /// Hypotheses the sources contradict, with what contradicts each. A property that
+    /// needs one is REJECTED; a contradicted hypothesis cannot be asserted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub contradicted_by: BTreeMap<Hypothesis, Vec<crate::evidence::Evidence>>,
 }
 
 impl Problem {
@@ -328,6 +333,33 @@ impl Problem {
             errors.push("limits.max_states must be positive".into());
         }
         errors.extend(crate::evidence::check_problem(self));
+        for (h, items) in &self.contradicted_by {
+            let key = h.key();
+            if self.assumes(*h) {
+                errors.push(format!(
+                    "contradicted_by: {key} is also asserted in assumes; a contradicted hypothesis cannot be asserted"
+                ));
+            }
+            if self
+                .evidence
+                .get(&format!("assumes.{key}"))
+                .is_some_and(|e| !e.is_empty())
+            {
+                errors.push(format!(
+                    "contradicted_by: {key} also has a source in evidence['assumes.{key}']; keep the one the sources support"
+                ));
+            }
+            if items.is_empty() {
+                errors.push(format!(
+                    "contradicted_by: {key} lists nothing that contradicts it"
+                ));
+            }
+            for (i, e) in items.iter().enumerate() {
+                if e.source.trim().is_empty() {
+                    errors.push(format!("contradicted_by: {key}[{i}].source is empty"));
+                }
+            }
+        }
         if errors.is_empty() {
             Ok(())
         } else {

@@ -1,4 +1,4 @@
-use keel::{catalog, report, spec::Problem};
+use keel::{catalog, report, spec::Problem, verify::Verdict};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -9,6 +9,11 @@ USAGE:
   keel verify [--scenario <name> | --problem <file.json>]
              [--protocol <id>]... [--protocol-file <file.json>]...
              [--json] [--no-traces] [--assumptions]
+                                    Main verdict from the hypothesis ablation: VERIFIED when
+                                    every hypothesis a property may need has a source
+                                    (evidence assumes.<name>), CONDITIONAL while one has
+                                    none, REJECTED when contradicted_by names one it needs;
+                                    the worst case (no hypothesis) is shown as information
   keel synthesize [--scenario <name> | --problem <file.json>] [--max-steps <n>]
                 [--json] [--traces] [--assumptions] [--all]
   keel repair (--protocol <id> | --protocol-file <file.json>) [--scenario <name> | --problem <file.json>]
@@ -207,33 +212,46 @@ fn verify(args: &[String]) -> ExitCode {
     };
 
     let started = Instant::now();
-    let run = keel::run(&problem, &protocols);
+    let judgements: Vec<keel::ablation::Judgement> = protocols
+        .iter()
+        .map(|d| keel::ablation::judge(&problem, d))
+        .collect();
     let elapsed = started.elapsed();
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&run).unwrap());
+        println!("{}", serde_json::to_string_pretty(&judgements).unwrap());
     } else {
-        print!(
-            "{}",
-            report::render_run(
-                &run,
-                &report::TextOptions {
-                    traces,
-                    assumptions
+        for (i, j) in judgements.iter().enumerate() {
+            if i > 0 {
+                println!("\n{}\n", "-".repeat(78));
+            }
+            print!("{}", keel::ablation::render_judgement(j, traces));
+            if let Some(e) = keel::evidence::summarize(&problem, &protocols[i]) {
+                let mut out = String::new();
+                report::write_evidence(&mut out, &e);
+                print!("{out}");
+            }
+            if assumptions {
+                println!("\nModelling assumptions:");
+                for a in &j.assumptions {
+                    println!("  - {a}");
                 }
-            )
-        );
-        let total: usize = run.candidates.iter().map(|c| c.exploration.states).sum();
+            }
+        }
+        let runs: usize = judgements.iter().map(|j| j.ablation.runs.len() + 1).sum();
         println!(
-            "\nExplored {total} states across {} candidates in {:.0} ms (wall clock, not part of the reproducible result).",
-            run.candidates.len(),
+            "\nVerified {} design(s) in {runs} runs, {:.0} ms (wall clock, not part of the reproducible result).",
+            judgements.len(),
             elapsed.as_secs_f64() * 1000.0
         );
     }
-    if run.admissible.is_empty() {
-        ExitCode::from(2)
-    } else {
+    if judgements
+        .iter()
+        .any(|j| matches!(j.verdict, Verdict::Verified | Verdict::Conditional))
+    {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
     }
 }
 

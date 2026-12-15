@@ -50,7 +50,17 @@ repository being modeled. Do not commit them unless asked.
    that Keel drops unless the problem asserts it, taking the worst case or answering
    UNKNOWN. Assert a hypothesis only with evidence that the code or the infrastructure
    guarantees it, and cite it as `assumes.<name>` (`keel_schema` part `problem` lists
-   them, with what Keel does without each).
+   them, with what Keel does without each). When the code or the documentation shows a
+   hypothesis false, cite that in `contradicted_by` (`{"<name>": [evidence items]}`)
+   instead. `keel_verify`'s verdict counts only cited sources: a property that rests on a
+   hypothesis without one is CONDITIONAL, and one that rests on a contradicted hypothesis
+   is REJECTED.
+   The worst case applies to the components the code describes, never to actors it does
+   not: a producer, a client, a second consumer or an operator that the code and the
+   case leave out are not modeled with worst-case behavior. Model only what is described;
+   declare what an undescribed actor could do, if it matters, in `outside_model` with the
+   properties it touches. A step or worker the code does not show stays out of the
+   design (an append the case never describes is not a `journal` or `append` step).
 5. Name facts as `keel_schema` part `evidence` lists them: `design.authority`,
    `design.steps[i]`, `design.workers[i]`, `design.dedup` and `design.acks_failures`
    (indexes from 0), then
@@ -215,8 +225,17 @@ Cases the vocabulary does not express (rule 7):
 - One send that reaches several targets in turn (a job that calls a payment provider,
   then a shipping partner), stopped at the first failure: Keel models one send to one
   consumer. Model the weakest target ("Several consumers"), leave
-  `assumes.single_consumer` out, and declare in `outside_model` that the work can be
-  left half done (affects LIV-03).
+  `assumes.single_instance(consumer)` out, and declare in `outside_model` that the work
+  can be left half done (affects LIV-03).
+- Several instances of any component (two relays, a projector during a rebalance, a
+  paused instance that resumes after losing ownership, competing consumers, a request
+  handled twice at once): Keel runs one instance of each. Leave
+  `assumes.single_instance(<component>)` out, so what several instances could break is
+  UNKNOWN; cite a source for it only when the code shows that one instance at a time
+  works on a record (a lock, a lease checked on every write, a conditional update in the
+  same transaction that fences the others). Components: `handler`, `outbox_relay`,
+  `outbox_cleanup`, `projector`, `log_expiry`, `history_relay`, `history_expiry`,
+  `resolver`, `journal_projector`, `journal_relay`, `journal_expiry`, `consumer`.
 - A failed attempt that undoes what it did (a compensation): Keel has no compensation.
   Declare it in `outside_model` with the properties it touches. Report what it undoes, what it cannot (an effect whose identity the sender never
   received), and what is left when the compensation itself fails, swallows its errors or
@@ -232,7 +251,9 @@ Cases the vocabulary does not express (rule 7):
   job: leave `assumes.fair_progress` out, so no liveness property is VERIFIED, and report
   the head-of-line blocking.
 - Two relay instances that can take the same row (a read without a lock or a conditional
-  claim): Keel runs one relay. Report the duplicate send.
+  claim): leave `assumes.single_instance(outbox_relay)` out, cite the unlocked read in
+  `contradicted_by` when the code shows several instances, and report the duplicate
+  send.
 
 The problem:
 
@@ -271,19 +292,25 @@ Each design fact gets an `evidence` entry, for example:
 Call `keel_verify` with the problem and the design, traces on. Fix input errors as the
 message says. Then read:
 
-- `verdict`, and `violated`: each violated property with its counterexample. Check that
+- `verdict`: it comes from the hypothesis ablation. A property that holds with every
+  hypothesis is VERIFIED only when each hypothesis it may need (its `premises`) has a
+  source, CONDITIONAL while one has none (`conditional` lists them per property), and
+  REJECTED when the sources contradict one it needs. `worst_case` is the verdict with
+  every hypothesis withdrawn: information, not the verdict. Each premise without a source
+  is a question: find the source, cite what contradicts it, or ask (step 6).
+- `violated`: each violated property with its counterexample. Check that
   the counterexample goes through behavior the code shows. Counterexamples speak of a
   broker and redelivery: when a job calls a partner directly, the partner's response is
   the acknowledgement and the job's next pass is the redelivery. When the code proves
   another route to the same violation, one that avoids an unknown (a partner's
   acknowledgement, say) or needs fewer faults (no crash at all), describe it in the
   findings.
-- The properties Keel reports VERIFIED, each with `depends_on`: the hypotheses asserted,
-  the capabilities and the faults turned off it holds under. Check each against the
-  code; one the code does not guarantee goes back out of `assumes`. `depends_on` lists
-  what *can* matter; `keel_ablate` tells what does: each hypothesis it marks `needed`
-  comes with the trace it excludes, and `joint` lists the traces that need two
-  hypotheses withdrawn together. Look for those traces in the code first.
+- The properties Keel reports VERIFIED, each with `depends_on`: its sourced premises, the
+  capabilities and the faults turned off it holds under. Check each source against the
+  code; a source that does not show the hypothesis comes out of `evidence`. Each needed
+  premise comes with the trace it excludes (`keel_ablate` prints them all, and `joint` the
+  traces that need two hypotheses withdrawn together). Look for those traces in the code
+  first.
 - When a verdict could depend on the amounts (a check that refuses below a threshold),
   set `domain.stock_max` so the stock covers each regime: a replayed debit is refused
   below twice its amount and applied twice above it.

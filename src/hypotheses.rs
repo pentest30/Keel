@@ -16,10 +16,124 @@
 use crate::protocol::{Protocol, Step, Worker};
 use crate::spec::Problem;
 use crate::verify::PropId;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+/// A component of the model that can run as several instances: the request handler,
+/// each kind of background worker, and the consumer. The model identifies a component by
+/// its kind: a design has one of each, and Keel runs it as a single instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Component {
+    /// The request-path handler of one operation.
+    Handler,
+    OutboxRelay,
+    OutboxCleanup,
+    Projector,
+    LogExpiry,
+    HistoryRelay,
+    HistoryExpiry,
+    Resolver,
+    JournalProjector,
+    JournalRelay,
+    JournalExpiry,
+    Consumer,
+}
+
+impl Component {
+    pub const ALL: [Component; 12] = [
+        Component::Handler,
+        Component::OutboxRelay,
+        Component::OutboxCleanup,
+        Component::Projector,
+        Component::LogExpiry,
+        Component::HistoryRelay,
+        Component::HistoryExpiry,
+        Component::Resolver,
+        Component::JournalProjector,
+        Component::JournalRelay,
+        Component::JournalExpiry,
+        Component::Consumer,
+    ];
+
+    pub fn of(w: &Worker) -> Component {
+        match w {
+            Worker::OutboxRelay { .. } => Component::OutboxRelay,
+            Worker::OutboxCleanup { .. } => Component::OutboxCleanup,
+            Worker::Projector => Component::Projector,
+            Worker::LogExpiry { .. } => Component::LogExpiry,
+            Worker::HistoryRelay { .. } => Component::HistoryRelay,
+            Worker::HistoryExpiry { .. } => Component::HistoryExpiry,
+            Worker::Resolver { .. } => Component::Resolver,
+            Worker::JournalProjector => Component::JournalProjector,
+            Worker::JournalRelay { .. } => Component::JournalRelay,
+            Worker::JournalExpiry { .. } => Component::JournalExpiry,
+        }
+    }
+
+    /// Its name in `single_instance(<name>)`, such as `outbox_relay`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Component::Handler => "handler",
+            Component::OutboxRelay => "outbox_relay",
+            Component::OutboxCleanup => "outbox_cleanup",
+            Component::Projector => "projector",
+            Component::LogExpiry => "log_expiry",
+            Component::HistoryRelay => "history_relay",
+            Component::HistoryExpiry => "history_expiry",
+            Component::Resolver => "resolver",
+            Component::JournalProjector => "journal_projector",
+            Component::JournalRelay => "journal_relay",
+            Component::JournalExpiry => "journal_expiry",
+            Component::Consumer => "consumer",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Component::Handler => "request handler",
+            Component::OutboxRelay => "outbox relay",
+            Component::OutboxCleanup => "outbox cleanup",
+            Component::Projector => "projector",
+            Component::LogExpiry => "log expiry",
+            Component::HistoryRelay => "history relay",
+            Component::HistoryExpiry => "history expiry",
+            Component::Resolver => "resolver",
+            Component::JournalProjector => "journal projector",
+            Component::JournalRelay => "journal relay",
+            Component::JournalExpiry => "journal expiry",
+            Component::Consumer => "consumer",
+        }
+    }
+
+    /// Whether the design has this component.
+    pub fn in_design(self, d: &Protocol) -> bool {
+        match self {
+            Component::Handler => true,
+            Component::Consumer => publishes(d),
+            c => d.workers.iter().any(|w| Component::of(w) == c),
+        }
+    }
+}
+
+/// Whether events reach the consumer in this design.
+fn publishes(d: &Protocol) -> bool {
+    d.steps.iter().any(|s| {
+        matches!(
+            s,
+            Step::Publish | Step::Append { .. } | Step::Release | Step::Stage
+        )
+    }) || d.workers.iter().any(|w| {
+        matches!(
+            w,
+            Worker::OutboxRelay { .. }
+                | Worker::HistoryRelay { .. }
+                | Worker::JournalRelay { .. }
+                | Worker::Resolver { .. }
+        )
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Hypothesis {
     // Request path.
     /// A replayed DB_COMMIT with the same operation id does nothing.
@@ -43,8 +157,6 @@ pub enum Hypothesis {
     // Background workers.
     /// The outbox relay records as sent only the rows it sent, one by one.
     RelayMarksOnlySentRows,
-    /// One relay instance works on a given record at a time.
-    SingleRelayInstance,
     /// A relay that gives up, or does not await confirmation, loses a row only while the
     /// broker is unavailable.
     RelayLosesOnlyInOutage,
@@ -59,8 +171,6 @@ pub enum Hypothesis {
     // Consumer.
     /// Consumer dedup records outlast every possible redelivery.
     ConsumerDedupKept,
-    /// Each event has one consumer, which handles one copy at a time.
-    SingleConsumer,
     /// A consumer whose handler fails does not acknowledge the delivery.
     ConsumerRedeliversFailures,
     /// A consumer reads one aggregate's copies in log order.
@@ -68,12 +178,41 @@ pub enum Hypothesis {
     // Whole model.
     /// Every progress step that stays enabled eventually runs and succeeds.
     FairProgress,
+    // Any component.
+    /// The component runs as one instance at a time on a given record (`single_instance(
+    /// <component>)`). Keel runs each component as one instance; without the hypothesis,
+    /// what several instances could break is UNKNOWN.
+    SingleInstance(Component),
+}
+
+impl Serialize for Hypothesis {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for Hypothesis {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Hypothesis::parse(&name).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unknown hypothesis '{name}'; expected one of {}",
+                Hypothesis::ALL
+                    .iter()
+                    .filter(|h| !matches!(h, H::SingleInstance(_)))
+                    .map(|h| h.key())
+                    .chain(["single_instance(<component>)".to_string()])
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })
+    }
 }
 
 use Hypothesis as H;
 
 impl Hypothesis {
-    pub const ALL: [Hypothesis; 21] = [
+    pub const ALL: [Hypothesis; 31] = [
         H::CommitReplayIsNoop,
         H::CommitOutcomeKnown,
         H::CommitErrorsPropagate,
@@ -84,34 +223,89 @@ impl Hypothesis {
         H::BrokerKeepsAccepted,
         H::ReleaseExactlyOnce,
         H::RelayMarksOnlySentRows,
-        H::SingleRelayInstance,
         H::RelayLosesOnlyInOutage,
         H::WorkersKeepNoVolatileState,
         H::ProjectorCheckpointAtomic,
         H::ResolverReadsConsistently,
         H::ExpiryReadsCurrentState,
         H::ConsumerDedupKept,
-        H::SingleConsumer,
         H::ConsumerRedeliversFailures,
         H::FifoPerKeyConsumer,
         H::FairProgress,
+        H::SingleInstance(Component::Handler),
+        H::SingleInstance(Component::OutboxRelay),
+        H::SingleInstance(Component::OutboxCleanup),
+        H::SingleInstance(Component::Projector),
+        H::SingleInstance(Component::LogExpiry),
+        H::SingleInstance(Component::HistoryRelay),
+        H::SingleInstance(Component::HistoryExpiry),
+        H::SingleInstance(Component::Resolver),
+        H::SingleInstance(Component::JournalProjector),
+        H::SingleInstance(Component::JournalRelay),
+        H::SingleInstance(Component::JournalExpiry),
+        H::SingleInstance(Component::Consumer),
     ];
 
-    /// Its name in the problem's `assumes`, such as `commit_replay_is_noop`.
+    /// Its name in the problem's `assumes`, such as `commit_replay_is_noop` or
+    /// `single_instance(outbox_relay)`.
     pub fn key(self) -> String {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default()
+        let name = match self {
+            H::CommitReplayIsNoop => "commit_replay_is_noop",
+            H::CommitOutcomeKnown => "commit_outcome_known",
+            H::CommitErrorsPropagate => "commit_errors_propagate",
+            H::SerializableCheck => "serializable_check",
+            H::StableOperationIds => "stable_operation_ids",
+            H::SendOutcomeKnown => "send_outcome_known",
+            H::AppendDedupUnbounded => "append_dedup_unbounded",
+            H::BrokerKeepsAccepted => "broker_keeps_accepted",
+            H::ReleaseExactlyOnce => "release_exactly_once",
+            H::RelayMarksOnlySentRows => "relay_marks_only_sent_rows",
+            H::RelayLosesOnlyInOutage => "relay_loses_only_in_outage",
+            H::WorkersKeepNoVolatileState => "workers_keep_no_volatile_state",
+            H::ProjectorCheckpointAtomic => "projector_checkpoint_atomic",
+            H::ResolverReadsConsistently => "resolver_reads_consistently",
+            H::ExpiryReadsCurrentState => "expiry_reads_current_state",
+            H::ConsumerDedupKept => "consumer_dedup_kept",
+            H::ConsumerRedeliversFailures => "consumer_redelivers_failures",
+            H::FifoPerKeyConsumer => "fifo_per_key_consumer",
+            H::FairProgress => "fair_progress",
+            H::SingleInstance(c) => return format!("single_instance({})", c.key()),
+        };
+        name.to_string()
     }
 
     pub fn parse(name: &str) -> Option<Hypothesis> {
-        serde_json::from_value(serde_json::Value::String(name.into())).ok()
+        let name = name.trim();
+        if let Some(inner) = name
+            .strip_prefix("single_instance(")
+            .and_then(|r| r.strip_suffix(')'))
+        {
+            let inner = inner.trim();
+            return Component::ALL
+                .into_iter()
+                .find(|c| c.key() == inner)
+                .map(H::SingleInstance);
+        }
+        Hypothesis::ALL.into_iter().find(|h| h.key() == name)
     }
 
     /// What asserting the hypothesis claims about the system.
-    pub fn statement(self) -> &'static str {
-        match self {
+    pub fn statement(self) -> String {
+        let text = match self {
+            H::SingleInstance(c) => {
+                return match c {
+                    Component::Handler => "One handler runs a given operation at a time: a retry never starts while the first attempt still runs (a timeout that fires before the commit, a request sent twice).".into(),
+                    Component::Consumer => "One consumer instance handles a given event's copies, one at a time: no competing consumers applying copies of the same event concurrently.".into(),
+                    Component::Projector | Component::JournalProjector => format!(
+                        "One {} instance applies a given record at a time: during a rebalance or after a pause, no second instance applies the same records from its own position.",
+                        c.label()
+                    ),
+                    _ => format!(
+                        "One {} instance works on a given record at a time: no two instances claim the same records.",
+                        c.label()
+                    ),
+                };
+            }
             H::CommitReplayIsNoop => {
                 "A replayed DB_COMMIT with the same operation id does nothing: the transaction is keyed by operation id."
             }
@@ -140,9 +334,6 @@ impl Hypothesis {
             H::RelayMarksOnlySentRows => {
                 "The outbox relay records as sent only the rows it sent and the broker confirmed, one by one: no range or batch marking, no watermark that a late commit can fall behind."
             }
-            H::SingleRelayInstance => {
-                "One relay instance works on a given record at a time: no two instances claim the same rows."
-            }
             H::RelayLosesOnlyInOutage => {
                 "A relay that gives up, or does not await confirmation, loses a row only while the broker is unavailable, never on a permanent error (a poison row)."
             }
@@ -161,9 +352,6 @@ impl Hypothesis {
             H::ConsumerDedupKept => {
                 "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
             }
-            H::SingleConsumer => {
-                "Each event has one consumer, which handles one copy at a time: no competing consumers applying copies concurrently, no fan-out to several targets."
-            }
             H::ConsumerRedeliversFailures => {
                 "A consumer whose handler fails does not acknowledge the delivery, so it is delivered again."
             }
@@ -173,7 +361,8 @@ impl Hypothesis {
             H::FairProgress => {
                 "Every progress step that stays enabled eventually runs and succeeds: no pass stops for good at a failing record, nothing waits forever behind other work."
             }
-        }
+        };
+        text.into()
     }
 
     /// Whether Keel has the traces the hypothesis excludes. Without the hypothesis, a
@@ -223,6 +412,9 @@ impl Hypothesis {
             H::ConsumerRedeliversFailures => {
                 "when a handler can fail, the consumer may acknowledge the failed delivery and drop it"
             }
+            H::SingleInstance(_) => {
+                "not modeled (Keel runs one instance): the properties several instances could break are UNKNOWN"
+            }
             _ => "not modeled: the properties it affects are UNKNOWN",
         }
     }
@@ -237,20 +429,7 @@ impl Hypothesis {
                 Step::Publish | Step::Append { .. } | Step::Journal { .. }
             )
         });
-        let publishes = d.steps.iter().any(|s| {
-            matches!(
-                s,
-                Step::Publish | Step::Append { .. } | Step::Release | Step::Stage
-            )
-        }) || d.workers.iter().any(|w| {
-            matches!(
-                w,
-                Worker::OutboxRelay { .. }
-                    | Worker::HistoryRelay { .. }
-                    | Worker::JournalRelay { .. }
-                    | Worker::Resolver { .. }
-            )
-        });
+        let publishes = publishes(d);
         let has = |f: &dyn Fn(&Worker) -> bool| d.workers.iter().any(f);
         match self {
             H::CommitReplayIsNoop | H::CommitOutcomeKnown => commit,
@@ -272,21 +451,16 @@ impl Hypothesis {
                 .steps
                 .iter()
                 .any(|s| matches!(s, Step::Append { .. } | Step::Journal { .. })),
-            H::BrokerKeepsAccepted | H::SingleConsumer | H::ConsumerRedeliversFailures => publishes,
+            H::BrokerKeepsAccepted | H::ConsumerRedeliversFailures => publishes,
+            // Keel starts a retry only once the first attempt failed or crashed; a
+            // duplicate that runs alongside it exists only when clients retry.
+            H::SingleInstance(Component::Handler) => p.failures.client_retries,
+            H::SingleInstance(c) => c.in_design(d),
             H::ReleaseExactlyOnce => {
                 d.steps.iter().any(|s| matches!(s, Step::Release))
                     || has(&|w| matches!(w, Worker::Resolver { .. }))
             }
             H::RelayMarksOnlySentRows => has(&|w| matches!(w, Worker::OutboxRelay { .. })),
-            H::SingleRelayInstance => has(&|w| {
-                matches!(
-                    w,
-                    Worker::OutboxRelay { .. }
-                        | Worker::HistoryRelay { .. }
-                        | Worker::JournalRelay { .. }
-                        | Worker::Resolver { .. }
-                )
-            }),
             H::RelayLosesOnlyInOutage => has(&|w| {
                 matches!(
                     w,
@@ -333,7 +507,6 @@ impl Hypothesis {
             H::BrokerKeepsAccepted => &[Inv04, Inv10, Liv03, Liv04],
             H::ReleaseExactlyOnce => &[Inv04, Inv10, Liv04],
             H::RelayMarksOnlySentRows => &[Inv03, Inv09, Liv01, Liv03, Liv04],
-            H::SingleRelayInstance => &[Inv03, Inv04, Inv09, Inv10, Liv01, Liv03, Liv04],
             H::RelayLosesOnlyInOutage => &[Inv03, Liv01, Liv03, Liv04],
             H::WorkersKeepNoVolatileState => &[Inv03, Inv06, Liv01, Liv02, Liv03, Liv05],
             // A checkpoint recorded apart from the effect can apply the effect twice
@@ -342,10 +515,29 @@ impl Hypothesis {
             H::ResolverReadsConsistently => &[Inv01, Inv03, Inv07, Liv01, Liv05],
             H::ExpiryReadsCurrentState => &[Inv03, Inv06, Liv01, Liv02],
             H::ConsumerDedupKept => &[Inv04, Inv10, Liv04],
-            H::SingleConsumer => &[Inv04, Inv10, Liv03, Liv04],
             H::ConsumerRedeliversFailures => &[Liv03],
             H::FifoPerKeyConsumer => &[Inv10, Liv04],
             H::FairProgress => &[Liv01, Liv02, Liv03, Liv04, Liv05],
+            H::SingleInstance(c) => match c {
+                // A duplicate request run in parallel: both pass the check, both commit
+                // or append, the client sees two answers.
+                Component::Handler => &[Inv08, Inv10, Inv11, Inv12, Inv13],
+                // Two instances send the same row twice, or out of order, or race the
+                // record of what was sent.
+                Component::OutboxRelay | Component::HistoryRelay | Component::JournalRelay => {
+                    &[Inv03, Inv04, Inv09, Inv10, Liv01, Liv03, Liv04]
+                }
+                Component::Resolver => &[Inv01, Inv03, Inv04, Inv07, Liv01, Liv05],
+                // Two instances apply the same record twice unless the checkpoint fences
+                // them; one that resumes from a stale position can skip or stall.
+                Component::Projector | Component::JournalProjector => &[Inv06, Inv13, Liv02],
+                // Deletion by two instances: one can act on a state the other changed.
+                Component::OutboxCleanup
+                | Component::LogExpiry
+                | Component::HistoryExpiry
+                | Component::JournalExpiry => &[Inv03, Inv06, Liv01, Liv02],
+                Component::Consumer => &[Inv04, Inv10, Liv03, Liv04],
+            },
         }
     }
 }
