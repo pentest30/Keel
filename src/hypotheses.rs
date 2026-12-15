@@ -88,7 +88,7 @@ impl Component {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Component::Handler => "request handler",
             Component::OutboxRelay => "outbox relay",
@@ -168,6 +168,9 @@ pub enum Hypothesis {
     ResolverReadsConsistently,
     /// An expiry worker that waits for a condition reads the record's current state.
     ExpiryReadsCurrentState,
+    /// In a pass that processes a batch of records, the failure of one record does not
+    /// stop the processing of the others.
+    BatchItemsIsolated,
     // Consumer.
     /// Consumer dedup records outlast every possible redelivery.
     ConsumerDedupKept,
@@ -212,7 +215,7 @@ impl<'de> Deserialize<'de> for Hypothesis {
 use Hypothesis as H;
 
 impl Hypothesis {
-    pub const ALL: [Hypothesis; 31] = [
+    pub const ALL: [Hypothesis; 32] = [
         H::CommitReplayIsNoop,
         H::CommitOutcomeKnown,
         H::CommitErrorsPropagate,
@@ -228,6 +231,7 @@ impl Hypothesis {
         H::ProjectorCheckpointAtomic,
         H::ResolverReadsConsistently,
         H::ExpiryReadsCurrentState,
+        H::BatchItemsIsolated,
         H::ConsumerDedupKept,
         H::ConsumerRedeliversFailures,
         H::FifoPerKeyConsumer,
@@ -265,6 +269,7 @@ impl Hypothesis {
             H::ProjectorCheckpointAtomic => "projector_checkpoint_atomic",
             H::ResolverReadsConsistently => "resolver_reads_consistently",
             H::ExpiryReadsCurrentState => "expiry_reads_current_state",
+            H::BatchItemsIsolated => "batch_items_isolated",
             H::ConsumerDedupKept => "consumer_dedup_kept",
             H::ConsumerRedeliversFailures => "consumer_redelivers_failures",
             H::FifoPerKeyConsumer => "fifo_per_key_consumer",
@@ -349,6 +354,9 @@ impl Hypothesis {
             H::ExpiryReadsCurrentState => {
                 "An expiry worker that waits for a condition (sent, projected, published) reads the record's current state: no race with the worker that sets it."
             }
+            H::BatchItemsIsolated => {
+                "In a pass that processes a batch of records (design.batched), the failure of one record does not stop the processing of the others: the record is set aside, and the pass goes on."
+            }
             H::ConsumerDedupKept => {
                 "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
             }
@@ -359,7 +367,7 @@ impl Hypothesis {
                 "A consumer reads one aggregate's copies in log order and redelivers an unacknowledged copy before the next one."
             }
             H::FairProgress => {
-                "Every progress step that stays enabled eventually runs and succeeds: no pass stops for good at a failing record, nothing waits forever behind other work."
+                "Every progress step that stays enabled eventually runs and succeeds: nothing waits forever behind other work. (A batched pass that stops at a failing record is batch_items_isolated.)"
             }
         };
         text.into()
@@ -377,6 +385,7 @@ impl Hypothesis {
                 | H::AppendDedupUnbounded
                 | H::RelayMarksOnlySentRows
                 | H::RelayLosesOnlyInOutage
+                | H::BatchItemsIsolated
                 | H::ConsumerDedupKept
                 | H::ConsumerRedeliversFailures
         )
@@ -405,6 +414,9 @@ impl Hypothesis {
             }
             H::RelayLosesOnlyInOutage => {
                 "a relay that gives up, or does not await confirmation, may lose a row without a broker outage"
+            }
+            H::BatchItemsIsolated => {
+                "a record that fails at every pass may enter the batch of a batched component: its pass stops there, and no record of the batch advances"
             }
             H::ConsumerDedupKept => {
                 "a consumer dedup record may expire while copies of its event can still arrive"
@@ -488,6 +500,7 @@ impl Hypothesis {
                         | Worker::JournalExpiry { require_done: true }
                 )
             }),
+            H::BatchItemsIsolated => d.batched.iter().any(|c| c.in_design(d)),
             H::ConsumerDedupKept => d.dedup == crate::protocol::Dedup::Atomic,
             H::FifoPerKeyConsumer => p.requirements.tracks_order() && publishes,
             H::FairProgress => true,
@@ -514,6 +527,10 @@ impl Hypothesis {
             H::ProjectorCheckpointAtomic => &[Inv06, Inv13, Liv02],
             H::ResolverReadsConsistently => &[Inv01, Inv03, Inv07, Liv01, Liv05],
             H::ExpiryReadsCurrentState => &[Inv03, Inv06, Liv01, Liv02],
+            // A stopped pass delays forever what its component makes happen: publication
+            // (relays, resolver), materialization (projectors), resolution (resolver),
+            // the consumer's effect.
+            H::BatchItemsIsolated => &[Liv01, Liv02, Liv03, Liv04, Liv05],
             H::ConsumerDedupKept => &[Inv04, Inv10, Liv04],
             H::ConsumerRedeliversFailures => &[Liv03],
             H::FifoPerKeyConsumer => &[Inv10, Liv04],

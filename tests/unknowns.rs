@@ -60,6 +60,7 @@ fn job_runner(dedup: Dedup) -> Protocol {
         }],
         dedup,
         acks_failures: false,
+        batched: Vec::new(),
         outside_model: Vec::new(),
         description: String::new(),
         evidence: Default::default(),

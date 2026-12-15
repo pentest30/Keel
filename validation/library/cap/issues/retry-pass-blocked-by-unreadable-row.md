@@ -1,27 +1,13 @@
-<!-- DRAFT, not published. To be reviewed before anything is posted on dotnetcore/CAP. -->
-
 # [Bug] One unreadable row in cap.published stops the retry of every message
 
 ## Summary
 
-A single row of `cap.published` whose `Content` the serializer cannot read stops the retry of
-every published message, for as long as that row stays. The retry pass fails at each run with
-the warning `Get messages from storage failed. Retrying...`, and no message waiting for a retry
-is sent again: neither those whose first send failed, nor those whose process stopped between
-the commit and the send. `FailedThresholdCallback` never fires, because no retry happens. First
-sends are not affected, so the application looks healthy.
+One row of `cap.published` whose `Content` the serializer cannot read stops the retry of every published message, for as long as that row stays.
 
-## Version
+## Steps to Reproduce
 
-- CAP 10.1.0 (NuGet), and `master` at 601a52ac251dc971391b0c0da68b5897226563a5 built from source
-- DotNetCore.CAP.PostgreSql 10.1.0, DotNetCore.CAP.RabbitMQ 10.1.0
-- PostgreSQL 16, RabbitMQ 4, .NET 10
-
-## Minimal reproduction
-
-PostgreSQL and RabbitMQ, default options except `FailedRetryInterval = 1` and
-`FallbackWindowLookbackSeconds = 2`. These two only make the test fast; with the defaults the
-same happens, one pass a minute.
+PostgreSQL and RabbitMQ, with the configuration below. The shortened intervals only make the
+test fast; with the defaults the same happens, one pass a minute.
 
 1. Start a CAP host, publish one message and let it succeed. Copy its `Content`, which is a
    valid content.
@@ -36,22 +22,64 @@ same happens, one pass a minute.
 3. Wait 15 seconds, about 15 retry passes.
 4. Delete row 9002.
 
-## Expected
+## Expected Behavior
 
 The unreadable row is set aside: it is logged with its `Id`, marked so that it is not fetched
 again (for example `Failed` with `Retries = FailedRetryCount`, its `Content` kept for
 inspection), and the pass goes on with the other rows. Row 9001 is retried and published.
 
-## Observed
+## Actual Behavior
 
-During the 15 seconds:
-- row 9001 is never sent and its `Retries` stays at 1;
-- each pass logs `Get messages from storage failed. Retrying... [JsonException: Expected depth
-  to be zero at the end of the JSON payload…]`.
+During the 15 seconds, row 9001 is never sent and its `Retries` stays at 1. Each pass logs the
+warning below. After row 9002 is deleted, row 9001 is published within a second.
 
-After row 9002 is deleted, row 9001 is published within a second.
+While the unreadable row stays, no message waiting for a retry is sent again: neither those
+whose first send failed, nor those whose process stopped between the commit and the send.
+`FailedThresholdCallback` never fires, because no retry happens. First sends are not affected,
+so the application looks healthy.
 
-## A realistic scenario
+## Log Output
+
+warn: DotNetCore.CAP.Processor.MessageNeedToRetryProcessor[1]
+      Get messages from storage failed. Retrying...
+      System.Text.Json.JsonException: Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed. Path: $.Headers.cap-msg-id | LineNumber: 0 | BytePositionInLine: 25.
+
+## CAP Configuration
+
+services.AddCap(x =>
+{
+    x.UsePostgreSql("<connection string>");
+    x.UseRabbitMQ(o =>
+    {
+        o.HostName = "localhost";
+        o.ExchangeName = "<exchange>";
+        o.ConnectionFactoryOptions = f =>
+        {
+            f.RequestedConnectionTimeout = TimeSpan.FromSeconds(3);
+            f.HandshakeContinuationTimeout = TimeSpan.FromSeconds(3);
+            f.ContinuationTimeout = TimeSpan.FromSeconds(3);
+        };
+    });
+    x.FailedRetryInterval = 1;           // default 60
+    x.FallbackWindowLookbackSeconds = 2; // default 240
+    x.CollectorCleaningInterval = 1;     // default 300
+});
+
+## Transport Used
+
+RabbitMQ
+
+## Storage Provider
+
+PostgreSQL
+
+## Environment
+
+Windows 11 / .NET 10 / CAP 10.1.0 (NuGet), and master at 601a52ac251dc971391b0c0da68b5897226563a5 built from source; PostgreSQL 16, RabbitMQ 4
+
+## Additional Context
+
+### A realistic scenario
 
 A rolling rollback across a change of `ISerializer`, the documented extension point
 (`docs/content/user-guide/en/cap/serialization.md`):
@@ -67,7 +95,7 @@ A rolling rollback across a change of `ISerializer`, the documented extension po
 
 Reproduced on 10.1.0 and on `master` (601a52ac).
 
-## Where it happens
+### Where it happens
 
 The retry pass reads up to 200 rows in one query and deserializes each one inside the read
 loop. One exception ends the whole read:
@@ -88,17 +116,20 @@ The other storages have the same structure (read in the code, not run):
   then `Select(...).ToList()` deserializes each document (line 271); one exception fails the
   whole list.
 
-Messages waiting on the consumer side are affected the same way. `GetReceivedMessagesOfNeedRetry`
-calls the same `GetMessagesOfNeedRetryAsync` in PostgreSQL, MySQL and SQL Server, and has its own
-copy of the loop in MongoDB (`IDataStorage.MongoDB.cs:277-296`, Deserialize at line 292).
-`IProcessor.NeedRetry.cs:97` reads it through the same `GetSafelyAsync`.
+Messages waiting on the consumer side are affected the same way (read in the code, not run).
+`GetReceivedMessagesOfNeedRetry` calls the same `GetMessagesOfNeedRetryAsync` in PostgreSQL,
+MySQL and SQL Server, and has its own copy of the loop in MongoDB
+(`IDataStorage.MongoDB.cs:277-296`, Deserialize at line 292). `IProcessor.NeedRetry.cs:97`
+reads it through the same `GetSafelyAsync`.
 
-## Possible fix
+### Possible fix
 
 Catch the deserialization error per row, inside the read loop. For PostgreSQL,
-`IDataStorage.PostgreSql.cs:367-376` would become:
+`IDataStorage.PostgreSql.cs:366-376` would become:
 
 ```csharp
+var messages = new List<MediumMessage>();
+var unreadable = new List<(string Id, Exception Error)>();
 while (await reader.ReadAsync().ConfigureAwait(false))
 {
     var dbId = reader.GetInt64(0).ToString();
@@ -132,3 +163,5 @@ with an `UPDATE` on its `Id` that leaves `Content` as it is. Two details:
   `message.Origin` (`IDataStorage.PostgreSql.cs:309-318`).
 
 The same change applies to the MySQL, SQL Server and MongoDB storages.
+
+I can open a PR with this change if that helps.

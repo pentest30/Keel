@@ -732,6 +732,7 @@ pub fn enumerate(p: &Problem, authorities: &[Authority], respect_problem: bool) 
                         workers: workers.clone(),
                         dedup,
                         acks_failures: false,
+                        batched: Vec::new(),
                         outside_model: Vec::new(),
                         description:
                             "Composed by bounded enumeration over the primitive vocabulary.".into(),

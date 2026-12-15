@@ -106,18 +106,18 @@
         "note": "CAP is documented for several instances sharing one database"
       }
     ],
-    "fair_progress": [
+    "batch_items_isolated": [
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
-        "line": 348,
+        "line": 367,
         "end_line": 376,
         "quote": "Origin = _serializer.Deserialize(reader.GetString(1))!,",
-        "note": "the retry pass reads up to 200 waiting rows in one query and deserializes each inside the read loop: one row that does not deserialize fails the whole read"
+        "note": "the retry pass deserializes each row inside the read loop: one row that does not deserialize ends the read of the whole batch"
       },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessor.NeedRetry.cs",
         "line": 110,
-        "end_line": 121,
+        "end_line": 122,
         "quote": "return Enumerable.Empty<T>();",
         "note": "a failed read is logged as a warning and the pass retries nothing; the next pass reads the same rows and fails the same way"
       },
@@ -136,5 +136,59 @@
         "note": "bench test serializer-rollback: the unreadable row comes from a rollback across a change of ISerializer (a documented extension point). Both tests also reproduce on CAP built from master, which is 601a52ac (master-results.txt)"
       }
     ]
-  }
+  },
+  "exceptions": [
+    {
+      "property": "LIV-01",
+      "behavior": "relay_gives_up",
+      "description": "CAP stops retrying a message after FailedRetryCount attempts (50 by default); FailedThresholdCallback is the hook for it",
+      "sources": [
+        {
+          "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/cap/configuration.md",
+          "line": 166,
+          "end_line": 170,
+          "quote": "Maximum number of retries. When this count is reached, retries will stop.",
+          "note": "FailedRetryCount, default 50"
+        },
+        {
+          "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/cap/messaging.md",
+          "line": 155,
+          "end_line": 159,
+          "quote": "When the total number of retries reaches 50, CAP stops retrying.",
+          "note": "send retry, as documented"
+        }
+      ]
+    },
+    {
+      "property": "LIV-01",
+      "behavior": "expiry_before_done",
+      "description": "the collector deletes a Failed row FailedMessageExpiredAfter seconds (15 days by default) after it was added, sent or not",
+      "sources": [
+        {
+          "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/cap/configuration.md",
+          "line": 192,
+          "end_line": 196,
+          "quote": "When a message fails to send or consume, it will be removed from the database after `FailedMessageExpiredAfter` seconds.",
+          "note": "FailedMessageExpiredAfter, default 15 days"
+        }
+      ]
+    },
+    {
+      "property": "LIV-01",
+      "behavior": "relay_unconfirmed",
+      "description": "PublishConfirms is false by default: CAP requests no confirmation, so a message the broker refuses is lost and the row marked Succeeded, which is AMQP's behavior without publisher confirms",
+      "sources": [
+        {
+          "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/transport/rabbitmq.md",
+          "line": 55,
+          "quote": "PublishConfirms | Enable [publish confirms](https://www.rabbitmq.com/confirms.html#publisher-confirms) | bool | false",
+          "note": "the default is no confirmation"
+        },
+        {
+          "source": "https://www.rabbitmq.com/confirms.html#publisher-confirms",
+          "note": "RabbitMQ publisher confirms, linked from CAP's PublishConfirms option (rabbitmq.md:55): without them, the publisher is not told whether the broker accepted or refused a message"
+        }
+      ]
+    }
+  ]
 }

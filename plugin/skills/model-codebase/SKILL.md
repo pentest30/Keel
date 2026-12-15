@@ -55,6 +55,14 @@ repository being modeled. Do not commit them unless asked.
    instead. `keel_verify`'s verdict counts only cited sources: a property that rests on a
    hypothesis without one is CONDITIONAL, and one that rests on a contradicted hypothesis
    is REJECTED.
+   When the library documents a loss on purpose (it gives up after N retries, deletes
+   failed records after a delay, sends without confirmation by default), model the
+   behavior as the code has it, and declare it in the problem's `exceptions` for the
+   property it breaks (`{"property": "LIV-01", "behavior": "relay_gives_up", "sources":
+   [the documentation]}`). Keel then checks that property without the behavior, so a
+   known cause does not hide a new one. Never declare an exception the documentation
+   does not state: one without a source leaves the property CONDITIONAL. Report the
+   exceptions applied with the verdict.
    The worst case applies to the components the code describes, never to actors it does
    not: a producer, a client, a second consumer or an operator that the code and the
    case leave out are not modeled with worst-case behavior. Model only what is described;
@@ -247,9 +255,17 @@ Cases the vocabulary does not express (rule 7):
   INV-07).
 - A relay that gives up on any error, a permanent one included (a poison row): leave
   `assumes.relay_loses_only_in_outage` out; Keel then gives up without an outage.
-- A relay whose pass stops at the first failing row, or behind other work in the same
-  job: leave `assumes.fair_progress` out, so no liveness property is VERIFIED, and report
-  the head-of-line blocking.
+- A component whose pass reads a batch of records and processes it in one go (a retry
+  job that fetches its waiting rows, a consumer that takes a batch of messages): name it
+  in the design's `batched`, citing the read in `design.batched`. Keel then takes the
+  worst case: one record that fails at every pass (unreadable, refused for good) stops the
+  whole pass, and no record of the batch advances. Assert `assumes.batch_items_isolated`
+  only when the code sets a failing record aside and goes on (a `try` per record, inside
+  the loop); cite in `contradicted_by` the loop where one failure ends the batch, and the
+  handler that swallows it.
+- A relay whose pass waits behind other work in the same job: leave
+  `assumes.fair_progress` out, so no liveness property is VERIFIED, and report the
+  head-of-line blocking.
 - Two relay instances that can take the same row (a read without a lock or a conditional
   claim): leave `assumes.single_instance(outbox_relay)` out, cite the unlocked read in
   `contradicted_by` when the code shows several instances, and report the duplicate

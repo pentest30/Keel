@@ -263,6 +263,14 @@ pub struct Problem {
     /// needs one is REJECTED; a contradicted hypothesis cannot be asserted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub contradicted_by: BTreeMap<Hypothesis, Vec<crate::evidence::Evidence>>,
+    /// Documented exceptions: traces a property accepts (`exceptions.rs`). Keel checks the
+    /// property on the system without the behavior each one names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<crate::exceptions::PropertyException>,
+    /// The behaviors the current exploration leaves out: set by `verify` while it checks
+    /// the properties whose exceptions name them, empty otherwise.
+    #[serde(skip)]
+    pub excepted: BTreeSet<crate::exceptions::Behavior>,
 }
 
 impl Problem {
@@ -273,6 +281,11 @@ impl Problem {
     /// The problem asserts hypothesis `h`.
     pub fn assumes(&self, h: Hypothesis) -> bool {
         self.assumes.contains(&h)
+    }
+
+    /// The current exploration leaves behavior `b` out (a documented exception).
+    pub fn excepts(&self, b: crate::exceptions::Behavior) -> bool {
+        self.excepted.contains(&b)
     }
 
     /// Consumer dedup records can expire: declared as a failure, or not excluded.
@@ -357,6 +370,17 @@ impl Problem {
             for (i, e) in items.iter().enumerate() {
                 if e.source.trim().is_empty() {
                     errors.push(format!("contradicted_by: {key}[{i}].source is empty"));
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for (i, x) in self.exceptions.iter().enumerate() {
+            if !seen.insert((x.property.code(), x.behavior)) {
+                errors.push(format!("exceptions[{i}]: {} is listed twice", x.name()));
+            }
+            for (k, e) in x.sources.iter().enumerate() {
+                if e.source.trim().is_empty() {
+                    errors.push(format!("exceptions[{i}].sources[{k}].source is empty"));
                 }
             }
         }

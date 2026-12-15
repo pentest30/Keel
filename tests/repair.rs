@@ -21,6 +21,7 @@ fn design(steps: Vec<Step>, workers: Vec<Worker>, dedup: Dedup) -> Protocol {
         workers,
         dedup,
         acks_failures: false,
+        batched: Vec::new(),
         outside_model: Vec::new(),
         description: String::new(),
         evidence: Default::default(),

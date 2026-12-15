@@ -319,6 +319,12 @@ pub struct Protocol {
     /// what it loses and never synthesizes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub acks_failures: bool,
+    /// The components whose pass reads a batch of records and processes it in one go
+    /// (a relay that fetches its pending rows, a consumer that takes a batch of messages).
+    /// Without `assumes.batch_items_isolated`, one record that fails at every pass stops
+    /// the whole pass, so no record of the batch advances.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batched: Vec<crate::hypotheses::Component>,
     /// Mechanisms of the system that no primitive expresses. Keel never approximates
     /// them: the properties they can affect are UNKNOWN unless a counterexample rejects
     /// them.
@@ -355,6 +361,21 @@ impl Protocol {
                 return Err(format!(
                     "protocol {}: a fenced resolver never waits (wait requires fence = false)",
                     self.id
+                ));
+            }
+        }
+        for c in &self.batched {
+            if *c == crate::hypotheses::Component::Handler {
+                return Err(format!(
+                    "protocol {}: batched names the request handler, which runs one operation; name a worker or the consumer",
+                    self.id
+                ));
+            }
+            if !c.in_design(self) {
+                return Err(format!(
+                    "protocol {}: batched names {}, which the design does not have",
+                    self.id,
+                    c.key()
                 ));
             }
         }

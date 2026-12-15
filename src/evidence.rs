@@ -85,6 +85,9 @@ pub fn design_facts(p: &Protocol) -> Vec<String> {
     }
     out.push("design.dedup".into());
     out.push("design.acks_failures".into());
+    if !p.batched.is_empty() {
+        out.push("design.batched".into());
+    }
     out.extend((0..p.outside_model.len()).map(|i| format!("design.outside_model[{i}]")));
     out
 }

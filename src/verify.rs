@@ -1,6 +1,7 @@
 //! Verification of one candidate protocol against a problem (FR-05), with
 //! admissibility checks on authority and capabilities.
 
+use crate::exceptions::Behavior;
 use crate::explore::{Fnv, Graph, TraceStep, explore, explore_scoped, explore_until};
 use crate::hypotheses::Hypothesis;
 use crate::liveness::find_fair_lasso;
@@ -8,6 +9,7 @@ use crate::model::{State, op_name};
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::spec::{Capability, Problem, Tri};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -376,6 +378,10 @@ pub struct PropertyResult {
     /// turns off (`failures.<name>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
+    /// The documented exceptions applied to the property (`exceptions.rs`): the
+    /// behaviors it was checked without, such as `relay_gives_up`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -495,6 +501,47 @@ fn stock_part_count(p: &Problem, proto: &Protocol) -> usize {
 }
 
 pub fn verify(p: &Problem, proto: &Protocol) -> CandidateReport {
+    // Properties with documented exceptions are checked again, each set of behaviors on
+    // its own exploration without them; the others keep the first exploration's result.
+    let mut sets: BTreeMap<BTreeSet<Behavior>, Vec<PropId>> = BTreeMap::new();
+    for id in properties_for(p) {
+        let set: BTreeSet<Behavior> = crate::exceptions::applied(p, proto, id)
+            .iter()
+            .map(|x| x.behavior)
+            .collect();
+        if !set.is_empty() {
+            sets.entry(set).or_default().push(id);
+        }
+    }
+    let base = verify_as_is(p, proto);
+    if sets.is_empty() {
+        return base;
+    }
+    let mut properties = base.properties;
+    let mut exploration = base.exploration;
+    for (set, ids) in sets {
+        let mut q = p.clone();
+        q.excepted = set.clone();
+        let r = verify_as_is(&q, proto);
+        exploration.states += r.exploration.states;
+        exploration.transitions += r.exploration.transitions;
+        exploration.complete &= r.exploration.complete;
+        exploration.stopped_at_violation |= r.exploration.stopped_at_violation;
+        for id in ids {
+            let Some(mut x) = r.properties.iter().find(|x| x.id == id).cloned() else {
+                continue;
+            };
+            x.exceptions = set.iter().map(|b| b.key().to_string()).collect();
+            if let Some(slot) = properties.iter_mut().find(|y| y.id == id) {
+                *slot = x;
+            }
+        }
+    }
+    report(p, proto, properties, exploration)
+}
+
+/// Verification with every behavior of the model, or without those `p.excepted` names.
+fn verify_as_is(p: &Problem, proto: &Protocol) -> CandidateReport {
     if p.domain.stocks().len() > 1 {
         let parts = stock_parts(p, proto, None);
         return combine(p, proto, &parts, parts.len());
@@ -952,6 +999,7 @@ fn result(
         detail,
         counterexample: cx,
         depends_on: Vec::new(),
+        exceptions: Vec::new(),
     }
 }
 
@@ -1021,6 +1069,7 @@ fn honest(p: &Problem, proto: &Protocol, properties: &mut [PropertyResult]) {
             .collect();
         deps.extend(capabilities.iter().cloned());
         deps.extend(off.iter().cloned());
+        deps.extend(r.exceptions.iter().map(|b| format!("exception.{b}")));
         r.depends_on = deps;
     }
 }
