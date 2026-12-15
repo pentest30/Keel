@@ -245,6 +245,12 @@ fn design_value(p: &Protocol, fact: &str) -> String {
         p.acks_failures.to_string()
     } else if fact == "design.workers" {
         "none".into()
+    } else if fact == "design.batched" {
+        p.batched
+            .iter()
+            .map(|c| c.key())
+            .collect::<Vec<_>>()
+            .join(", ")
     } else if let Some(i) = index("design.steps[") {
         p.steps.get(i).map(|s| s.describe()).unwrap_or_default()
     } else if let Some(i) = index("design.workers[") {
@@ -324,14 +330,20 @@ fn is_claim(p: &Problem, fact: &str) -> bool {
     }
 }
 
-/// One line per evidence item: `source:line-end_line — "quote" (note)`.
-pub fn describe(e: &Evidence) -> String {
+/// Where an evidence item points: `source:line-end_line`.
+pub fn cite(e: &Evidence) -> String {
     let mut s = e.source.clone();
     match (e.line, e.end_line) {
         (Some(a), Some(b)) if b > a => s.push_str(&format!(":{a}-{b}")),
         (Some(a), _) => s.push_str(&format!(":{a}")),
         _ => {}
     }
+    s
+}
+
+/// One line per evidence item: `source:line-end_line — "quote" (note)`.
+pub fn describe(e: &Evidence) -> String {
+    let mut s = cite(e);
     if let Some(q) = &e.quote {
         let q = q.split_whitespace().collect::<Vec<_>>().join(" ");
         let q = if q.chars().count() > 100 {

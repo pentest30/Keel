@@ -113,12 +113,107 @@ impl Behavior {
     }
 }
 
+/// The behavior an exception names, as written. Only a behavior that loses work can be
+/// excepted; any other name is kept so that validation can refuse it with its reason
+/// (`refusal`), rather than fail to parse the problem.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum ExceptedBehavior {
+    Loss(Behavior),
+    Other(String),
+}
+
+impl From<String> for ExceptedBehavior {
+    fn from(s: String) -> Self {
+        Behavior::ALL
+            .into_iter()
+            .find(|b| b.key() == s)
+            .map_or(ExceptedBehavior::Other(s), ExceptedBehavior::Loss)
+    }
+}
+
+impl From<ExceptedBehavior> for String {
+    fn from(b: ExceptedBehavior) -> String {
+        b.key().to_string()
+    }
+}
+
+impl From<Behavior> for ExceptedBehavior {
+    fn from(b: Behavior) -> Self {
+        ExceptedBehavior::Loss(b)
+    }
+}
+
+impl ExceptedBehavior {
+    pub fn loss(&self) -> Option<Behavior> {
+        match self {
+            ExceptedBehavior::Loss(b) => Some(*b),
+            ExceptedBehavior::Other(_) => None,
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        match self {
+            ExceptedBehavior::Loss(b) => b.key(),
+            ExceptedBehavior::Other(s) => s,
+        }
+    }
+
+    pub fn statement(&self) -> &str {
+        match self {
+            ExceptedBehavior::Loss(b) => b.statement(),
+            ExceptedBehavior::Other(_) => "not a behavior that loses work",
+        }
+    }
+
+    /// Whether the design has the behavior; never for a name that is not a loss.
+    pub fn in_design(&self, d: &Protocol) -> bool {
+        self.loss().is_some_and(|b| b.in_design(d))
+    }
+
+    /// Why validation refuses the name, or `None` for a behavior that loses work.
+    ///
+    /// An exception accepts traces the system takes on purpose and documents, which lose
+    /// work: Keel then checks the property without them, so a known loss hides no other
+    /// cause. Setting aside a recovery mechanism instead (a retry, a redelivery, a
+    /// deduplication, a relay, a hypothesis that excludes a failure) would remove the
+    /// traces where it repairs or fails to repair, and hide what it leaves undone: that is
+    /// no longer accepting a documented loss, it is changing the system.
+    pub fn refusal(&self) -> Option<String> {
+        let ExceptedBehavior::Other(name) = self else {
+            return None;
+        };
+        let losses = Behavior::ALL
+            .iter()
+            .map(|b| b.key())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let what = if crate::hypotheses::Hypothesis::ALL
+            .iter()
+            .any(|h| h.key() == *name || h.key().starts_with(&format!("{name}(")))
+        {
+            format!(
+                "'{name}' is a hypothesis, not a behavior that loses work: assert it in assumes (with its source) or cite what contradicts it in contradicted_by"
+            )
+        } else if Component::ALL.iter().any(|c| c.key() == name) {
+            format!(
+                "'{name}' is a component, a mechanism that does the work or recovers it, not a behavior that loses work"
+            )
+        } else {
+            format!("'{name}' is not a behavior that loses work")
+        };
+        Some(format!(
+            "{what}. An exception accepts only a documented loss ({losses}); setting aside a recovery mechanism (a retry, a redelivery, a deduplication, a relay) would hide the traces it leaves undone"
+        ))
+    }
+}
+
 /// Traces a property accepts, with what documents them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PropertyException {
     pub property: PropId,
-    pub behavior: Behavior,
+    pub behavior: ExceptedBehavior,
     /// What the system does, in the words of its documentation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -132,6 +227,23 @@ impl PropertyException {
     /// Its name in reports, such as `LIV-01 except relay_gives_up`.
     pub fn name(&self) -> String {
         format!("{} except {}", self.property.code(), self.behavior.key())
+    }
+}
+
+/// How a counterexample found without the behavior names it: the situation lasts until it
+/// happens, as the exception describes it, with its first source.
+pub fn until(x: &PropertyException) -> String {
+    let what = x
+        .description
+        .clone()
+        .unwrap_or_else(|| x.behavior.statement().to_string());
+    match x.sources.first() {
+        Some(e) => format!(
+            "{}: {what} ({})",
+            x.behavior.key(),
+            crate::evidence::cite(e)
+        ),
+        None => format!("{}: {what} (no source)", x.behavior.key()),
     }
 }
 

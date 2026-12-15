@@ -34,7 +34,7 @@ fn doc() -> Vec<Evidence> {
 fn except(p: &mut Problem, id: PropId, behavior: Behavior, sources: Vec<Evidence>) {
     p.exceptions.push(PropertyException {
         property: id,
-        behavior,
+        behavior: behavior.into(),
         description: None,
         sources,
     });
@@ -167,7 +167,36 @@ fn exceptions_round_trip_and_are_validated() {
         errors.iter().any(|e| e.contains("listed twice")),
         "{errors:?}"
     );
+}
 
-    let bad = serde_json::json!({"property": "LIV-01", "behavior": "relay_forgets"});
-    assert!(serde_json::from_value::<PropertyException>(bad).is_err());
+/// Only a behavior that loses work can be excepted. A recovery mechanism (a hypothesis, a
+/// component, any other name) parses, and validation refuses it with the reason.
+#[test]
+fn an_exception_on_a_recovery_mechanism_is_refused() {
+    for (name, why) in [
+        ("consumer_redelivers_failures", "is a hypothesis"),
+        ("single_instance", "is a hypothesis"),
+        ("outbox_relay", "is a component"),
+        ("relay_retries", "is not a behavior that loses work"),
+    ] {
+        let mut p = db_first_problem();
+        let x: PropertyException = serde_json::from_value(serde_json::json!({
+            "property": "LIV-01",
+            "behavior": name,
+            "sources": [{"source": "docs/retries.md"}]
+        }))
+        .unwrap();
+        assert_eq!(x.behavior.loss(), None);
+        p.exceptions.push(x);
+        let errors = p.validate().unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains(why) && e.contains("recovery mechanism")),
+            "{name}: {errors:?}"
+        );
+        // Never applied, whatever the design.
+        let r = verify(&p, &giving_up());
+        assert!(r.properties.iter().all(|x| x.exceptions.is_empty()));
+    }
 }

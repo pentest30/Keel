@@ -1051,12 +1051,23 @@ fn render_trace(out: &mut String, cx: Option<&Counterexample>) {
                 let _ = writeln!(out, "      - {}", s.action);
             }
         }
-        Some(Counterexample::Liveness { prefix, cycle, .. }) => {
+        Some(Counterexample::Liveness {
+            prefix,
+            cycle,
+            until,
+            ..
+        }) => {
             for s in prefix.iter().skip(1) {
                 let _ = writeln!(out, "      - {}", s.action);
             }
             for s in cycle {
                 let _ = writeln!(out, "      ↻ {}", s.action);
+            }
+            for u in until {
+                let _ = writeln!(
+                    out,
+                    "      … in the real system, only until an excepted behavior ends it: {u}"
+                );
             }
         }
         None => {}

@@ -1,0 +1,162 @@
+{
+  "schema": "keel.problem/0.1",
+  "name": "MassTransit v8.5.13 bus outbox: EF Core with PostgreSQL, RabbitMQ transport, default options",
+  "allowed_authorities": [
+    "database"
+  ],
+  "capabilities": {
+    "atomic_local_transaction": "yes"
+  },
+  "requirements": {
+    "db_first_visibility": true,
+    "at_most_once_effect": false,
+    "eventual_publication": true,
+    "eventual_materialization": true,
+    "eventual_consumer_effect": false
+  },
+  "domain": {
+    "stock": 2,
+    "quantities": [
+      1,
+      1
+    ]
+  },
+  "failures": {
+    "max_crashes": 1,
+    "client_retries": false,
+    "lost_acks": true,
+    "db_rollback": true,
+    "broker_unavailable": true
+  },
+  "limits": {
+    "max_states": 500000,
+    "max_steps": 1
+  },
+  "assumes": [
+    "commit_errors_propagate",
+    "relay_marks_only_sent_rows",
+    "workers_keep_no_volatile_state",
+    "single_instance(outbox_relay)"
+  ],
+  "evidence": {
+    "capability.atomic_local_transaction": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 73,
+        "end_line": 81,
+        "note": "the OutboxState and OutboxMessage rows are added to the caller's DbContext, which SaveChanges writes in one transaction"
+      }
+    ],
+    "assumes.commit_errors_propagate": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 59,
+        "end_line": 81,
+        "quote": "return _outboxMessageSet.AddSend(context, SystemTextJsonMessageSerializer.Instance, outboxId: _outboxId);",
+        "note": "Send and Publish only add entities to the caller's DbContext and return the task: an error is the caller's, before any write; the rows are written by the caller's own SaveChanges"
+      },
+      {
+        "source": "https://learn.microsoft.com/en-us/ef/core/saving/transactions",
+        "note": "EF Core: 'By default, if the database provider supports transactions, all changes in a single call to SaveChanges are applied in a transaction. If any of the changes fail, then the transaction is rolled back and none of the changes are applied to the database.'"
+      }
+    ],
+    "assumes.relay_marks_only_sent_rows": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 281,
+        "end_line": 318,
+        "quote": "outboxState.LastSequenceNumber = sentSequenceNumber;",
+        "note": "a message is removed only after its Send returned (publisher-confirmed), and the outbox's position is the last message sent; a fault breaks out of the loop before the message is removed"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 64,
+        "end_line": 77,
+        "quote": "_outboxId = NewId.NextGuid();",
+        "note": "after a commit, the next message goes to a new outbox: the messages of one outbox are written by one SaveChanges, so none commits behind the position the relay recorded"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 320,
+        "end_line": 330,
+        "quote": "outboxState.Delivered = DateTime.UtcNow;",
+        "note": "the outbox is marked delivered only when every message read was gone through; the one exception, a message without DestinationAddress (lines 246-250), is skipped with a warning, and the send path always sets that address"
+      },
+      {
+        "source": "validation/library/masstransit/bench/Program.cs",
+        "line": 109,
+        "end_line": 152,
+        "quote": "CONFIRMED: nothing is lost; the messages sent before the kill are sent again (at least once).",
+        "note": "bench test kill-mid-delivery (results.txt)"
+      }
+    ],
+    "assumes.workers_keep_no_volatile_state": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 117,
+        "end_line": 149,
+        "quote": "await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);",
+        "note": "the delivery's progress (removed messages, LastSequenceNumber) is written in the lock transaction, committed after the sends; a crash rolls it back and the next pass sends the outbox again from its recorded position"
+      },
+      {
+        "source": "validation/library/masstransit/bench/Program.cs",
+        "line": 109,
+        "end_line": 152,
+        "quote": "after the kill: 3 in the queue, 5 still in the outbox; after a restart: 8 delivered, 5 distinct",
+        "note": "bench test kill-mid-delivery: a process killed after the broker confirmed 3 of 5 messages loses nothing; the 3 are sent again (at least once, as documented)"
+      }
+    ],
+    "assumes.single_instance(outbox_relay)": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
+        "line": 29,
+        "end_line": 29,
+        "quote": "SELECT *, xmin FROM {0} ORDER BY \"\"{1}\"\" LIMIT 1 FOR UPDATE SKIP LOCKED",
+        "note": "each pass locks one OutboxState row and holds the lock for the whole delivery (BusOutboxDeliveryService.cs:117-149): two instances never deliver the same outbox at the same time"
+      },
+      {
+        "source": "https://masstransit.massient.com/concepts/outbox",
+        "note": "'The OutboxState table is also used to lock messages so that multiple instances of the delivery service can coexist without a conflict.'"
+      },
+      {
+        "source": "validation/library/masstransit/bench/Program.cs",
+        "line": 169,
+        "end_line": 197,
+        "quote": "CONFIRMED: both instances delivered, no message twice.",
+        "note": "bench test two-instances: two delivery services drain 40 outboxes together, 42 and 38 messages, none twice"
+      }
+    ]
+  },
+  "contradicted_by": {
+    "batch_items_isolated": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
+        "line": 29,
+        "end_line": 29,
+        "quote": "SELECT *, xmin FROM {0} ORDER BY \"\"{1}\"\" LIMIT 1 FOR UPDATE SKIP LOCKED",
+        "note": "each pass starts from the oldest outbox"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 296,
+        "end_line": 302,
+        "quote": "break;",
+        "note": "a send fault ends the outbox's delivery; the pass stops (lines 171-186: executeResult <= 0 ends the pass) and the next pass locks the same oldest outbox"
+      },
+      {
+        "source": "validation/library/masstransit/bench/Program.cs",
+        "line": 241,
+        "end_line": 273,
+        "quote": "REPRODUCED: one outbox whose message the broker always refuses stops the delivery of every later outbox.",
+        "note": "bench test oversized-message: a 17 MiB message (RabbitMQ 4's max_message_size is 16 MiB) blocks 3 later outboxes to another queue for as long as it stays; deleted by hand, the 3 are delivered within 1 s"
+      },
+      {
+        "source": "validation/library/masstransit/bench/Program.cs",
+        "line": 278,
+        "end_line": 311,
+        "quote": "the outbox behind it, to another queue, waits until the queue has room",
+        "note": "bench test full-queue: while one queue refuses publishes (x-overflow: reject-publish), an outbox to another queue waits"
+      }
+    ]
+  }
+}

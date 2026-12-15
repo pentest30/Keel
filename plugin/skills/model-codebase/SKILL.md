@@ -61,8 +61,10 @@ repository being modeled. Do not commit them unless asked.
    property it breaks (`{"property": "LIV-01", "behavior": "relay_gives_up", "sources":
    [the documentation]}`). Keel then checks that property without the behavior, so a
    known cause does not hide a new one. Never declare an exception the documentation
-   does not state: one without a source leaves the property CONDITIONAL. Report the
-   exceptions applied with the verdict.
+   does not state: one without a source leaves the property CONDITIONAL. Only a loss can
+   be excepted, never a recovery mechanism (a retry, a redelivery, a deduplication):
+   Keel refuses it. Report the exceptions applied with the verdict, and for a liveness
+   counterexample the `until` line: what ends the situation in the real system.
    The worst case applies to the components the code describes, never to actors it does
    not: a producer, a client, a second consumer or an operator that the code and the
    case leave out are not modeled with worst-case behavior. Model only what is described;

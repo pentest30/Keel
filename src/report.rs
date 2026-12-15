@@ -143,6 +143,7 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
                     prefix,
                     cycle,
                     stutters,
+                    until,
                 }) => {
                     let _ = writeln!(
                         out,
@@ -158,6 +159,12 @@ pub fn render_candidate(c: &CandidateReport, opt: &TextOptions) -> String {
                     } else {
                         let _ = writeln!(out, "    … then repeats forever:");
                         write_trace(&mut out, cycle, "      ↻ ");
+                    }
+                    for u in until {
+                        let _ = writeln!(
+                            out,
+                            "    … in the real system, only until an excepted behavior ends it: {u}"
+                        );
                     }
                 }
                 None => {}

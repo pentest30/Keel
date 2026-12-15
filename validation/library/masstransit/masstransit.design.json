@@ -1,0 +1,107 @@
+{
+  "id": "masstransit-8.5.13-bus-outbox",
+  "name": "MassTransit v8.5.13 bus outbox (EF Core, PostgreSQL, RabbitMQ)",
+  "description": "Publish through the scoped IPublishEndpoint of the bus outbox: the message is added to the caller's DbContext and written by its SaveChanges; BusOutboxDeliveryService locks the oldest OutboxState row, sends its messages in sequence order with publisher confirms, and removes each sent message in the same transaction. Default options.",
+  "authority": "database",
+  "steps": [
+    {
+      "primitive": "db_commit",
+      "check": false,
+      "effect": true,
+      "outbox": true,
+      "history": false
+    }
+  ],
+  "workers": [
+    {
+      "worker": "outbox_relay",
+      "ordered": false
+    }
+  ],
+  "batched": [
+    "outbox_relay"
+  ],
+  "dedup": "none",
+  "evidence": {
+    "design.authority": [
+      {
+        "source": "https://masstransit.massient.com/concepts/outbox",
+        "note": "'Once the changes are saved in the DbContext (typically by the application calling SaveChangesAsync), the messages will be written to the database as part of the transaction and will be available to the delivery service.' The decision is the caller's SaveChanges"
+      }
+    ],
+    "design.steps[0]": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 59,
+        "end_line": 81,
+        "quote": "return _outboxMessageSet.AddSend(context, SystemTextJsonMessageSerializer.Instance, outboxId: _outboxId);",
+        "note": "publish adds an OutboxState (once per scope and commit) and an OutboxMessage to the caller's DbContext; nothing is sent before SaveChanges, and MassTransit refuses nothing (check false)"
+      }
+    ],
+    "design.workers[0]": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
+        "line": 29,
+        "end_line": 29,
+        "quote": "SELECT *, xmin FROM {0} ORDER BY \"\"{1}\"\" LIMIT 1 FOR UPDATE SKIP LOCKED",
+        "note": "each pass locks the oldest OutboxState row (ordered by Created) not locked by another instance"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 117,
+        "end_line": 149,
+        "quote": "await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);",
+        "note": "lock, send and record happen in one database transaction"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 253,
+        "end_line": 304,
+        "quote": "dbContext.Remove((object)message);",
+        "note": "each message is removed only after endpoint.Send returned; the transaction commits after the sends, so a crash in between sends it again (at least once)"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Transports/MassTransit.RabbitMqTransport/RabbitMqTransport/Configuration/ConfigurationHostSettings.cs",
+        "line": 28,
+        "end_line": 28,
+        "quote": "PublisherConfirmation = true;",
+        "note": "publisher confirms by default; RabbitMqMessageSendContext.cs:19 sets AwaitAck = true, and RabbitMqChannelContext.cs:56-63 turns a nack or a return into an exception, so a refused message is not removed (unconfirmed false)"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 72,
+        "end_line": 98,
+        "quote": "_logger.LogError(exception, \"ProcessMessageBatch faulted\");",
+        "note": "the delivery loop never drops a message: every failure is caught and the loop starts again, after Retry.Exponential(1000, 3 s .. 30 s) (line 61) and WaitForDelivery (QueryDelay 5 s); no retry count is stored, so gives_up false"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
+        "line": 29,
+        "end_line": 29,
+        "note": "ordered false: Created is set when the message is added (EntityFrameworkScopedBusContext.cs:76), before the commit, and several instances skip each other's locked rows, so commit order is not guaranteed"
+      }
+    ],
+    "design.dedup": [
+      {
+        "source": "https://masstransit.massient.com/concepts/outbox",
+        "note": "'Message brokers and distributed systems are at-least-once by nature, so consumers must safely handle a message that is delivered again.' The consumer (and its inbox) is outside this model: publish path only"
+      }
+    ],
+    "design.batched": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 171,
+        "end_line": 186,
+        "quote": "if (executeResult <= 0)\n                        break;",
+        "note": "a pass takes outboxes one at a time, oldest first, and stops at the first one that delivers nothing"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 296,
+        "end_line": 302,
+        "quote": "LogContext.Warning?.Log(ex, \"Outbox Send Fault: {OutboxId} {SequenceNumber} {MessageId}\"",
+        "note": "a send fault ends the outbox's delivery (break); the next pass locks the oldest outbox again, the same one"
+      }
+    ]
+  }
+}
