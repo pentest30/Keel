@@ -163,3 +163,5 @@ with an `UPDATE` on its `Id` that leaves `Content` as it is. Two details:
   `message.Origin` (`IDataStorage.PostgreSql.cs:309-318`).
 
 The same change applies to the MySQL, SQL Server and MongoDB storages.
+
+I can open a PR with this change if that helps.
