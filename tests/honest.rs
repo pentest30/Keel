@@ -2,7 +2,7 @@
 //! (`assumes`). Without it Keel takes the worst case, or answers UNKNOWN when it cannot
 //! model the worst case; every VERIFIED property lists the hypotheses it depends on.
 
-use keel::ablation::{Need, Support, judge};
+use keel::ablation::{Cause, Need, Support, judge};
 use keel::catalog::{self, db_first_problem};
 use keel::hypotheses::{Component, Hypothesis, OutsideModel};
 use keel::protocol::Protocol;
@@ -388,4 +388,52 @@ fn single_instance_is_one_hypothesis_per_component() {
     );
     assert_eq!(prop(&r, PropId::Inv04), Verdict::Unknown);
     assert_eq!(prop(&r, PropId::Inv01), Verdict::Verified);
+}
+
+/// A contradicted premise that Keel does not model gives UNKNOWN, with its own cause and
+/// citation, apart from the ordinary UNKNOWN of a mechanism outside the model.
+#[test]
+fn a_contradicted_unmodeled_premise_is_unknown_with_its_citation() {
+    let d = proto("outbox");
+    let mut p = db_first_problem();
+    let h = Hypothesis::SingleInstance(Component::Consumer);
+    p.assumes.remove(&h);
+    p.contradicted_by
+        .insert(h, cite("deploy.yaml", "replicas: 3 # competing consumers"));
+    let j = judge(&p, &d);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert_eq!(inv04.verdict, Verdict::Unknown);
+    assert_eq!(inv04.cause, Cause::ContradictedPremise);
+    assert!(
+        inv04.detail.starts_with("contradicted premise:"),
+        "{}",
+        inv04.detail
+    );
+    assert!(inv04.detail.contains("deploy.yaml:1"), "{}", inv04.detail);
+    assert!(
+        j.reasons
+            .iter()
+            .any(|r| r.starts_with("INV-04") && r.contains("(contradicted premise)")),
+        "{:?}",
+        j.reasons
+    );
+
+    // An ordinary UNKNOWN: a mechanism outside the model.
+    let mut d = proto("outbox");
+    d.outside_model.push(OutsideModel {
+        mechanism: "a lease that can expire mid-send".into(),
+        affects: vec![PropId::Inv04],
+    });
+    let j = judge(&db_first_problem(), &d);
+    let inv04 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv04)
+        .unwrap();
+    assert_eq!(inv04.verdict, Verdict::Unknown);
+    assert_eq!(inv04.cause, Cause::EveryHypothesis);
 }

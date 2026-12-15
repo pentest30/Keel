@@ -1032,7 +1032,10 @@ The problem says what supports each premise:
 | each has a source | `VERIFIED`, `depends_on` lists them |
 | one has none | `CONDITIONAL`, listing those without a source |
 | a needed one is contradicted | `REJECTED`, with the trace it excluded |
-| an unmodeled one is contradicted | `UNKNOWN` |
+| an unmodeled one is contradicted | `UNKNOWN`, with cause `contradicted_premise` and the citation, apart from an ordinary UNKNOWN |
+
+For a pair needed together (either one excludes the trace), a contradicted hypothesis no
+longer counts: the premise is the one left, alone.
 
 The worst case, every hypothesis withdrawn, is reported beside it as information
 (`worst_case`). `keel synthesize`, `keel repair`, `keel ablate`'s columns and the library's
@@ -1042,7 +1045,11 @@ The reference scenarios assert every hypothesis without citing a source: their d
 are CONDITIONAL in `keel verify`, never VERIFIED, until a source is cited. Benchmark 2's
 case 3.1 as encoded is CONDITIONAL, with `relay_marks_only_sent_rows` among the premises
 of INV-03 without a source; citing the case's range `UPDATE` in `contradicted_by` makes it
-REJECTED with the row the update marks sent without sending it.
+REJECTED with the row the update marks sent without sending it. Case 4.3 is CONDITIONAL
+on the replay pair; citing the series' fault list (clients retry with the same operation
+id after a lost response, `series-4.md:11-12`) and step 1, which records no unique id
+(`series-4.md:61`), makes it REJECTED on INV-12, and on INV-13 (the double debit) once the
+balance covers twice the amount: the corrected ground truth's R4.
 
 INV-13, `G(db_applied(e) ≤ 1)`, is checked for every design: the database transaction
 of a decision, or its projection, is applied at most once.

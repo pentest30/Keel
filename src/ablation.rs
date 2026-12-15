@@ -305,6 +305,10 @@ pub struct Premise {
     /// The sources when sourced, what contradicts it when contradicted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// For a joint premise: the hypotheses of the pair that the sources contradict, and so
+    /// no longer exclude the trace; `hypotheses` keeps the one left.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub contradicted: Vec<Hypothesis>,
     /// For a needed premise: the violation without it, and its trace.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub violation: Option<String>,
@@ -323,11 +327,27 @@ impl Premise {
     }
 }
 
+/// What decides a property's main verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// Every premise has a source (or there is none).
+    Sourced,
+    /// The verdict with every hypothesis asserted: it is not verified even then.
+    EveryHypothesis,
+    /// A premise has no source.
+    UnsourcedPremise,
+    /// The sources contradict a premise: REJECTED when it is needed, UNKNOWN when Keel
+    /// does not model it, INCONCLUSIVE when the run without it reached its budget.
+    ContradictedPremise,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct JudgedProperty {
     pub property: PropId,
     pub title: String,
     pub verdict: Verdict,
+    pub cause: Cause,
     pub detail: String,
     /// The hypotheses the property may need, with their support.
     pub premises: Vec<Premise>,
@@ -418,6 +438,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
                 property: x.id,
                 title: x.title.clone(),
                 verdict: x.verdict,
+                cause: Cause::EveryHypothesis,
                 detail: format!("with every hypothesis asserted: {}", x.detail),
                 premises: Vec::new(),
                 depends_on: Vec::new(),
@@ -436,29 +457,60 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
                     need: c.need,
                     support,
                     evidence,
+                    contradicted: Vec::new(),
                     violation: c.violation.clone(),
                     counterexample: c.counterexample.clone(),
                 }
             })
             .collect();
         for j in ablation.joint.iter().filter(|j| j.property == row.property) {
-            let (a, ea) = support(p, j.hypotheses[0]);
-            let (b, eb) = support(p, j.hypotheses[1]);
-            // Either hypothesis excludes the trace: the premise holds if one has a source,
-            // fails if both are contradicted.
-            let (support, evidence) = match (a, b) {
-                (Support::Sourced, _) => (Support::Sourced, ea),
-                (_, Support::Sourced) => (Support::Sourced, eb),
-                (Support::Contradicted, Support::Contradicted) => {
-                    (Support::Contradicted, [ea, eb].concat())
-                }
-                _ => (Support::Unsourced, Vec::new()),
+            // Either hypothesis excludes the trace. A contradicted one no longer does: the
+            // premise is the one left, with its own support; both contradicted, it fails.
+            let sides: Vec<(Hypothesis, Support, Vec<Evidence>)> = j
+                .hypotheses
+                .iter()
+                .map(|&h| {
+                    let (s, e) = support(p, h);
+                    (h, s, e)
+                })
+                .collect();
+            let contradicted: Vec<Hypothesis> = sides
+                .iter()
+                .filter(|x| x.1 == Support::Contradicted)
+                .map(|x| x.0)
+                .collect();
+            let left: Vec<&(Hypothesis, Support, Vec<Evidence>)> = sides
+                .iter()
+                .filter(|x| x.1 != Support::Contradicted)
+                .collect();
+            let (hypotheses, support, evidence, contradicted) = if left.is_empty() {
+                (
+                    j.hypotheses.to_vec(),
+                    Support::Contradicted,
+                    sides.iter().flat_map(|x| x.2.clone()).collect(),
+                    Vec::new(),
+                )
+            } else if let Some(x) = left.iter().find(|x| x.1 == Support::Sourced) {
+                let kept = if contradicted.is_empty() {
+                    j.hypotheses.to_vec()
+                } else {
+                    vec![x.0]
+                };
+                (kept, Support::Sourced, x.2.clone(), contradicted)
+            } else {
+                (
+                    left.iter().map(|x| x.0).collect(),
+                    Support::Unsourced,
+                    Vec::new(),
+                    contradicted,
+                )
             };
             premises.push(Premise {
-                hypotheses: j.hypotheses.to_vec(),
+                hypotheses,
                 need: Need::Needed,
                 support,
                 evidence,
+                contradicted,
                 violation: Some(j.violation.clone()),
                 counterexample: j.counterexample.clone(),
             });
@@ -484,9 +536,10 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
             .filter(|x| x.support == Support::Unsourced)
             .map(Premise::name)
             .collect();
-        let (verdict, detail, counterexample) = if let Some(x) = contradicted(Need::Needed) {
+        let (verdict, cause, detail, counterexample) = if let Some(x) = contradicted(Need::Needed) {
             (
                 Verdict::Rejected,
+                Cause::ContradictedPremise,
                 format!(
                     "needs {}, which the sources contradict ({}); without it: {}",
                     x.name(),
@@ -498,8 +551,9 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
         } else if let Some(x) = contradicted(Need::Unmodeled) {
             (
                 Verdict::Unknown,
+                Cause::ContradictedPremise,
                 format!(
-                    "may need {}, which the sources contradict ({}); Keel does not model what happens without it",
+                    "contradicted premise: may need {}, which the sources contradict ({}); Keel does not model what happens without it, so it cannot show the violation",
                     x.name(),
                     cite(x)
                 ),
@@ -508,6 +562,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
         } else if let Some(x) = contradicted(Need::Inconclusive) {
             (
                 Verdict::Inconclusive,
+                Cause::ContradictedPremise,
                 format!(
                     "may need {}, which the sources contradict ({}); the run without it reached its budget",
                     x.name(),
@@ -518,6 +573,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
         } else if !unsourced.is_empty() {
             (
                 Verdict::Conditional,
+                Cause::UnsourcedPremise,
                 format!(
                     "holds with every hypothesis; rests on hypotheses without a source: {}",
                     unsourced.join(", ")
@@ -527,6 +583,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
         } else {
             (
                 Verdict::Verified,
+                Cause::Sourced,
                 if premises.is_empty() {
                     "holds with every hypothesis withdrawn one at a time (and in pairs)".into()
                 } else {
@@ -551,6 +608,7 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
             property: row.property,
             title: row.title.clone(),
             verdict,
+            cause,
             detail,
             premises,
             depends_on,
@@ -598,10 +656,15 @@ pub fn judge(p: &Problem, design: &Protocol) -> Judgement {
     }
     for x in &properties {
         if !matches!(x.verdict, Verdict::Verified | Verdict::NotEvaluated) {
+            let tag = match x.cause {
+                Cause::ContradictedPremise => " (contradicted premise)",
+                Cause::UnsourcedPremise => " (premise without a source)",
+                _ => "",
+            };
             demote(
                 x.verdict,
                 format!(
-                    "{} {} {}: {}",
+                    "{} {} {}{tag}: {}",
                     x.property.code(),
                     x.title,
                     x.verdict.label(),
@@ -661,10 +724,15 @@ pub fn render_judgement(j: &Judgement, traces: bool) -> String {
     for x in &j.properties {
         let _ = writeln!(
             out,
-            "{} {:<13} {}",
+            "{} {:<13} {}{}",
             x.property.code(),
             short(x.verdict),
-            x.title
+            x.title,
+            if x.cause == Cause::ContradictedPremise {
+                "  [contradicted premise]"
+            } else {
+                ""
+            }
         );
         if x.verdict != Verdict::Verified || x.premises.is_empty() {
             let _ = writeln!(out, "    {}", x.detail);
@@ -682,6 +750,14 @@ pub fn render_judgement(j: &Judgement, traces: bool) -> String {
                 m.need.label(),
                 support
             );
+            if !m.contradicted.is_empty() {
+                let keys: Vec<String> = m.contradicted.iter().map(|h| h.key()).collect();
+                let _ = writeln!(
+                    out,
+                    "        (its pair's {} is contradicted)",
+                    keys.join(", ")
+                );
+            }
             for e in &m.evidence {
                 let _ = writeln!(out, "        {}", crate::evidence::describe(e));
             }

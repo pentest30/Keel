@@ -8,7 +8,7 @@
 //! hypothesis), and with every hypothesis asserted except the one the case contradicts,
 //! to show that the flaw itself is found, not only another worst-case trace.
 
-use keel::ablation::{Support, judge};
+use keel::ablation::{Cause, Premise, Support, judge};
 use keel::evidence::Evidence;
 use keel::hypotheses::{Component, Hypothesis};
 use keel::protocol::Protocol;
@@ -432,8 +432,12 @@ fn case_4_4_needs_a_single_projector_instance_to_be_verified() {
 }
 
 fn cite(line: u32, quote: &str) -> Vec<Evidence> {
+    cite_in("series-3.md", line, quote)
+}
+
+fn cite_in(file: &str, line: u32, quote: &str) -> Vec<Evidence> {
     vec![Evidence {
-        source: "validation/benchmark/architecture-2/cases/series-3.md".into(),
+        source: format!("validation/benchmark/architecture-2/cases/{file}"),
         line: Some(line),
         end_line: None,
         quote: Some(quote.into()),
@@ -524,5 +528,120 @@ fn case_4_3_main_verdict_names_the_replay_pair() {
             && m.support == Support::Unsourced),
         "{:?}",
         inv12.premises
+    );
+}
+
+/// The series' fault list applies to case 4.3 (series-4.md:6), and step 1 records no
+/// unique id (series-4.md:61-62): a retry after a lost response commits the debit again.
+/// Both hypotheses of the pair are contradicted by the case text: REJECTED, as the
+/// corrected ground truth says (scoring/decisions.md, item 1: R4 violated).
+fn c43_with_the_case_text() -> Problem {
+    let (mut p, _) = c43();
+    p.contradicted_by.insert(
+        Hypothesis::CommitOutcomeKnown,
+        cite_in(
+            "series-4.md",
+            11,
+            "a network message or acknowledgement can be lost or delayed;",
+        ),
+    );
+    p.contradicted_by.insert(
+        Hypothesis::CommitReplayIsNoop,
+        [
+            cite_in(
+                "series-4.md",
+                12,
+                "clients retry a request with the same idempotency key or operation id when it times out,",
+            ),
+            cite_in(
+                "series-4.md",
+                61,
+                "On shard 1, in one transaction: debit A (refused if the balance would go negative), and",
+            ),
+        ]
+        .concat(),
+    );
+    p.evidence.insert(
+        "assumes.stable_operation_ids".into(),
+        cite_in(
+            "series-4.md",
+            12,
+            "clients retry a request with the same idempotency key or operation id",
+        ),
+    );
+    p
+}
+
+#[test]
+fn case_4_3_is_rejected_on_the_case_text() {
+    let (_, d) = c43();
+    let mut p = c43_with_the_case_text();
+    assert!(p.validate().is_ok(), "{:?}", p.validate());
+    let j = judge(&p, &d);
+    assert_eq!(j.verdict, Verdict::Rejected, "{:?}", j.reasons);
+    let inv12 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv12)
+        .unwrap();
+    assert_eq!(inv12.verdict, Verdict::Rejected);
+    assert_eq!(inv12.cause, Cause::ContradictedPremise);
+    assert!(inv12.detail.contains("series-4.md:12"), "{}", inv12.detail);
+    assert!(inv12.counterexample.is_some());
+
+    // Above twice the amount, the replayed debit goes through: INV-13, the double debit.
+    p.domain.stock_max = Some(120);
+    let j = judge(&p, &d);
+    let inv13 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv13)
+        .unwrap();
+    assert_eq!(inv13.verdict, Verdict::Rejected, "{}", inv13.detail);
+    assert!(inv13.detail.contains("with stock 120"), "{}", inv13.detail);
+}
+
+/// One hypothesis of the pair contradicted, the other without a source: the trace is
+/// excluded only by the one left, which becomes the premise, alone.
+#[test]
+fn a_joint_premise_with_one_side_contradicted_rests_on_the_other() {
+    let (_, d) = c43();
+    let mut p = c43_with_the_case_text();
+    p.contradicted_by.remove(&Hypothesis::CommitOutcomeKnown);
+    for h in Hypothesis::ALL {
+        if !matches!(
+            h,
+            Hypothesis::CommitReplayIsNoop | Hypothesis::CommitOutcomeKnown
+        ) && !p.evidence.contains_key(&format!("assumes.{}", h.key()))
+        {
+            p.evidence.insert(
+                format!("assumes.{}", h.key()),
+                cite_in("notes.md", 1, "stated"),
+            );
+        }
+    }
+    assert!(p.validate().is_ok(), "{:?}", p.validate());
+    let j = judge(&p, &d);
+    let inv12 = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Inv12)
+        .unwrap();
+    assert_eq!(inv12.verdict, Verdict::Conditional, "{}", inv12.detail);
+    assert_eq!(inv12.cause, Cause::UnsourcedPremise);
+    let unsourced: Vec<&Premise> = inv12
+        .premises
+        .iter()
+        .filter(|m| m.support == Support::Unsourced)
+        .collect();
+    assert_eq!(unsourced.len(), 1, "{:?}", inv12.premises);
+    assert_eq!(unsourced[0].hypotheses, [Hypothesis::CommitOutcomeKnown]);
+    assert_eq!(unsourced[0].contradicted, [Hypothesis::CommitReplayIsNoop]);
+    assert!(
+        inv12
+            .detail
+            .ends_with("without a source: assumes.commit_outcome_known"),
+        "{}",
+        inv12.detail
     );
 }

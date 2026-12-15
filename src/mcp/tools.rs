@@ -7,7 +7,7 @@
 
 use super::{RpcError, schema};
 use crate::ENGINE_VERSION;
-use crate::ablation::{JudgedProperty, Judgement, Premise, Support};
+use crate::ablation::{Cause, JudgedProperty, Judgement, Premise, Support};
 use crate::catalog;
 use crate::compare::{ComparisonReport, ComparisonRequest, compare_designs, validate_request};
 use crate::control::Control;
@@ -640,6 +640,9 @@ fn premise(m: &Premise, traces: bool) -> Value {
     if !m.evidence.is_empty() {
         v["evidence"] = json!(m.evidence);
     }
+    if !m.contradicted.is_empty() {
+        v["pair_contradicted"] = json!(m.contradicted.iter().map(|h| h.key()).collect::<Vec<_>>());
+    }
     if let Some(x) = &m.violation {
         v["violation_without_it"] = json!(x);
     }
@@ -650,7 +653,8 @@ fn premise(m: &Premise, traces: bool) -> Value {
 }
 
 fn judged_violation(x: &JudgedProperty, traces: bool) -> Value {
-    let mut v = json!({"property": x.property, "title": x.title, "detail": x.detail});
+    let mut v =
+        json!({"property": x.property, "title": x.title, "cause": x.cause, "detail": x.detail});
     if let Some(cx) = &x.counterexample {
         v["trace_length"] = json!(trace_length(cx));
         if traces {
@@ -669,8 +673,23 @@ fn verify_view(
 ) -> Value {
     let rec = recognize(proto);
     let with = |v: Verdict| j.properties.iter().filter(move |x| x.verdict == v);
-    let brief =
-        |x: &JudgedProperty| json!({"property": x.property, "title": x.title, "detail": x.detail});
+    let brief = |x: &JudgedProperty| {
+        let mut v =
+            json!({"property": x.property, "title": x.title, "cause": x.cause, "detail": x.detail});
+        if x.cause == Cause::ContradictedPremise {
+            v["contradicted_premises"] = json!(
+                x.premises
+                    .iter()
+                    .filter(|m| m.support == Support::Contradicted)
+                    .map(|m| json!({
+                        "hypotheses": m.hypotheses.iter().map(|h| h.key()).collect::<Vec<_>>(),
+                        "contradicted_by": m.evidence,
+                    }))
+                    .collect::<Vec<_>>()
+            );
+        }
+        v
+    };
     let declared = |t: Tri| {
         j.capabilities
             .iter()
@@ -713,6 +732,7 @@ fn verify_view(
                     "property": x.property,
                     "title": x.title,
                     "verdict": x.verdict,
+                    "cause": x.cause,
                     "detail": x.detail,
                     "premises": x.premises.iter().map(|m| premise(m, traces)).collect::<Vec<_>>(),
                 });
