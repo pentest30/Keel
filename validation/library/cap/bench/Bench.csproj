@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- cap-8.3.2/ is a separate project, built on its own. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);cap-8.3.2/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- CAP v10.1.0 = dotnetcore/CAP tag v10.1.0, commit 601a52ac251dc971391b0c0da68b5897226563a5.
+       Build with -p:CapSource=<a CAP checkout> to test CAP built from that source instead. -->
+  <ItemGroup Condition="'$(CapSource)' == ''">
+    <PackageReference Include="DotNetCore.CAP" Version="10.1.0" />
+    <PackageReference Include="DotNetCore.CAP.PostgreSql" Version="10.1.0" />
+    <PackageReference Include="DotNetCore.CAP.RabbitMQ" Version="10.1.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CapSource)' != ''">
+    <ProjectReference Include="$(CapSource)/src/DotNetCore.CAP/DotNetCore.CAP.csproj" />
+    <ProjectReference Include="$(CapSource)/src/DotNetCore.CAP.PostgreSql/DotNetCore.CAP.PostgreSql.csproj" />
+    <ProjectReference Include="$(CapSource)/src/DotNetCore.CAP.RabbitMQ/DotNetCore.CAP.RabbitMQ.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>

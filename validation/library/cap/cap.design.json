@@ -1,0 +1,110 @@
+{
+  "id": "cap-10.1.0-publish",
+  "name": "CAP v10.1.0 publish path",
+  "description": "PublishAsync inside a CAP transaction (PostgreSQL storage), sent after commit on the caller's thread, retried by MessageNeedToRetryProcessor, sent with BasicPublishAsync (RabbitMQ, PublishConfirms default false). Default CapOptions.",
+  "authority": "database",
+  "steps": [
+    {
+      "primitive": "db_commit",
+      "check": false,
+      "effect": true,
+      "outbox": true,
+      "history": false
+    }
+  ],
+  "workers": [
+    {
+      "worker": "outbox_relay",
+      "ordered": false,
+      "gives_up": true,
+      "unconfirmed": true
+    },
+    {
+      "worker": "outbox_cleanup",
+      "require_sent": false
+    }
+  ],
+  "dedup": "none",
+  "evidence": {
+    "design.authority": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/ICapTransaction.PostgreSql.cs",
+        "line": 41,
+        "end_line": 56,
+        "quote": "await dbTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);",
+        "note": "the decision is the caller's database commit; FlushAsync hands the buffered messages to the dispatcher only after it"
+      }
+    ],
+    "design.steps[0]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 168,
+        "end_line": 178,
+        "quote": "var mediumMessage = await _storage.StoreMessageAsync(name, message, transaction.DbTransaction).ConfigureAwait(false);",
+        "note": "the cap.published row is inserted in the caller's transaction, then buffered with AddToSent"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 114,
+        "end_line": 139,
+        "quote": "new NpgsqlParameter(\"@StatusName\", nameof(StatusName.Scheduled))",
+        "note": "the row starts as Scheduled; nothing in CAP refuses the decision (check false)"
+      }
+    ],
+    "design.workers[0]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IDispatcher.Default.cs",
+        "line": 89,
+        "end_line": 106,
+        "quote": "await SendMessageDirectlyAsync(message).ConfigureAwait(false);",
+        "note": "first send: inline on the committing thread (EnablePublishParallelSend defaults to false, CAP.Options.cs:29)"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
+        "line": 57,
+        "end_line": 79,
+        "quote": "var result = await _transport.SendAsync(transportMsg).ConfigureAwait(false);",
+        "note": "send, then mark Succeeded or Failed in a separate UPDATE (not atomic with the send)"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.RabbitMQ/ITransport.RabbitMQ.cs",
+        "line": 45,
+        "end_line": 49,
+        "quote": "await channel.BasicPublishAsync(_exchange, message.GetName(), false, props, message.Body);",
+        "note": "mandatory false; PublishConfirms defaults to false (CAP.RabbiMQOptions.cs:70, docs/content/user-guide/en/transport/rabbitmq.md:55), so no confirmation is requested: a message the broker refuses is lost and the row marked Succeeded, which is AMQP's behavior without publisher confirms. With PublishConfirms true, CAP 10.1.0 enables confirms without tracking them and still marks a nacked message Succeeded, where CAP 8.3.2 marked it Failed (bench test broker-nacks; dotnetcore/CAP#1822). Unconfirmed either way"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessor.NeedRetry.cs",
+        "line": 70,
+        "end_line": 84,
+        "quote": "var messages = await GetSafelyAsync(connection.GetPublishedMessagesOfNeedRetry, _lookbackSeconds).ConfigureAwait(false);",
+        "note": "retry pass every FailedRetryInterval (60 s) over Scheduled and Failed rows older than 240 s"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
+        "line": 99,
+        "end_line": 123,
+        "quote": "if (retries >= retryCount)",
+        "note": "gives up: 3 immediate attempts, then the retry pass until Retries reaches FailedRetryCount (50); documented in docs/content/user-guide/en/cap/messaging.md:155-159"
+      }
+    ],
+    "design.workers[1]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 205,
+        "end_line": 225,
+        "quote": "AND \"StatusName\" IN ('{StatusName.Succeeded}','{StatusName.Failed}')",
+        "note": "the collector deletes expired Succeeded and Failed rows; a Failed row expires at Added + FailedMessageExpiredAfter (15 days by default, IMessageSender.Default.cs:92) whether or not it was ever sent, as documented (docs/content/user-guide/en/cap/configuration.md:192-196), so require_sent false. With the defaults, retries run out after about 50 minutes, long before"
+      }
+    ],
+    "design.dedup": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/cap/idempotence.md",
+        "line": 74,
+        "end_line": 87,
+        "quote": "In CAP, the **At Least Once** delivery guarantee is used.",
+        "note": "no deduplication; idempotency is left to the subscriber. The consumer is outside this model (publish path only)"
+      }
+    ]
+  }
+}

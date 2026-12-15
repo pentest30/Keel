@@ -1,0 +1,140 @@
+{
+  "schema": "keel.problem/0.1",
+  "name": "CAP v10.1.0 publish path: PostgreSQL storage, RabbitMQ transport, default options",
+  "allowed_authorities": [
+    "database"
+  ],
+  "capabilities": {
+    "atomic_local_transaction": "yes"
+  },
+  "requirements": {
+    "db_first_visibility": true,
+    "at_most_once_effect": false,
+    "eventual_publication": true,
+    "eventual_materialization": true,
+    "eventual_consumer_effect": false
+  },
+  "domain": {
+    "stock": 2,
+    "quantities": [
+      1,
+      1
+    ]
+  },
+  "failures": {
+    "max_crashes": 1,
+    "client_retries": false,
+    "lost_acks": true,
+    "db_rollback": true,
+    "broker_unavailable": true
+  },
+  "limits": {
+    "max_states": 500000,
+    "max_steps": 1
+  },
+  "assumes": [
+    "commit_errors_propagate",
+    "workers_keep_no_volatile_state",
+    "expiry_reads_current_state"
+  ],
+  "evidence": {
+    "capability.atomic_local_transaction": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 172,
+        "end_line": 172,
+        "quote": "var mediumMessage = await _storage.StoreMessageAsync(name, message, transaction.DbTransaction).ConfigureAwait(false);",
+        "note": "the published row is inserted in the caller's PostgreSQL transaction"
+      }
+    ],
+    "assumes.commit_errors_propagate": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 181,
+        "end_line": 186,
+        "quote": "throw;",
+        "note": "a failing insert of the published row is rethrown to the caller; CAP commits nothing itself unless AutoCommit, and then only after the insert succeeded (line 178)"
+      }
+    ],
+    "assumes.workers_keep_no_volatile_state": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 348,
+        "end_line": 353,
+        "quote": "AND \"StatusName\" IN ('{StatusName.Failed}','{StatusName.Scheduled}') LIMIT 200;",
+        "note": "the retry pass re-reads Scheduled rows from the database: a crash between commit and send, or in the middle of a pass, leaves the row Scheduled or Failed and it is fetched again"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 312,
+        "end_line": 321,
+        "quote": "SET \"Content\"=@Content,\"Retries\"=@Retries,\"ExpiresAt\"=@ExpiresAt,\"StatusName\"=@StatusName",
+        "note": "the retry count is stored with each state change"
+      },
+      {
+        "source": "validation/library/cap/bench/Program.cs",
+        "line": 91,
+        "end_line": 148,
+        "quote": "CONFIRMED: the Scheduled row survives the kill; the restarted retry pass publishes it, once",
+        "note": "bench tests kill-after-commit and kill-mid-retry-pass (results.txt): a process killed after the commit, or in the middle of a retry pass, loses nothing; a restarted host publishes every row"
+      }
+    ],
+    "assumes.expiry_reads_current_state": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 211,
+        "end_line": 222,
+        "quote": "FOR UPDATE SKIP LOCKED",
+        "note": "one statement selects and deletes on the row's current status and expiry, locking the rows it deletes"
+      }
+    ]
+  },
+  "contradicted_by": {
+    "single_instance(outbox_cleanup)": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessingServer.Cap.cs",
+        "line": 95,
+        "end_line": 103,
+        "quote": "_provider.GetRequiredService<CollectorProcessor>()",
+        "note": "every CAP host starts its own collector; no lock guards it"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:docs/content/user-guide/en/cap/configuration.md",
+        "line": 139,
+        "end_line": 140,
+        "quote": "In multi-instance deployments, a message that keeps failing may be picked up by different instances",
+        "note": "CAP is documented for several instances sharing one database"
+      }
+    ],
+    "fair_progress": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 348,
+        "end_line": 376,
+        "quote": "Origin = _serializer.Deserialize(reader.GetString(1))!,",
+        "note": "the retry pass reads up to 200 waiting rows in one query and deserializes each inside the read loop: one row that does not deserialize fails the whole read"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessor.NeedRetry.cs",
+        "line": 110,
+        "end_line": 121,
+        "quote": "return Enumerable.Empty<T>();",
+        "note": "a failed read is logged as a warning and the pass retries nothing; the next pass reads the same rows and fails the same way"
+      },
+      {
+        "source": "validation/library/cap/bench/Program.cs",
+        "line": 196,
+        "end_line": 233,
+        "quote": "DEFECT REPRODUCED: one unreadable row stops every retry; the other row is published as soon as it is removed",
+        "note": "bench test poison-row (results.txt): a Failed row with truncated content blocks the retry of every other row for as long as it stays"
+      },
+      {
+        "source": "validation/library/cap/bench/Program.cs",
+        "line": 241,
+        "end_line": 286,
+        "quote": "DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message",
+        "note": "bench test serializer-rollback: the unreadable row comes from a rollback across a change of ISerializer (a documented extension point). Both tests also reproduce on CAP built from master, which is 601a52ac (master-results.txt)"
+      }
+    ]
+  }
+}
