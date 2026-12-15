@@ -73,8 +73,8 @@
       },
       {
         "source": "validation/library/cap/bench/Program.cs",
-        "line": 86,
-        "end_line": 159,
+        "line": 91,
+        "end_line": 148,
         "quote": "CONFIRMED: the Scheduled row survives the kill; the restarted retry pass publishes it, once",
         "note": "bench tests kill-after-commit and kill-mid-retry-pass (results.txt): a process killed after the commit, or in the middle of a retry pass, loses nothing; a restarted host publishes every row"
       }
@@ -123,10 +123,17 @@
       },
       {
         "source": "validation/library/cap/bench/Program.cs",
-        "line": 207,
-        "end_line": 244,
+        "line": 196,
+        "end_line": 233,
         "quote": "DEFECT REPRODUCED: one unreadable row stops every retry; the other row is published as soon as it is removed",
         "note": "bench test poison-row (results.txt): a Failed row with truncated content blocks the retry of every other row for as long as it stays"
+      },
+      {
+        "source": "validation/library/cap/bench/Program.cs",
+        "line": 241,
+        "end_line": 286,
+        "quote": "DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message",
+        "note": "bench test serializer-rollback: the unreadable row comes from a rollback across a change of ISerializer (a documented extension point). Both tests also reproduce on CAP built from master, which is 601a52ac (master-results.txt)"
       }
     ]
   }

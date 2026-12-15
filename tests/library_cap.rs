@@ -56,9 +56,10 @@ fn the_model_is_valid_and_every_hypothesis_it_asserts_has_a_source() {
     }
 }
 
-/// Both rejections hold with every hypothesis asserted: they are the code's behavior, not a
-/// missing premise. The bench reproduces each (broker-drops, failed-row-expires,
-/// broker-down-gives-up).
+/// Both rejections hold with every hypothesis asserted: they are the code's behavior under its
+/// default options, not a missing premise. The bench reproduces each (broker-nacks,
+/// failed-row-expires, broker-down-gives-up). All three are documented or AMQP behavior; the
+/// defect is elsewhere: with PublishConfirms true, a nack is still recorded as a success.
 #[test]
 fn cap_loses_events_with_every_hypothesis_asserted() {
     let (p, d) = cap();
@@ -101,7 +102,7 @@ fn contradicted_premises_leave_materialization_unknown() {
     assert!(
         property(&j, PropId::Liv05)
             .detail
-            .contains("bench/Program.cs:207-244"),
+            .contains("bench/Program.cs:196-233"),
         "{}",
         property(&j, PropId::Liv05).detail
     );

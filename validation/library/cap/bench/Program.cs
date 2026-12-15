@@ -8,7 +8,7 @@
 //
 // CAP's code is not modified. Its timing options are shortened so that each test takes seconds:
 // FailedRetryInterval 1 s (default 60), FallbackWindowLookbackSeconds 2 s (default 240),
-// CollectorCleaningInterval 1 s (default 300); RabbitMQ connection timeouts 3 s. A test that
+// CollectorCleaningInterval 1 s (default 300); RabbitMQ client timeouts 3 s. A test that
 // changes another option says so.
 // Faults are injected from outside: process kills (a DiagnosticListener subscriber that kills
 // the process on CAP's BeforePublish event, after the commit and before the transport send),
@@ -29,11 +29,15 @@ Console.SetOut(TextWriter.Null);
 var mode = args.Length > 0 ? args[0] : "all";
 if (mode == "child")
 {
-    await B.Child(args[1], args[2], args[3], int.Parse(args[4]), bool.Parse(args[5]));
+    await B.Child(args[1], args[2], args[3], int.Parse(args[4]), int.Parse(args[5]));
     return 0;
 }
 
 await B.WaitReady();
+var capAssembly = typeof(ICapPublisher).Assembly;
+B.Out.WriteLine($"CAP under test: {capAssembly.GetName().Name} "
+    + (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(capAssembly)?.InformationalVersion ?? "?")
+    + $" ({Path.GetFileName(Path.GetDirectoryName(capAssembly.Location))})");
 var selected = mode == "all" ? B.Tests : B.Tests.Where(t => t.Name == mode).ToArray();
 if (selected.Length == 0)
 {
@@ -46,7 +50,7 @@ foreach (var (name, run) in selected)
 {
     B.Out.WriteLine($"== {name}");
     string result;
-    try { result = await run().WaitAsync(TimeSpan.FromMinutes(3)); }
+    try { result = await run().WaitAsync(TimeSpan.FromMinutes(10)); }
     catch (Exception e)
     {
         result = $"ERROR {e.GetType().Name}: {e.Message}";
@@ -73,9 +77,10 @@ static class B
         ("kill-mid-retry-pass", KillMidRetryPass),
         ("two-collectors", TwoCollectors),
         ("poison-row", PoisonRow),
+        ("serializer-rollback", SerializerRollback),
         ("broker-down-gives-up", BrokerDownGivesUp),
         ("failed-row-expires", FailedRowExpires),
-        ("broker-drops", BrokerDrops),
+        ("broker-nacks", BrokerNacks),
     };
 
     // ---- tests ---------------------------------------------------------------------------
@@ -89,7 +94,7 @@ static class B
         await ResetDb(db);
         await DeclareQueue(ex, q, topic);
 
-        var (code, output) = await RunChild(db, ex, topic, "1", "true");
+        var (code, output) = await RunChild(db, ex, topic, "1", "1");
         B.Out.WriteLine($"  child exit {code}: {output.Trim()}");
         var orders = await Scalar<long>(db, "SELECT count(*) FROM orders");
         var rows = await PublishedRows(db);
@@ -111,7 +116,7 @@ static class B
             : "DEFECT: the committed message was not published after the restart";
     }
 
-    // Premise workers_keep_no_volatile_state, retry pass: five rows wait as Failed; a host's
+    // Premise workers_keep_no_volatile_state, retry pass: five rows wait for a retry; a host's
     // retry pass is killed on its third send. A restarted host must publish the rest.
     static async Task<string> KillMidRetryPass()
     {
@@ -119,29 +124,13 @@ static class B
         await ResetDb(db);
         await DeclareQueue(ex, q, topic);
 
-        using (var h0 = await StartCap(db, ex, new Recorder()))
-        {
-            await BrokerDown();
-            try
-            {
-                for (var i = 0; i < 5; i++)
-                {
-                    var sw = Stopwatch.StartNew();
-                    await PublishInTransaction(h0, db, topic);
-                    if (Environment.GetEnvironmentVariable("BENCH_TRACE") != null) B.Out.WriteLine($"    publish {i}: {sw.ElapsedMilliseconds} ms");
-                }
-            }
-            finally
-            {
-                if (Environment.GetEnvironmentVariable("BENCH_TRACE") != null) B.Out.WriteLine("    stopping h0");
-                await h0.StopAsync();
-                if (Environment.GetEnvironmentVariable("BENCH_TRACE") != null) B.Out.WriteLine("    h0 stopped");
-                await BrokerUp();
-            }
-        }
-        B.Out.WriteLine($"  five messages committed while the broker was down: [{string.Join(", ", await PublishedRows(db))}]");
+        // One process commits five messages in one transaction and is killed before the first
+        // send: five rows wait as Scheduled. (Publishing while the broker is unreachable would
+        // leave them Failed, but can block for minutes: see REPORT.md, commit-time blocking.)
+        await RunChild(db, ex, topic, "1", "5");
+        B.Out.WriteLine($"  five messages committed in one transaction, the process killed before the first send: [{string.Join(", ", await PublishedRows(db))}]");
 
-        var (code, output) = await RunChild(db, ex, topic, "3", "false");
+        var (code, output) = await RunChild(db, ex, topic, "3", "0");
         B.Out.WriteLine($"  child exit {code}: {output.Trim()}");
         B.Out.WriteLine($"  after the kill: cap.published=[{string.Join(", ", await PublishedRows(db))}], queue={await Count(q)}");
 
@@ -243,6 +232,86 @@ static class B
             : "CONFIRMED: the other row was retried despite the unreadable one";
     }
 
+    // Premise fair_progress, a realistic way to get an unreadable row: a rollback across a
+    // serializer change. Version 2 of an application replaces CAP's ISerializer (a documented
+    // extension point, docs/content/user-guide/en/cap/serialization.md) with one that stores
+    // the content compressed. During the rollback both versions run (a rolling deployment)
+    // when the broker goes down: each leaves a message waiting for a retry. Version 2 then
+    // stops; version 1, CAP's default JSON serializer, cannot read version 2's row.
+    static async Task<string> SerializerRollback()
+    {
+        const string db = "bench_rollback", ex = "bench.rollback", topic = "bench.rollback.placed", q = "bench.rollback.q";
+        await ResetDb(db);
+        await DeclareQueue(ex, q, topic);
+        var rec = new Recorder();
+        var v2 = await StartCap(db, ex, new Recorder(), services: s => s.AddSingleton<DotNetCore.CAP.Serialization.ISerializer, CompressingSerializer>());
+        var v1 = await StartCap(db, ex, rec);
+        try
+        {
+            await BrokerDown();
+            try
+            {
+                await PublishInTransaction(v2, db, topic);
+                await PublishInTransaction(v1, db, topic);
+                B.Out.WriteLine($"  versions 2 (compressing serializer) and 1 (CAP's JSON) running, broker down, one message each: cap.published=[{string.Join(", ", await PublishedRows(db))}]");
+                await v2.StopAsync();
+                v2.Dispose();
+                B.Out.WriteLine("  version 2 stopped: the rollback is done");
+            }
+            finally
+            {
+                await BrokerUp();
+            }
+            await Task.Delay(TimeSpan.FromSeconds(15));
+            var blocked = await Count(q);
+            var rows = await PublishedRows(db);
+            var warnings = rec.Problems.Where(p => p.Contains("Get messages from storage failed")).ToList();
+            B.Out.WriteLine($"  broker back for 15 s, a retry pass every second: cap.published=[{string.Join(", ", rows)}], queue={blocked}, "
+                            + $"'Get messages from storage failed' logged {warnings.Count} time(s)");
+            if (warnings.Count > 0) B.Out.WriteLine($"    {warnings[^1]}");
+
+            await Sql(db, """DELETE FROM cap.published WHERE "Content" NOT LIKE '{%'""");
+            var unblocked = await WaitFor(TimeSpan.FromSeconds(15), async () => await Count(q) >= 1);
+            B.Out.WriteLine($"  version 2's row deleted: queue={await Count(q)} within 15 s");
+            return blocked == 0 && unblocked && warnings.Count > 0
+                ? "DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message"
+                : "CONFIRMED: version 1's message was retried despite the unreadable row";
+        }
+        finally
+        {
+            await v1.StopAsync();
+            v1.Dispose();
+            await EnsureBrokerUp();
+        }
+    }
+
+    // A custom ISerializer that stores the content gzip-compressed and base64-encoded; messages
+    // on the wire stay CAP's JSON.
+    sealed class CompressingSerializer(Microsoft.Extensions.Options.IOptions<CapOptions> options) : DotNetCore.CAP.Serialization.ISerializer
+    {
+        readonly DotNetCore.CAP.Serialization.JsonUtf8Serializer _json = new(options);
+
+        public string Serialize(DotNetCore.CAP.Messages.Message message)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(_json.Serialize(message));
+            using var buffer = new MemoryStream();
+            using (var gz = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionLevel.Optimal)) gz.Write(bytes);
+            return Convert.ToBase64String(buffer.ToArray());
+        }
+
+        public DotNetCore.CAP.Messages.Message? Deserialize(string content)
+        {
+            using var gz = new System.IO.Compression.GZipStream(new MemoryStream(Convert.FromBase64String(content)), System.IO.Compression.CompressionMode.Decompress);
+            using var reader = new StreamReader(gz);
+            return _json.Deserialize(reader.ReadToEnd());
+        }
+
+        public ValueTask<DotNetCore.CAP.Messages.TransportMessage> SerializeAsync(DotNetCore.CAP.Messages.Message message) => _json.SerializeAsync(message);
+        public ValueTask<DotNetCore.CAP.Messages.Message> DeserializeAsync(DotNetCore.CAP.Messages.TransportMessage message, Type? valueType) => _json.DeserializeAsync(message, valueType);
+        public object? Deserialize(object value, Type valueType) => _json.Deserialize(value, valueType);
+        public bool IsJsonType(object jsonObject) => _json.IsJsonType(jsonObject);
+    }
+
     // Counterexample LIV-01 (relay gives up): the broker is down when the message is committed.
     // FailedRetryCount is lowered from 50 to 3 so that the give-up comes in seconds: the three
     // immediate attempts use up the count, as the 50th attempt does with the default.
@@ -268,7 +337,7 @@ static class B
         B.Out.WriteLine($"  broker back for 15 s: cap.published=[{string.Join(", ", rows)}], queue={queued}");
         await host.StopAsync();
         return rows.Count == 1 && rows[0] == "Failed retries=3" && queued == 0
-            ? "DEFECT REPRODUCED (documented): the row stays Failed once its retries are used up and is never published"
+            ? "REPRODUCED, DOCUMENTED (messaging.md:155-159): the row stays Failed once its retries are used up and is never published"
             : "UNEXPECTED: the message was published after the broker came back";
     }
 
@@ -312,40 +381,82 @@ static class B
         B.Out.WriteLine($"  broker back for 10 s: cap.published=[{string.Join(", ", await PublishedRows(db))}], queue={queued}");
         await host.StopAsync();
         return gone && queued == 0
-            ? $"DEFECT REPRODUCED: the unsent row expired with retries left ({lastSeen}, limit 50) and the message is lost"
+            ? $"REPRODUCED, DOCUMENTED (FailedMessageExpiredAfter, configuration.md:192-196): the unsent row expired with retries left ({lastSeen}, limit 50) and the message is lost"
             : "CONFIRMED: the row was kept until it was published";
     }
 
-    // Counterexample INV-03 (unconfirmed relay): the broker refuses the message (a full queue
-    // with x-overflow reject-publish). With PublishConfirms false (the default), CAP marks it
-    // Succeeded. The second run sets PublishConfirms true.
-    static async Task<string> BrokerDrops()
+    // Counterexample INV-03 (unconfirmed relay). The queue the topic routes to is durable, holds
+    // at most one message (x-max-length 1) with x-overflow reject-publish, and is pre-filled: the
+    // broker refuses every further message routed to it, and with publisher confirms it answers
+    // with a basic.nack. (An unroutable message would not do: under confirms the broker acks it,
+    // and returns it only when mandatory is set.) The raw control proves the nack; then CAP
+    // under test (10.1.0) and CAP 8.3.2 publish, with PublishConfirms false and true.
+    static async Task<string> BrokerNacks()
     {
-        const string ex = "bench.drops", topic = "bench.drops.placed", q = "bench.drops.q";
-        var lost = new List<bool>();
-        foreach (var confirms in new[] { false, true })
+        const string ex = "bench.nacks", topic = "bench.nacks.placed", q = "bench.nacks.q";
+        async Task Prepare(string db)
         {
-            var db = confirms ? "bench_drops_confirms" : "bench_drops_default";
             await ResetDb(db);
             await DeclareQueue(ex, q, topic, new Dictionary<string, object?> { ["x-max-length"] = 1, ["x-overflow"] = "reject-publish" });
             await Fill(ex, topic);
+        }
+
+        await Prepare("bench_nacks_raw");
+        string control;
+        await using (var conn = await Rmq())
+        await using (var ch = await conn.CreateChannelAsync(new CreateChannelOptions(
+                         publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true)))
+        {
+            try
+            {
+                await ch.BasicPublishAsync(ex, topic, false, new BasicProperties { DeliveryMode = DeliveryModes.Persistent }, "raw"u8.ToArray());
+                control = "acked";
+            }
+            catch (RabbitMQ.Client.Exceptions.PublishException e)
+            {
+                control = e.IsReturn ? "returned" : "nacked";
+            }
+        }
+        B.Out.WriteLine($"  control, RabbitMQ.Client with tracked confirms: the broker {control} the message; queue={await Count(q)}");
+
+        var outcome = new Dictionary<string, string>();
+        foreach (var confirms in new[] { false, true })
+        {
+            var db = confirms ? "bench_nacks_10_true" : "bench_nacks_10_false";
+            await Prepare(db);
             using var host = await StartCap(db, ex, new Recorder(), rabbit: o => o.PublishConfirms = confirms);
             await PublishInTransaction(host, db, topic);
             await Task.Delay(TimeSpan.FromSeconds(5));
-            var rows = await PublishedRows(db);
-            var queued = await Count(q);
-            B.Out.WriteLine($"  PublishConfirms={confirms}: cap.published=[{string.Join(", ", rows)}], queue={queued} (the filler alone means the broker refused it)");
-            lost.Add(rows.Count == 1 && rows[0].StartsWith("Succeeded") && queued == 1);
+            var row = string.Join(", ", await PublishedRows(db));
+            outcome[$"test/{confirms}"] = row;
+            B.Out.WriteLine($"  CAP under test, PublishConfirms={confirms}: cap.published=[{row}], queue={await Count(q)}");
             await host.StopAsync();
         }
-        return lost[0]
-            ? $"DEFECT REPRODUCED: a message the broker refused is marked Succeeded and never retried (PublishConfirms false; with true: {(lost[1] ? "the same" : "detected")})"
-            : "UNEXPECTED: CAP did not mark the refused message Succeeded";
+
+        var bench = new DirectoryInfo(AppContext.BaseDirectory);
+        while (bench != null && !Directory.Exists(Path.Combine(bench.FullName, "cap-8.3.2"))) bench = bench.Parent;
+        var old = Path.Combine(bench!.FullName, "cap-8.3.2", "bin", "Release", "net10.0", "Cap832.dll");
+        foreach (var confirms in new[] { false, true })
+        {
+            var db = confirms ? "bench_nacks_8_true" : "bench_nacks_8_false";
+            await Prepare(db);
+            var (code, output) = await Run("dotnet", old, db, ex, topic, confirms.ToString());
+            var row = output.Trim();
+            outcome[$"8.3.2/{confirms}"] = row;
+            B.Out.WriteLine($"  CAP 8.3.2, PublishConfirms={confirms}: cap.published=[{row}] (exit {code}), queue={await Count(q)}");
+        }
+
+        var ok = control == "nacked" && outcome["test/False"].StartsWith("Succeeded")
+                 && outcome["test/True"].StartsWith("Succeeded") && outcome["8.3.2/True"].StartsWith("Failed");
+        return ok
+            ? "DEFECT REPRODUCED: with PublishConfirms true, the CAP under test marks a nacked message Succeeded; CAP 8.3.2 marks it Failed and retries it. "
+              + "With PublishConfirms false (the default), no confirmation is requested and both versions mark it Succeeded"
+            : "UNEXPECTED: see the lines above";
     }
 
     // ---- child process: killed on the n-th BeforePublish ------------------------------------
 
-    public static async Task Child(string db, string exchange, string topic, int killAt, bool publish)
+    public static async Task Child(string db, string exchange, string topic, int killAt, int messages)
     {
         var seen = 0;
         using var all = DiagnosticListener.AllListeners.Subscribe(new Observer<DiagnosticListener>(listener =>
@@ -360,9 +471,9 @@ static class B
             }));
         }));
         using var host = await StartCap(db, exchange, new Recorder());
-        if (publish)
+        if (messages > 0)
         {
-            await PublishInTransaction(host, db, topic);
+            await PublishInTransaction(host, db, topic, messages);
             B.Out.WriteLine("child: commit returned");
         }
         await Task.Delay(TimeSpan.FromSeconds(30));
@@ -386,6 +497,18 @@ static class B
         return (p.HasExited ? p.ExitCode : -999, (await stdout) + (await stderr));
     }
 
+    static async Task<(int Code, string Output)> Run(string file, params string[] args)
+    {
+        var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        var err = await stderr;
+        return (p.ExitCode, (await stdout) + (p.ExitCode == 0 ? "" : err));
+    }
+
     sealed class Observer<T>(Action<T> next) : IObserver<T>
     {
         public void OnNext(T value) => next(value);
@@ -396,9 +519,10 @@ static class B
     // ---- CAP -------------------------------------------------------------------------------
 
     static async Task<IHost> StartCap(string db, string exchange, Recorder? rec = null,
-        Action<CapOptions>? tweak = null, Action<RabbitMQOptions>? rabbit = null)
+        Action<CapOptions>? tweak = null, Action<RabbitMQOptions>? rabbit = null, Action<IServiceCollection>? services = null)
     {
         var builder = Host.CreateApplicationBuilder(Array.Empty<string>());
+        services?.Invoke(builder.Services);
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Debug);
         if (rec != null) builder.Logging.AddProvider(rec);
@@ -415,7 +539,7 @@ static class B
                 o.ConnectionFactoryOptions = f =>
                 {
                     f.RequestedConnectionTimeout = TimeSpan.FromSeconds(3);
-                    f.HandshakeContinuationTimeout = TimeSpan.FromSeconds(3);
+                    f.HandshakeContinuationTimeout = TimeSpan.FromSeconds(3); f.ContinuationTimeout = TimeSpan.FromSeconds(3);
                 };
                 rabbit?.Invoke(o);
             });
@@ -430,7 +554,7 @@ static class B
         return host;
     }
 
-    static async Task PublishInTransaction(IHost host, string db, string topic)
+    static async Task PublishInTransaction(IHost host, string db, string topic, int messages = 1)
     {
         var publisher = host.Services.GetRequiredService<ICapPublisher>();
         var id = Guid.NewGuid().ToString("N");
@@ -442,7 +566,7 @@ static class B
             cmd.Parameters.AddWithValue("id", id);
             await cmd.ExecuteNonQueryAsync();
         }
-        await publisher.PublishAsync(topic, new { OrderId = id });
+        for (var i = 0; i < messages; i++) await publisher.PublishAsync(topic, new { OrderId = id, Line = i });
         await tx.CommitAsync();
     }
 
@@ -526,7 +650,13 @@ static class B
 
     // ---- RabbitMQ --------------------------------------------------------------------------
 
-    static Task<IConnection> Rmq() => new ConnectionFactory { HostName = "localhost", Port = RmqPort }.CreateConnectionAsync();
+    static Task<IConnection> Rmq() => new ConnectionFactory
+    {
+        HostName = "localhost",
+        Port = RmqPort,
+        RequestedConnectionTimeout = TimeSpan.FromSeconds(3),
+        HandshakeContinuationTimeout = TimeSpan.FromSeconds(3),
+    }.CreateConnectionAsync();
 
     static async Task DeclareQueue(string exchange, string queue, string topic, IDictionary<string, object?>? arguments = null)
     {
@@ -577,6 +707,11 @@ static class B
         if (p.ExitCode != 0) throw new Exception($"docker {string.Join(' ', args)}: {await stderr}");
     }
 
+    static void Trace(string what)
+    {
+        if (Environment.GetEnvironmentVariable("BENCH_TRACE") != null) Out.WriteLine($"    [{DateTime.Now:HH:mm:ss}] {what}");
+    }
+
     static Task BrokerDown() => Docker("stop", RmqContainer);
 
     public static async Task EnsureBrokerUp()
@@ -586,14 +721,16 @@ static class B
 
     static async Task BrokerUp()
     {
+        Trace("docker start");
         await Docker("start", RmqContainer);
+        Trace("docker started");
         if (!await WaitFor(TimeSpan.FromSeconds(90), RmqReady)) throw new Exception("RabbitMQ did not come back");
     }
 
     static async Task<bool> RmqReady()
     {
         try { await using var c = await Rmq(); return true; }
-        catch { return false; }
+        catch (Exception e) { Trace($"RabbitMQ not ready: {e.GetType().Name}"); return false; }
     }
 
     static async Task<bool> PgReady()

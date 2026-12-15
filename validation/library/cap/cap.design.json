@@ -71,7 +71,7 @@
         "line": 45,
         "end_line": 49,
         "quote": "await channel.BasicPublishAsync(_exchange, message.GetName(), false, props, message.Body);",
-        "note": "mandatory false and PublishConfirms false by default (CAP.RabbiMQOptions.cs:70): success once written to the channel -> unconfirmed"
+        "note": "mandatory false; PublishConfirms defaults to false (CAP.RabbiMQOptions.cs:70, docs/content/user-guide/en/transport/rabbitmq.md:55), so no confirmation is requested: a message the broker refuses is lost and the row marked Succeeded, which is AMQP's behavior without publisher confirms. With PublishConfirms true, CAP 10.1.0 enables confirms without tracking them and still marks a nacked message Succeeded, where CAP 8.3.2 marked it Failed (bench test broker-nacks; dotnetcore/CAP#1822). Unconfirmed either way"
       },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessor.NeedRetry.cs",
@@ -94,7 +94,7 @@
         "line": 205,
         "end_line": 225,
         "quote": "AND \"StatusName\" IN ('{StatusName.Succeeded}','{StatusName.Failed}')",
-        "note": "the collector deletes expired Succeeded and Failed rows; a Failed row expires at Added + 15 days (IMessageSender.Default.cs:92) whether or not it was ever sent, so require_sent false. With the defaults, retries run out after about 50 minutes, long before"
+        "note": "the collector deletes expired Succeeded and Failed rows; a Failed row expires at Added + FailedMessageExpiredAfter (15 days by default, IMessageSender.Default.cs:92) whether or not it was ever sent, as documented (docs/content/user-guide/en/cap/configuration.md:192-196), so require_sent false. With the defaults, retries run out after about 50 minutes, long before"
       }
     ],
     "design.dedup": [

@@ -3,8 +3,10 @@
 ## Version
 
 - **Library:** dotnetcore/CAP, tag `v10.1.0`, commit `601a52ac251dc971391b0c0da68b5897226563a5`
-  (2026-12-02). The bench uses the NuGet packages `DotNetCore.CAP`, `DotNetCore.CAP.PostgreSql`
-  and `DotNetCore.CAP.RabbitMQ` 10.1.0. Every `file:line` below is in that commit.
+  (2026-12-02). On 2026-12-15 it is also the tip of `master`, the default branch. The bench
+  uses the NuGet packages `DotNetCore.CAP`, `DotNetCore.CAP.PostgreSql` and
+  `DotNetCore.CAP.RabbitMQ` 10.1.0, and can be built against a CAP checkout instead. Every
+  `file:line` below is in that commit.
 - **Set-up:** PostgreSQL 16 storage, RabbitMQ 4 transport, default `CapOptions` and
   `RabbitMQOptions`.
 - **Why CAP rather than Brighter:** CAP's publish path is about 1,000 lines in five files.
@@ -36,15 +38,15 @@ documents at-least-once (`docs/content/user-guide/en/cap/idempotence.md:74`).
 |---|---|---|
 | INV-01, INV-02, INV-07, INV-08, INV-13 | VERIFIED | they hold with every hypothesis withdrawn |
 | INV-05 database-first visibility | VERIFIED | rests on `commit_errors_propagate`, which cites the code |
-| INV-03 recoverable publication gap | REJECTED | with every hypothesis asserted: the broker drops an unconfirmed message and the row is marked sent |
-| LIV-01 eventual publication | REJECTED | with every hypothesis asserted: the collector deletes a row that was never sent |
+| INV-03 recoverable publication gap | REJECTED | with every hypothesis asserted: the broker drops an unconfirmed message and the row is marked sent. AMQP's behavior under the default options; see below |
+| LIV-01 eventual publication | REJECTED | with every hypothesis asserted: the collector deletes a row that was never sent. Documented; see below |
 | INV-06, LIV-02 | UNKNOWN, contradicted premise | `single_instance(outbox_cleanup)`, contradicted by the code; LIV-02 also `fair_progress` |
 | LIV-05 | UNKNOWN, contradicted premise | `fair_progress`, contradicted by the bench (poison row) |
 
 Worst case, every hypothesis withdrawn (for information): REJECTED on INV-03, INV-05, INV-06,
 LIV-01 and LIV-02.
 
-`tests/library_cap.rs` keeps this verdict as a regression test.
+`tests/library_cap.rs` keeps this verdict as a test.
 
 ## Each premise
 
@@ -54,16 +56,40 @@ LIV-01 and LIV-02.
 | `workers_keep_no_volatile_state` | source: the retry pass rereads `Scheduled` and `Failed` rows from the database (`IDataStorage.PostgreSql.cs:348-353`); the retry count is stored with each state change (`:312-321`) | **confirmed by the code and by two tests**: `kill-after-commit`, `kill-mid-retry-pass` |
 | `expiry_reads_current_state` | source: one `DELETE … FOR UPDATE SKIP LOCKED` selects and deletes on the row's current status (`IDataStorage.PostgreSql.cs:211-222`) | **confirmed by the code** |
 | `single_instance(outbox_cleanup)` | contradicted: every CAP host starts a collector (`IProcessingServer.Cap.cs:95-103`); CAP is documented for several instances (`configuration.md:139-140`) | **the test finds no fault**: `two-collectors`. Keel stays UNKNOWN: it does not model several collectors, and one test is not a proof |
-| `fair_progress` | no source in the code; contradicted by the bench | **defect reproduced**: `poison-row` |
+| `fair_progress` | no source in the code; contradicted by the bench | **defect reproduced**: `poison-row`, and `serializer-rollback` for a realistic cause, on 10.1.0 and on `master` |
 
 Two behaviors are not premises: they break INV-03 and LIV-01 with every hypothesis asserted.
-The bench reproduces both:
+The bench reproduces both. Neither is a defect of CAP's default configuration: one is AMQP's
+behavior without publisher confirms, the other is documented. The defect is in the option
+meant to close INV-03.
 
 | Counterexample | Outcome |
 |---|---|
-| INV-03: the broker refuses a message, CAP marks it `Succeeded` | **defect reproduced**: `broker-drops`, with `PublishConfirms` false (the default) and true. With true, this is the regression found earlier (`validation/blind/cap/repro`) |
-| LIV-01: the collector deletes a `Failed` row with retries left | **defect reproduced**: `failed-row-expires`. With the defaults, the failure has to last 15 days (or the retry processor stop for that long) |
-| LIV-01: CAP gives up after `FailedRetryCount` attempts | **reproduced, documented** (`messaging.md:155-159`): `broker-down-gives-up`. `FailedThresholdCallback` is the documented hook |
+| INV-03: the broker refuses a message, CAP marks it `Succeeded` | **AMQP's behavior with the default options**: `PublishConfirms` is false (`rabbitmq.md:55`), so no confirmation is requested and a refused message is lost without a trace. `broker-nacks` |
+| the same, with `PublishConfirms` true | **defect reproduced, a regression**: CAP 10.1.0 and `master` still mark the nacked message `Succeeded`; CAP 8.3.2 marks it `Failed` and retries it. `broker-nacks`. Already reported: [dotnetcore/CAP#1822](https://github.com/dotnetcore/CAP/issues/1822) (open), with this reproduction in a comment |
+| LIV-01: the collector deletes a `Failed` row with retries left | **documented**: a failed message "will be removed from the database after `FailedMessageExpiredAfter` seconds" (`configuration.md:192-196`), 15 days by default, whether or not it was ever sent. `failed-row-expires` |
+| LIV-01: CAP gives up after `FailedRetryCount` attempts | **documented** (`messaging.md:155-159`); `FailedThresholdCallback` is the documented hook. `broker-down-gives-up` |
+
+### How `broker-nacks` makes the broker refuse
+
+The topic routes to a durable queue declared with `x-max-length: 1` and
+`x-overflow: reject-publish`, filled with one message beforehand. RabbitMQ refuses every further
+message routed to it, and under publisher confirms answers with a `basic.nack`.
+
+An unroutable message would not do: under confirms, the broker acks it, and returns it
+(`basic.return`) only when `mandatory` is set.
+
+A control publishes with RabbitMQ.Client, confirms enabled and tracked: it gets a nack
+(`PublishException`, not a return). Then each version publishes in a CAP transaction:
+
+| | `PublishConfirms` false | `PublishConfirms` true |
+|---|---|---|
+| CAP 10.1.0 and `master` | `Succeeded`, message in no queue | `Succeeded`, message in no queue |
+| CAP 8.3.2 | `Succeeded`, message in no queue | `Failed`, retries 3: the nack is seen and the retry pass will try again |
+
+Since d3e90d88 (the RabbitMQ.Client 7 upgrade, in 8.3.3), channels are created with confirms
+enabled but not tracked (`new CreateChannelOptions(_isPublishConfirms, false)`,
+`IConnectionChannelPool.Default.cs:138`), so `BasicPublishAsync` does not wait for them.
 
 ### The defect `fair_progress` hides
 
@@ -73,14 +99,49 @@ the whole read. `GetSafelyAsync` logs a warning and returns nothing (`IProcessor
 so the pass retries nothing. The next pass reads the same rows and fails the same way.
 
 While that row stays, no message is retried: neither one whose first send failed, nor one whose
-process died between the commit and the send. First sends are unaffected, since they do not go
-through the read. A row can be unreadable when it was written under another serializer
-configuration, truncated or edited by hand.
+process died between the commit and the send. `FailedThresholdCallback` never fires. First sends
+are unaffected, since they do not go through the read.
 
-The test inserts two `Failed` rows: one with valid content, one with truncated content. For 15 s,
-with a retry pass every second, the valid row is never retried, and the warning
-`Get messages from storage failed` is logged at each pass. When the bad row is deleted, the valid
-row is published within a second.
+Two tests reproduce it, on the 10.1.0 packages and on CAP built from `master`
+([`bench/master-results.txt`](bench/master-results.txt)):
+
+- **`poison-row`, the mechanism.** Two `Failed` rows: one with valid content, one with
+  truncated content. For 15 s, with a retry pass every second, the valid row is never retried,
+  and the warning `Get messages from storage failed` is logged at each pass. When the bad row is
+  deleted, the valid row is published within a second.
+- **`serializer-rollback`, a realistic cause.** Version 2 of an application replaces
+  `ISerializer` (the documented extension point, `serialization.md`) with one that stores the
+  content compressed. During a rolling rollback to version 1, both versions run when the broker
+  goes down, and each leaves a message waiting for a retry. Version 2 then stops. Version 1,
+  with CAP's JSON serializer, cannot read version 2's row (`JsonException: 'H' is an invalid
+  start of a value`), so its own message is never retried. When version 2's row is deleted,
+  version 1's message is published.
+
+A renamed or deleted message type does not cause it: on the publish side, `Value` is read back
+untyped (`JsonUtf8Serializer.Deserialize<Message>`).
+
+No CAP issue reports it, as of 2026-12-15. The searches covered "Get messages from storage
+failed", deserialize, NeedRetry, ISerializer, custom serializer and retry. The closest results
+are #1757 (the retry processor not restarted after a resume, fixed in 8.4.1), #847
+(compatibility across 3.0) and #1171 (base64 on consumer deserialization failure); none of them
+is this. The draft issue is [`issues/retry-pass-blocked-by-unreadable-row.md`](issues/retry-pass-blocked-by-unreadable-row.md).
+
+## Observed along the way
+
+Commit-time blocking: with the broker down, a publish in a CAP transaction sometimes takes 80 to
+105 s to return from `CommitAsync`, against about 30 ms on other runs. Two pieces of code are
+involved:
+
+- the first send runs on the caller's thread, after the commit (`IDispatcher.Default.cs:89-106`);
+- `GetConnection` waits synchronously for a new connection (`.GetAwaiter().GetResult()`) while
+  holding the pool's lock (`IConnectionChannelPool.Default.cs:74-82`), so the caller and the
+  background processors queue behind each other.
+
+[dotnetcore/CAP#1431](https://github.com/dotnetcore/CAP/issues/1431) (closed in 2023) reports
+the same symptom. Neither the cause nor how often it happens was measured.
+
+It is not a premise of the model. The bench avoids it: `kill-mid-retry-pass` makes its waiting
+rows by killing a process after its commit, not by publishing while the broker is down.
 
 ## Not tested, and why
 
@@ -110,14 +171,21 @@ Timing options are shortened so that each test takes seconds:
 | `FailedRetryInterval` | 1 s | 60 s |
 | `FallbackWindowLookbackSeconds` | 2 s | 240 s |
 | `CollectorCleaningInterval` | 1 s | 300 s |
-| RabbitMQ client connection and handshake timeouts | 3 s | the client's defaults |
+| RabbitMQ client connection, handshake and continuation timeouts | 3 s | the client's defaults |
 
-Two tests change one more option, and say so:
+Three tests change more, and say so:
 - `broker-down-gives-up` sets `FailedRetryCount` to 3 (default 50);
-- `failed-row-expires` sets `FailedMessageExpiredAfter` to 3 s (default 15 days).
+- `failed-row-expires` sets `FailedMessageExpiredAfter` to 3 s (default 15 days);
+- `broker-nacks` also runs CAP 8.3.2 ([`bench/cap-8.3.2`](bench/cap-8.3.2)), the last release
+  before the RabbitMQ.Client 7 upgrade.
 
 Run it from `bench/` with `./run.ps1`, which starts the two containers, builds and runs every
-test. `./run.ps1 <test>` runs a single test. [`bench/results.txt`](bench/results.txt) is the
-output of the last full run.
+test. `./run.ps1 <test>` runs a single test, and `./run.ps1 all <CAP checkout>` builds against
+CAP's source. [`bench/results.txt`](bench/results.txt) is the last full run on the 10.1.0
+packages; [`bench/master-results.txt`](bench/master-results.txt) holds the three defect tests on
+`master`.
 
-Nothing has been reported upstream.
+## Upstream
+
+Nothing has been posted. `issues/` holds the draft for the one defect not yet reported. The
+`PublishConfirms` defect is already [dotnetcore/CAP#1822](https://github.com/dotnetcore/CAP/issues/1822).

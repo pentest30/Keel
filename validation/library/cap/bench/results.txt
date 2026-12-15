@@ -1,13 +1,14 @@
+CAP under test: DotNetCore.CAP 10.1.0+601a52ac251dc971391b0c0da68b5897226563a5 (net10.0)
 == kill-after-commit
   child exit -1: child: killed on BeforePublish #1
   after the kill: orders=1, cap.published=[Scheduled retries=0], queue=0
   after a restart: cap.published=[Succeeded retries=0], queue=1
 [kill-after-commit] RESULT: CONFIRMED: the Scheduled row survives the kill; the restarted retry pass publishes it, once
 == kill-mid-retry-pass
-  five messages committed while the broker was down: [Failed retries=3, Failed retries=3, Failed retries=3, Failed retries=3, Failed retries=3]
+  five messages committed in one transaction, the process killed before the first send: [Scheduled retries=0, Scheduled retries=0, Scheduled retries=0, Scheduled retries=0, Scheduled retries=0]
   child exit -1: child: killed on BeforePublish #3
-  after the kill: cap.published=[Succeeded retries=3, Succeeded retries=3, Failed retries=3, Failed retries=3, Failed retries=3], queue=2
-  after a restart: cap.published=[Succeeded retries=3, Succeeded retries=3, Succeeded retries=3, Succeeded retries=3, Succeeded retries=3], delivered 5 copies of 5 messages
+  after the kill: cap.published=[Succeeded retries=0, Succeeded retries=0, Scheduled retries=0, Scheduled retries=0, Scheduled retries=0], queue=2
+  after a restart: cap.published=[Succeeded retries=0, Succeeded retries=0, Succeeded retries=0, Succeeded retries=0, Succeeded retries=0], delivered 5 copies of 5 messages
 [kill-mid-retry-pass] RESULT: CONFIRMED: all five published after the restart (0 duplicate(s))
 == two-collectors
   seeded: Failed expired=2000, Failed live=500, Scheduled no-expiry=1000, Succeeded expired=4000, Succeeded live=500
@@ -20,23 +21,34 @@
     Warning MessageNeedToRetryProcessor: Get messages from storage failed. Retrying... [JsonException: Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed. Path: $.Headers.cap-msg-id | LineNumber: 0 | BytePositionInLine: 25.]
   row 9002 deleted: queue=1 within 15 s
 [poison-row] RESULT: DEFECT REPRODUCED: one unreadable row stops every retry; the other row is published as soon as it is removed
+== serializer-rollback
+  versions 2 (compressing serializer) and 1 (CAP's JSON) running, broker down, one message each: cap.published=[Failed retries=3, Failed retries=3]
+  version 2 stopped: the rollback is done
+  broker back for 15 s, a retry pass every second: cap.published=[Failed retries=3, Failed retries=3], queue=0, 'Get messages from storage failed' logged 19 time(s)
+    Warning MessageNeedToRetryProcessor: Get messages from storage failed. Retrying... [JsonException: 'H' is an invalid start of a value. Path: $ | LineNumber: 0 | BytePositionInLine: 0.]
+  version 2's row deleted: queue=1 within 15 s
+[serializer-rollback] RESULT: DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message
 == broker-down-gives-up
   broker down, commit returned to the caller without an error; cap.published=[Failed retries=3]
   broker back for 15 s: cap.published=[Failed retries=3], queue=0
-[broker-down-gives-up] RESULT: DEFECT REPRODUCED (documented): the row stays Failed once its retries are used up and is never published
+[broker-down-gives-up] RESULT: REPRODUCED, DOCUMENTED (messaging.md:155-159): the row stays Failed once its retries are used up and is never published
 == failed-row-expires
   broker down: the row was last seen as 'Failed retries=3', then deleted by the collector
   broker back for 10 s: cap.published=[], queue=0
-[failed-row-expires] RESULT: DEFECT REPRODUCED: the unsent row expired with retries left (Failed retries=3, limit 50) and the message is lost
-== broker-drops
-  PublishConfirms=False: cap.published=[Succeeded retries=0], queue=1 (the filler alone means the broker refused it)
-  PublishConfirms=True: cap.published=[Succeeded retries=0], queue=1 (the filler alone means the broker refused it)
-[broker-drops] RESULT: DEFECT REPRODUCED: a message the broker refused is marked Succeeded and never retried (PublishConfirms false; with true: the same)
+[failed-row-expires] RESULT: REPRODUCED, DOCUMENTED (FailedMessageExpiredAfter, configuration.md:192-196): the unsent row expired with retries left (Failed retries=3, limit 50) and the message is lost
+== broker-nacks
+  control, RabbitMQ.Client with tracked confirms: the broker nacked the message; queue=1
+  CAP under test, PublishConfirms=False: cap.published=[Succeeded retries=0], queue=1
+  CAP under test, PublishConfirms=True: cap.published=[Succeeded retries=0], queue=1
+  CAP 8.3.2, PublishConfirms=False: cap.published=[Succeeded retries=0] (exit 0), queue=1
+  CAP 8.3.2, PublishConfirms=True: cap.published=[Failed retries=3] (exit 0), queue=1
+[broker-nacks] RESULT: DEFECT REPRODUCED: with PublishConfirms true, the CAP under test marks a nacked message Succeeded; CAP 8.3.2 marks it Failed and retries it. With PublishConfirms false (the default), no confirmation is requested and both versions mark it Succeeded
 == summary
 kill-after-commit      CONFIRMED: the Scheduled row survives the kill; the restarted retry pass publishes it, once
 kill-mid-retry-pass    CONFIRMED: all five published after the restart (0 duplicate(s))
 two-collectors         CONFIRMED: two collectors deleted the 6000 expired rows between them (3000 + 3000) and nothing else
 poison-row             DEFECT REPRODUCED: one unreadable row stops every retry; the other row is published as soon as it is removed
-broker-down-gives-up   DEFECT REPRODUCED (documented): the row stays Failed once its retries are used up and is never published
-failed-row-expires     DEFECT REPRODUCED: the unsent row expired with retries left (Failed retries=3, limit 50) and the message is lost
-broker-drops           DEFECT REPRODUCED: a message the broker refused is marked Succeeded and never retried (PublishConfirms false; with true: the same)
+serializer-rollback    DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message
+broker-down-gives-up   REPRODUCED, DOCUMENTED (messaging.md:155-159): the row stays Failed once its retries are used up and is never published
+failed-row-expires     REPRODUCED, DOCUMENTED (FailedMessageExpiredAfter, configuration.md:192-196): the unsent row expired with retries left (Failed retries=3, limit 50) and the message is lost
+broker-nacks           DEFECT REPRODUCED: with PublishConfirms true, the CAP under test marks a nacked message Succeeded; CAP 8.3.2 marks it Failed and retries it. With PublishConfirms false (the default), no confirmation is requested and both versions mark it Succeeded

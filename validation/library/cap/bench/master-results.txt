@@ -1,0 +1,29 @@
+CAP under test: DotNetCore.CAP 10.1.0+601a52ac251dc971391b0c0da68b5897226563a5 (cap-source)
+== poison-row
+  inserted row 9001 (Failed, valid content) and row 9002 (Failed, truncated content)
+  after 15 s (a retry pass every second): queue=0, row 9001 retries=1, 'Get messages from storage failed' logged 15 time(s)
+    Warning MessageNeedToRetryProcessor: Get messages from storage failed. Retrying... [JsonException: Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed. Path: $.Headers.cap-msg-id | LineNumber: 0 | BytePositionInLine: 25.]
+  row 9002 deleted: queue=1 within 15 s
+[poison-row] RESULT: DEFECT REPRODUCED: one unreadable row stops every retry; the other row is published as soon as it is removed
+== summary
+poison-row             DEFECT REPRODUCED: one unreadable row stops every retry; the other row is published as soon as it is removed
+CAP under test: DotNetCore.CAP 10.1.0+601a52ac251dc971391b0c0da68b5897226563a5 (cap-source)
+== serializer-rollback
+  versions 2 (compressing serializer) and 1 (CAP's JSON) running, broker down, one message each: cap.published=[Failed retries=3, Failed retries=3]
+  version 2 stopped: the rollback is done
+  broker back for 15 s, a retry pass every second: cap.published=[Failed retries=3, Failed retries=3], queue=0, 'Get messages from storage failed' logged 20 time(s)
+    Warning MessageNeedToRetryProcessor: Get messages from storage failed. Retrying... [JsonException: 'H' is an invalid start of a value. Path: $ | LineNumber: 0 | BytePositionInLine: 0.]
+  version 2's row deleted: queue=1 within 15 s
+[serializer-rollback] RESULT: DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message
+== summary
+serializer-rollback    DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message
+CAP under test: DotNetCore.CAP 10.1.0+601a52ac251dc971391b0c0da68b5897226563a5 (cap-source)
+== broker-nacks
+  control, RabbitMQ.Client with tracked confirms: the broker nacked the message; queue=1
+  CAP under test, PublishConfirms=False: cap.published=[Succeeded retries=0], queue=1
+  CAP under test, PublishConfirms=True: cap.published=[Succeeded retries=0], queue=1
+  CAP 8.3.2, PublishConfirms=False: cap.published=[Succeeded retries=0] (exit 0), queue=1
+  CAP 8.3.2, PublishConfirms=True: cap.published=[Failed retries=3] (exit 0), queue=1
+[broker-nacks] RESULT: DEFECT REPRODUCED: with PublishConfirms true, the CAP under test marks a nacked message Succeeded; CAP 8.3.2 marks it Failed and retries it. With PublishConfirms false (the default), no confirmation is requested and both versions mark it Succeeded
+== summary
+broker-nacks           DEFECT REPRODUCED: with PublishConfirms true, the CAP under test marks a nacked message Succeeded; CAP 8.3.2 marks it Failed and retries it. With PublishConfirms false (the default), no confirmation is requested and both versions mark it Succeeded
