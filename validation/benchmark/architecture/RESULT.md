@@ -79,3 +79,10 @@ Questions the pilot leaves open, each needing its own pre-registered test:
 2. **Cases beyond the ceiling.** Designs that are long, unusual, or combine several mechanisms, where the unaided model is likely to err. They must be chosen without selecting for cases where AI fails: written first, then run on all arms.
 3. **Ablation of the vocabulary.** Synthesis from lower-level primitives, to test whether patterns such as the outbox emerge without being named.
 4. **Scaling the search.** Synthesis over three authorities and two steps does not finish in 10 minutes today.
+
+## Provenance (added when published, 2026-12-16)
+
+The protocol commit cited above (2cb92c4) was never pushed, and it is not in this
+repository; neither are the pilot's `README.md`, cases and briefs. The ground truth
+published here is the one that was scored, but a reader cannot check that its SHA-256
+was registered before the runs. Read the pilot as unverified on that point.

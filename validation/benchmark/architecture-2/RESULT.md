@@ -102,3 +102,8 @@ What Keel did provide, every time, is a computed status:
 - the deployment orders.
 
 The tests have not measured whether that is worth its cost. A further test would need a different question, for example auditability or reproducibility, rather than "more correct verdicts".
+
+## Provenance (added when published, 2026-12-16)
+
+The pre-registration and the results are published together. Their order (12:24, then
+13:03 on 2026-12-14) is the one their commits declare; no public timestamp attests it.
