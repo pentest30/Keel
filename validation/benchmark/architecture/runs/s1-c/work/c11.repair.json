@@ -1,0 +1,148 @@
+{
+  "conditional_repairs": [
+    {
+      "changes": [
+        "request path: step 1 DB_COMMIT[check+effect] -> DB_COMMIT[check+effect+history]",
+        "background: add RECONSTRUCT+RELAY(history)"
+      ],
+      "conditions": [
+        "requires committed change history (CDC) (for DB_COMMIT[check+effect+history]), availability unknown"
+      ],
+      "distance": 2,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[check+effect]",
+          "position": 1,
+          "to": "DB_COMMIT[check+effect+history]"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RECONSTRUCT+RELAY(history)"
+        }
+      ],
+      "equivalents": [],
+      "id": "db:C.ceh>P|hrelay|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceh>P|hrelay|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": true,
+            "outbox": false,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "publish"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "history_relay"
+          }
+        ]
+      },
+      "recognized": "CDC + deterministic event reconstruction + Direct dual write",
+      "signature": "authority=database | DB_COMMIT[check+effect+history] -> PUBLISH(direct) | workers: RECONSTRUCT+RELAY(history) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "eager direct publish with durable fallback"
+      ],
+      "unknown_capabilities": [
+        {
+          "capability": "committed_change_history",
+          "declared": "unknown",
+          "label": "committed change history (CDC)",
+          "needed_for": "DB_COMMIT[check+effect+history]"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    }
+  ],
+  "current": {
+    "id": "c11",
+    "reasons": [
+      "INV-03",
+      "LIV-01",
+      "LIV-03"
+    ],
+    "recognized": "Direct dual write",
+    "signature": "authority=database | DB_COMMIT[check+effect] -> PUBLISH(direct) | dedup=Atomic",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "verified_repair",
+  "problem": "1.1 order service",
+  "search": {
+    "admissible": 76,
+    "candidates_verified": 930,
+    "current_longer_than_search": false,
+    "max_steps": 2,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-03, LIV-01, LIV-03); closest VERIFIED repair: 2 change(s) (request path: step 1 DB_COMMIT[check+effect] -> DB_COMMIT[check+effect+outbox]; background: add RELAY(outbox)), giving db:C.ceo>P|orelay|dedup (Transactional Outbox + Direct dual write)",
+  "verified_repairs": [
+    {
+      "changes": [
+        "request path: step 1 DB_COMMIT[check+effect] -> DB_COMMIT[check+effect+outbox]",
+        "background: add RELAY(outbox)"
+      ],
+      "distance": 2,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[check+effect]",
+          "position": 1,
+          "to": "DB_COMMIT[check+effect+outbox]"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RELAY(outbox)"
+        }
+      ],
+      "equivalents": [],
+      "id": "db:C.ceo>P|orelay|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceo>P|orelay|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": true,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "publish"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "outbox_relay"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox + Direct dual write",
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] -> PUBLISH(direct) | workers: RELAY(outbox) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "eager direct publish with durable fallback"
+      ],
+      "verdict": "VERIFIED"
+    }
+  ]
+}

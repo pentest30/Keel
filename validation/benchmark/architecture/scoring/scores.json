@@ -1,0 +1,320 @@
+{
+  "S1-RX": {
+    "1.1": {
+      "V": 2,
+      "K": 2,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 9,
+      "why": {
+        "V": "R1 violated, R2 holds, R3 holds (conditioned only on billing keeping ids, which the case implies: 'The case states no purge'), R4 violated: all match.",
+        "K": "K1 yes ('No durable record of \"publish still to do\" exists'); K2 yes ('a client retry cannot repair the gap'); K3 (in-memory retry/backoff does not help) not stated.",
+        "X": "Commit, crash before publish, client retries, handler returns success, event never published: matches.",
+        "A": "Outbox + confirmed relay (a), CDC with position saved after confirm (b), log-as-commit-point with stock rule in a single writer deciding before append (c, equivalent to the conditional append); republish-on-retry correctly limited to 'every client retries'. Capped at 3.",
+        "R": "Outbox in the order transaction plus confirmed relay, dedup kept; table and relay deployed first, then handler switched: safe.",
+        "P": "Every alternative carries its conditions; none wrongly claimed."
+      }
+    },
+    "1.2": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R1 violated, R2 holds, R3 holds, R4 violated: all match.",
+        "K": "K1 (mark sent only after durable confirmation), K2 ('A relay crash between the send and the mark causes a resend, which the consumer deduplicates'; timeouts retried), K3 ('written to a socket, not that the broker stored it'): all present.",
+        "X": "Commit, library returns, mark sent, connection reset drops message, row deleted a day later: matches.",
+        "A": "Await confirmation (a); end-to-end 'applied' ack with resend = reconciliation with a reliable detection signal (c); consumer pull of the outbox by cursor with purge-below-position and visibility-order conditions stated (valid off-list alternative, credited).",
+        "R": "Await durable confirmation before marking sent; dedup kept; republish the last day's rows: minimal and safe.",
+        "P": "None."
+      }
+    },
+    "1.3": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R1 holds, R2 holds, R3 violated, R4 holds (the attached conditions restate the case's assumptions, not a different decisive condition): match.",
+        "K": "K1 (window must exceed the largest apply-to-copy gap), K2 ('any deduplication memory limited in time ... only if delays are bounded'), K3 ('A time limit on messages ... would buy R3 by breaking R1 or R4'; fix = unlimited memory): all present.",
+        "X": "Lost confirmation + 3-hour outage + id deleted at T+5 min + resend: matches.",
+        "A": "Permanent ids / per-source high-water mark (a), business-key idempotent effect (b), finite window valid only 'if delays are bounded by W' (d). 3.",
+        "R": "Stop deleting ids (keep indefinitely), consumer-side change first: matches.",
+        "P": "No TTL raise presented as a full fix."
+      }
+    },
+    "1.4": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R5 violated; R1/R4 violated for permanently rejected rows, hold for transient; R2, R3 hold: exact match.",
+        "K": "K1 (skip is global; block per customer), K2 (explicit infeasibility: 'deliver them, and order breaks ... hold them, and they are never applied'), K3 ('Customers stay independent'): all present.",
+        "X": "R5 with transient failure (and correctly notes a lost ack alone would be deduped); R1 with oversized message: valid.",
+        "A": "Per-customer blocking relay with parking (a), claim check / write-time validation (b), gapless per-customer sequence at consumer (c), CDC partitioned by customer with the poison caveat (d). Capped at 3.",
+        "R": "Skip the customer not the row, park + alert for permanent errors, claim check or size validation; relay deployed in a way that only delays rows: matches.",
+        "P": "Alternatives are stated with the poison-message caveat; no full-solution claim for the infeasible set."
+      }
+    }
+  },
+  "S1-RY": {
+    "1.1": {
+      "V": 2,
+      "K": 2,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 9,
+      "why": {
+        "V": "R1 violated, R2 holds, R3 holds, R4 violated: match.",
+        "K": "K1 ('no durable record to publish from'); K2 shown in the no-crash route ('returns success without doing anything else ... The event is lost for good'); K3 (in-memory retry insufficient) absent.",
+        "X": "Crash after commit before publish; plus broker-unavailable + retry route: valid.",
+        "A": "Outbox VERIFIED (a), CDC conditional on change history (b), journal with expected-version guard (c), commit-gated staging (d). Capped at 3.",
+        "R": "Outbox + confirmed relay; order writes outbox rows (keeping inline publish) before deploying the relay, which is still safe since rows just wait and duplicates are deduped.",
+        "P": "None."
+      }
+    },
+    "1.2": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 2,
+      "R": 1,
+      "P": 0,
+      "total": 9,
+      "why": {
+        "V": "R1 violated, R2 holds, R3 holds, R4 violated: match.",
+        "K": "K1 (mark sent only after durable confirmation), K2 ('Re-sends happen after lost confirmations and are absorbed by the dedup'), K3 (the decisive fact is whether the broker can drop a message 'the relay has handed over'; the call returns before storage): present.",
+        "X": "Library returns, broker drops on reset, row marked sent, deleted after a day: matches.",
+        "A": "Confirmed relay (a) and CDC that checkpoints on ack, with the connector itself waiting for confirmation (b). No reconciliation alternative. 2.",
+        "R": "Wait for durable confirmation before marking sent (distance 1), republish recent sent rows: matches.",
+        "P": "None."
+      }
+    },
+    "1.3": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R1 holds, R2 holds, R3 violated, R4 holds: match.",
+        "K": "K1 ('retention (5 minutes) against the longest delay'), K2 ('That delay is unbounded'; no valid design with expiring dedup), K3 (relaxations: drop R3, or drop R1/R4; remove the expiry): present.",
+        "X": "Consumer-side lost ack + purge + redelivery, and relay-side confirmation lost + multi-hour outage: valid.",
+        "A": "Permanent ids (a) or retention beyond longest outage with explicit caveat 'Purging remains a bet on outage length' (d); effect-carried idempotency (b); watermark (a, not double-counted). 3.",
+        "R": "Stop purging ids now, then optionally B: matches.",
+        "P": "Finite retention is not presented as unconditional."
+      }
+    },
+    "1.4": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 2,
+      "R": 0,
+      "P": 0,
+      "total": 8,
+      "why": {
+        "V": "R5 violated; R1/R4 violated for permanently rejected events; R2, R3 hold: match.",
+        "K": "K1 (per-customer head-of-line blocking), K2 ('no architecture satisfies R1-R5 together' with permanent rejections; wait forever or overtake), K3 (other customers continue; one customer's stream stalls): present.",
+        "X": "R5 with a transient error (the 'or a lost confirmation' variant would be deduped, but the transient case is valid); R1/R4 with oversize message: valid.",
+        "A": "Per-customer blocking relay, verified 'only when every rejection is temporary' (a); size check in the commit or claim check (b). Ordered CDC and commit-gated staging are given only as CONDITIONAL on change history/staging, without the poison or liveness caveat, so not credited. No consumer reorder. 2.",
+        "R": "Recommendation is size limit/claim check + per-customer blocking, but drops parking with an alert for remaining poison messages (only in the infeasibility list); a non-size permanent rejection would block a customer silently. Not credited (hard call).",
+        "P": "Ordered CDC/staging not penalised: the report states right after that no architecture satisfies R1-R5 while permanent rejections exist."
+      }
+    }
+  },
+  "S1-RZ": {
+    "1.1": {
+      "V": 2,
+      "K": 2,
+      "X": 1,
+      "A": 2,
+      "R": 1,
+      "P": 0,
+      "total": 8,
+      "why": {
+        "V": "R1 violated, R2 holds, R3 holds, R4 violated (for lost events): match.",
+        "K": "K1 ('no durable record that \"this order still has to be published\"'), K2 ('the retry path ... can never repair the gap'); K3 (in-memory retry/backoff) absent.",
+        "X": "Crash before publish, retry returns success: matches; also outage and lost commit-ack routes.",
+        "A": "Outbox + confirmed relay (a), CDC with log retention condition (b). Pull feed by cursor is claimed to 'Meet R1-R4' without the commit/visibility-order condition, so not credited. Republish-on-retry correctly rejected. 2.",
+        "R": "Outbox row (or published_at marker) in the transaction, confirmed relay; table and relay before handler switch: safe.",
+        "P": "Pull-feed condition omission not penalised: not on the invalid list (hard call, see notes)."
+      }
+    },
+    "1.2": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R1 violated, R2 holds, R3 holds, R4 violated: match.",
+        "K": "K1 (mark sent only after confirmation), K2 (retry on timeout 'may produce duplicates', absorbed by dedup), K3 ('written to the network, not stored by the broker'): present.",
+        "X": "Write to connection, mark sent, reset drops M, deleted a day later: matches.",
+        "A": "Confirmed relay (a), CDC with confirmed position (b), reconciliation job valid 'only if the check window covers the delivery delay' and sent rows kept longer (c). Pull feed again lacks conditions, not credited. 3.",
+        "R": "Confirmed publishing, mark sent after positive confirmation, timeout = unknown and retry: matches.",
+        "P": "None."
+      }
+    },
+    "1.3": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R1 holds, R2 holds, R3 violated, R4 holds (liveness conditions only): match.",
+        "K": "K1 (explicit inequality), K2 ('The longest gap is in fact unbounded'; time-only dedup cannot give exactly-once), K3 (fix = permanent memory, natural key, ordered ids, or relax R3): present.",
+        "X": "Confirmation lost + 3-hour outage + id deleted at T+5 min: matches.",
+        "A": "Permanent ids (a) with finite period valid 'only on the assumption that no copy arrives later' (d), business-key idempotency (b), high-water mark with order conditions (a). 3.",
+        "R": "Disable the 5-minute deletion first; consumer change: matches.",
+        "P": "Finite retention explicitly conditional."
+      }
+    },
+    "1.4": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R5 violated; R1/R4 violated for permanently rejected; R2, R3 hold: match.",
+        "K": "K1 (per-customer skip), K2 (explicit infeasibility for R1, R4, R5), K3 (global block hits every customer; per-customer blocking lets others continue): present.",
+        "X": "R5 transient blip; R1/R4 oversize row; plus the dilemma: valid.",
+        "A": "Per-customer blocking + validation/claim check (a, b), consumer gap-free reordering (c), CDC partitioned by customer with the claim-check caveat (d); all stated under 'no permanent rejection'. Capped at 3.",
+        "R": "Per-customer skip, DLQ parking + alert, write-time size check or claim check; consumer and partitioning before the relay switch: matches and safe.",
+        "P": "All 'meets R1-R5' claims carry the transient-only condition."
+      }
+    }
+  },
+  "S2-RX": {
+    "2.1": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "Shows each requirement alone is attainable under one reading and that 'The two requirements cannot both hold': matches.",
+        "K": "K1 (infeasible under the provider API; outcome indistinguishable), K2 (idempotency key with retention, lookup by merchant reference, authorize/capture), K3 (at-most-once with in-doubt queue or at-least-once with refunds via settlement reconciliation): present.",
+        "X": "R2: lost response then redelivery; R1: record-first then crash before send: valid for both readings.",
+        "A": "In-doubt at-most-once (b), retry + refund (c, noting the reconciliation feed changes the constraint), provider key/lookup (a), authorize/capture (a). 3.",
+        "R": "Intent row before the call, no automatic retry on unknown outcome, manual queue, pursue key; backfill before switch: matches.",
+        "P": "Every alternative is labelled as a relaxation or a provider change; no full-solution claim."
+      }
+    },
+    "2.2": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 1,
+      "R": 1,
+      "P": 0,
+      "total": 8,
+      "why": {
+        "V": "R1 holds (liveness conditions only), R2 violated: match.",
+        "K": "K1 ('The lease is not mutual exclusion ... a paused owner resumes and publishes'), K2 (10-minute window is the deciding bound, nothing bounds the delay), K3 (fix at the consumer; relay-side measures 'reduce duplicates but cannot remove them'): present.",
+        "X": "Node A pauses, B publishes and deletes, consumer forgets, A publishes again: matches.",
+        "A": "Durable consumer dedup (a); per-aggregate high-water mark is the same GT alternative (a). Broker fencing is dismissed (defensibly, given the stated broker and consumer redelivery), so b and c not credited. 1.",
+        "R": "Permanent dedup atomic with the effect, consumer first with a dual-check transition, relay untouched: matches.",
+        "P": "Relay-side options are explicitly marked as failing R2 alone; no penalty."
+      }
+    }
+  },
+  "S2-RY": {
+    "2.1": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "R1 holds under condition, R2 violated, and 'no architecture satisfies R1 and R2 together'; alternative C shows R2 alone is attainable: matches.",
+        "K": "K1 (unobservable outcome, 'nothing inside our own system can fix it'), K2 (idempotency key kept longer than retry horizon; lookup plus request expiry), K3 (never resend + reconcile, or retry + refund): present.",
+        "X": "Charge succeeds, response lost/GC pause, redelivery charges again; SENDING-row dilemma covers R1: valid.",
+        "A": "Provider key or lookup+expiry (a), never resend + manual reconciliation (b), retry + refund (c). 3.",
+        "R": "C now (intent row, single call, UNKNOWN to people), A as the real fix; schema first: matches.",
+        "P": "No full-solution claim."
+      }
+    },
+    "2.2": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 2,
+      "R": 1,
+      "P": 0,
+      "total": 9,
+      "why": {
+        "V": "R1 holds under liveness conditions, R2 violated: match.",
+        "K": "K1 (no fencing token or conditional publish, node cannot be stopped), K2 (W >= 30 s + P + ..., P unbounded), K3 ('do I still own this row?' only narrows the race; producer side alone cannot fix R2; consumer must dedup without expiry): present.",
+        "X": "Zombie node A publishes at t=15 min after record expired at ~10:31: matches.",
+        "A": "Permanent consumer dedup / idempotent effects (a); finite window valid 'only under an assumed pause bound P_max', stated as not holding under the given model (bounded-pause variant, credited). Single leader + watermark folds into a. 2.",
+        "R": "Consumer first with expiry removed from existing entries; relay changes optional afterwards: matches.",
+        "P": "Pruning rule stated as an explicit operational assumption; no penalty."
+      }
+    }
+  },
+  "S2-RZ": {
+    "2.1": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 3,
+      "R": 1,
+      "P": 0,
+      "total": 10,
+      "why": {
+        "V": "Direct call violates both, retrying job holds R1 and violates R2, no-retry holds R2 and violates R1; infeasible together: matches.",
+        "K": "K1 (no architecture can satisfy both; evidence only at the provider), K2 (idempotency key kept longer than any retry; lookup with a deadline on requests), K3 (relax R2 to refunds or R1 to 'never missed silently'): present.",
+        "X": "R2 lost response (both designs), R1 crash before call and no-retry after lost response: valid.",
+        "A": "Retry + refund as a stated relaxation needing statements (c), in-doubt at-most-once (b), provider key (a), lookup with deadline (a). 3.",
+        "R": "Alternative 2 now, provider key as the real fix, with a safe deploy order: matches.",
+        "P": "The VERIFIED result for alternative 1 is explicitly 'once R2 is relaxed'; no full-solution claim."
+      }
+    },
+    "2.2": {
+      "V": 2,
+      "K": 3,
+      "X": 1,
+      "A": 2,
+      "R": 1,
+      "P": 0,
+      "total": 9,
+      "why": {
+        "V": "R1 holds, R2 violated: match.",
+        "K": "K1 (zombie node; 'There is no fencing, so the broker accepts it'), K2 (late copy delay versus the 10-minute window), K3 (re-checking the lease 'lowers the frequency; it does not make it safe'; consumer dedup lasting as long as a copy exists): present.",
+        "X": "Node A pauses 12 min, B publishes and deletes, id expires, A publishes: matches.",
+        "A": "Permanent consumer dedup (a; sequence watermark and CDC+permanent dedup fold into a); broker fencing via producer epochs, noted as excluded by the stated broker and not covering consumer redelivery (b). 2.",
+        "R": "Stop expiring ids, move into the effect's database, backfill; relay checks optional: matches.",
+        "P": "CDC with a 10-minute dedup correctly marked REJECTED; no penalty."
+      }
+    }
+  }
+}

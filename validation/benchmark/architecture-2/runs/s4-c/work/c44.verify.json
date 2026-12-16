@@ -1,0 +1,217 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on one aggregate, stock 2, quantities [1, 1].",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable on the request path, client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "The broker deduplicates appends by operation id for as long as the operation can be retried (no deduplication window).",
+    "The projector applies the effect and its checkpoint atomically.",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c44-current",
+    "name": "result + conditional offset update in one transaction",
+    "pattern": null,
+    "recognized": "Listen to Yourself / event-first projection",
+    "signature": "authority=broker / event store | APPEND[unguarded] | workers: PROJECT(log -> db) | dedup=None",
+    "tactics": []
+  },
+  "capabilities": [
+    {
+      "capability": "durable_broker_log",
+      "declared": "unknown",
+      "label": "durable replayable broker log",
+      "needed_for": "APPEND[unguarded]"
+    }
+  ],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "line": 81,
+            "note": "the records are decided by being in the log",
+            "quote": "A processor reads one partition of a log.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.authority",
+        "value": "broker / event store"
+      },
+      {
+        "evidence": [
+          {
+            "line": 81,
+            "note": "the producer's append is not described; modeled unguarded (nothing refuses a record)",
+            "quote": "For each record at offset `n`",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.steps[0]",
+        "value": "APPEND[unguarded]"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 85,
+            "line": 83,
+            "note": "effect and checkpoint (offsets.next) commit in one transaction, conditional on next = n",
+            "quote": "inserts the computed result row;",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.workers[0]",
+        "value": "PROJECT(log -> db)"
+      },
+      {
+        "evidence": [
+          {
+            "line": 81,
+            "note": "no downstream consumer; none",
+            "quote": "A processor reads one partition of a log.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.dedup",
+        "value": "none"
+      },
+      {
+        "evidence": [
+          {
+            "line": 85,
+            "note": "conservative choice, not observed: default false",
+            "quote": "if that update changed 0 rows, rolls back the whole transaction",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.acks_failures",
+        "value": "false"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 85,
+            "line": 81,
+            "note": "result insert and offset update commit together",
+            "quote": "in one database transaction it:",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "line": 81,
+            "note": "the log is first; the database follows",
+            "quote": "A processor reads one partition of a log.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "requirements.db_first_visibility",
+        "value": "false"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 95,
+            "line": 94,
+            "note": "no downstream consumer in scope: R1 is about the database (materialization)",
+            "quote": "each record's result is in the database exactly once, eventually.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "requirements.eventual_consumer_effect",
+        "value": "false"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 313,
+    "stopped_at_violation": false,
+    "transitions": 1049
+  },
+  "inconclusive": [],
+  "problem": "4.4 log partition projected into the database",
+  "properties": [
+    {
+      "detail": "holds in all 313 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 313 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 313 reachable states",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 313 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 313 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 313 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [
+    "requires durable replayable broker log (for APPEND[unguarded]), availability unknown"
+  ],
+  "summary": "CONDITIONAL: requires durable replayable broker log (for APPEND[unguarded]), availability unknown. Evidence: 8 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [
+    {
+      "capability": "durable_broker_log",
+      "declared": "unknown",
+      "label": "durable replayable broker log",
+      "needed_for": "APPEND[unguarded]"
+    }
+  ],
+  "verdict": "CONDITIONAL",
+  "violated": []
+}

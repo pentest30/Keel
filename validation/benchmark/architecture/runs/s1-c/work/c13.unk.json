@@ -1,0 +1,110 @@
+{
+  "counts": {
+    "combinations": 16,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 6,
+    "verified": 10
+  },
+  "decision": {
+    "answers": {
+      "no": {
+        "combinations": 8,
+        "reasons": [],
+        "verdict": "VERIFIED"
+      },
+      "yes": {
+        "answers": {
+          "no": {
+            "answers": {
+              "no": {
+                "combinations": 2,
+                "reasons": [],
+                "verdict": "VERIFIED"
+              },
+              "yes": {
+                "combinations": 2,
+                "reasons": [
+                  "INV-04"
+                ],
+                "verdict": "REJECTED"
+              }
+            },
+            "ask": "C. can the application, a relay or a consumer crash during a run (up to 1 time(s))?",
+            "fact": "failures.max_crashes"
+          },
+          "yes": {
+            "combinations": 4,
+            "reasons": [
+              "INV-04"
+            ],
+            "verdict": "REJECTED"
+          }
+        },
+        "ask": "B. can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?",
+        "fact": "failures.lost_acks"
+      }
+    },
+    "ask": "A. can a dedup record expire while copies of its event can still arrive?",
+    "fact": "failures.dedup_expiry"
+  },
+  "decisive": [
+    "failures.dedup_expiry",
+    "failures.lost_acks",
+    "failures.max_crashes"
+  ],
+  "design": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=Atomic",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.broker_unavailable"
+  ],
+  "outcome": "depends_on_answers",
+  "problem": "1.3 short-lived inbox",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.dedup_expiry",
+      "flips": 6,
+      "letter": "A",
+      "question": "can a dedup record expire while copies of its event can still arrive?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 2,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.max_crashes",
+      "flips": 2,
+      "letter": "C",
+      "question": "can the application, a relay or a consumer crash during a run (up to 1 time(s))?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.broker_unavailable",
+      "flips": 0,
+      "letter": "D",
+      "question": "can the broker be unavailable for a while (to the request path, or to a relay)?"
+    }
+  ],
+  "summary": "the answers decide: 3 of 4 unknown(s) change the verdict (failures.dedup_expiry, failures.lost_acks, failures.max_crashes); not worth asking: failures.broker_unavailable"
+}

@@ -1,0 +1,24 @@
+{
+ "id": "c43-readcheck",
+ "name": "debit+outbox, confirmed relay, atomic dedup credit",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "read_check"
+  },
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ]
+}

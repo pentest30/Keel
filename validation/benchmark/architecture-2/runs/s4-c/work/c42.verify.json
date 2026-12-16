@@ -1,0 +1,250 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on one aggregate, stock 2, quantities [1, 1].",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable on the request path, client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "The local transaction is keyed by operation id (a retried commit is a no-op).",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c42-current",
+    "name": "KV idempotency record written after the transfer",
+    "pattern": null,
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=None",
+    "tactics": []
+  },
+  "capabilities": [
+    {
+      "capability": "atomic_local_transaction",
+      "declared": "yes",
+      "label": "atomic local transaction",
+      "needed_for": "DB_COMMIT[effect+outbox]"
+    }
+  ],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "line": 39,
+            "note": "abstraction: the client's decision to transfer, identified by its key, is the operation; the API is its consumer",
+            "quote": "accepts `POST /transfers` with an `Idempotency-Key` header",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.authority",
+        "value": "database"
+      },
+      {
+        "evidence": [
+          {
+            "line": 48,
+            "note": "the client keeps the request and its key and re-sends it: it plays the outbox row",
+            "quote": "Clients retry with the same key for at most 24 hours.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.steps[0]",
+        "value": "DB_COMMIT[effect+outbox]"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 13,
+            "line": 12,
+            "note": "the client's retry loop is the relay; a response is its acknowledgement",
+            "quote": "clients retry a request with the same idempotency key or operation id when it times out",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.workers[0]",
+        "value": "RELAY(outbox)"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 45,
+            "line": 41,
+            "note": "the duplicate check reads a store separate from the database and the record is written after the commit (line 45): not atomic with the effect -> none",
+            "quote": "Look up the key in a key-value store (separate from the database).",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.dedup",
+        "value": "none"
+      },
+      {
+        "evidence": [
+          {
+            "line": 45,
+            "note": "a response is returned only after the work; default false",
+            "quote": "Store `key → response` in the key-value store with a 24-hour expiry, then return the response.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.acks_failures",
+        "value": "false"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 44,
+            "line": 43,
+            "note": "debit and credit commit atomically",
+            "quote": "in one database transaction, debit the source account, credit the target",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 48,
+            "line": 45,
+            "note": "the record is stored after the work and lives 24 h; clients retry at most 24 h from their first attempt, so the record outlives every retry (barring clock skew)",
+            "quote": "with a 24-hour expiry",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "failures.dedup_expiry",
+        "value": "false"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 1301,
+    "stopped_at_violation": false,
+    "transitions": 6119
+  },
+  "inconclusive": [],
+  "problem": "4.2 transfer request retried by the client (client = sender, API = consumer)",
+  "properties": [
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: consumer applied the business effect more than once",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-05",
+      "title": "Database-first visibility",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1301 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [
+    "INV-04 At-most-once consumer business effect violated: op1: consumer applied the business effect more than once"
+  ],
+  "summary": "REJECTED: INV-04 At-most-once consumer business effect violated: op1: consumer applied the business effect more than once. Evidence: 7 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [],
+  "verdict": "REJECTED",
+  "violated": [
+    {
+      "counterexample": {
+        "kind": "safety",
+        "trace": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D, outbox row]",
+            "state": "op1[A D outbox:pending | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: RELAY outbox row -> broker, ACK received [P]",
+            "state": "op1[A D P×1 outbox:sent | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: CONSUME: business effect, ACK lost -> redelivery [N+1]",
+            "state": "op1[A D P×1 outbox:sent N=1 | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: CONSUME: business effect + ACK [N+1]",
+            "state": "op1[A D P×1 outbox:sent N=2+ | completed]  op2[- | running@1]"
+          }
+        ],
+        "violation": "op1: consumer applied the business effect more than once"
+      },
+      "detail": "op1: consumer applied the business effect more than once",
+      "formula": "G(N(e) <= 1)",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "trace_length": 5
+    }
+  ]
+}

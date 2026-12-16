@@ -1,0 +1,20 @@
+{
+ "id": "c32-cdc-merged",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": false,
+   "history": true
+  }
+ ],
+ "workers": [
+  {
+   "worker": "history_relay",
+   "ordered": false
+  }
+ ],
+ "dedup": "atomic"
+}

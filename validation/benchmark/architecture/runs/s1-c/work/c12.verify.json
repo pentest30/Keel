@@ -1,0 +1,341 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on one aggregate, stock 2, quantities [1, 1].",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable (on the request path and to the relay), client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "The relay does not wait for the broker's confirmation: a message the broker drops while it is unavailable is marked sent.",
+    "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries.",
+    "The local transaction is keyed by operation id (a retried commit is a no-op).",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c12",
+    "name": "c12",
+    "pattern": null,
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox, unconfirmed), EXPIRE(outbox, after ACK) | dedup=Atomic",
+    "tactics": [
+      "idempotent consumer (atomic dedup)",
+      "retention bounded by confirmed progress"
+    ]
+  },
+  "capabilities": [
+    {
+      "capability": "atomic_local_transaction",
+      "declared": "yes",
+      "label": "atomic local transaction",
+      "needed_for": "DB_COMMIT[effect+outbox]"
+    },
+    {
+      "capability": "atomic_deduplication",
+      "declared": "yes",
+      "label": "atomic consumer deduplication",
+      "needed_for": "consumer dedup"
+    }
+  ],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "end_line": 40,
+            "line": 40,
+            "note": "database authority",
+            "quote": "writes the business change and an outbox row in one database transaction",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.authority",
+        "value": "database"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 40,
+            "line": 40,
+            "note": "effect and outbox row atomic; no business rule described, so check=false",
+            "quote": "writes the business change and an outbox row in one database transaction",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.steps[0]",
+        "value": "DB_COMMIT[effect+outbox]"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 46,
+            "line": 41,
+            "note": "relay marks sent when the library returns, before broker confirmation: unconfirmed",
+            "quote": "It does not wait for the broker to confirm that it stored the message.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.workers[0]",
+        "value": "RELAY(outbox, unconfirmed)"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 43,
+            "line": 42,
+            "note": "cleanup deletes sent rows only",
+            "quote": "Sent rows are deleted after a day.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.workers[1]",
+        "value": "EXPIRE(outbox, after ACK)"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 48,
+            "line": 47,
+            "note": "atomic dedup",
+            "quote": "The consumer deduplicates as in case 1.1, atomically and by operation id.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.dedup",
+        "value": "atomic"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 4,
+            "line": 3,
+            "note": "no failed-delivery ack described",
+            "quote": "Assume every component is implemented exactly as described, with no bug.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "design.acks_failures",
+        "value": "false"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 13,
+            "line": 13,
+            "note": "the case describes a local database transaction wrapping the commit's writes; only distributed transactions are excluded",
+            "quote": "There are no distributed (XA / two-phase) transactions.",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "end_line": 36,
+            "line": 34,
+            "note": "the consumer's record and effect commit together (case 1.1, referenced by the other cases)",
+            "quote": "records the operation id and applies its effect in one local transaction",
+            "source": "cases.md"
+          }
+        ],
+        "fact": "capability.atomic_deduplication",
+        "value": "yes"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 1405,
+    "stopped_at_violation": false,
+    "transitions": 6041
+  },
+  "inconclusive": [],
+  "problem": "1.2 outbox fast relay",
+  "properties": [
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-05",
+      "title": "Database-first visibility",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1405 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [
+    "INV-03 Recoverable publication gap violated: op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+    "LIV-01 Eventual visible publication violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+    "LIV-03 Eventual consumer business effect violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled)"
+  ],
+  "summary": "REJECTED: INV-03 Recoverable publication gap violated: op1: authorized, unpublished and nothing durable left to publish from (lost event); LIV-01 Eventual visible publication violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled); LIV-03 Eventual consumer business effect violated: op1: the run can stop with the obligation outstanding (no fair step remains enabled). Evidence: 8 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [],
+  "verdict": "REJECTED",
+  "violated": [
+    {
+      "counterexample": {
+        "kind": "safety",
+        "trace": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D, outbox row]",
+            "state": "op1[A D outbox:pending | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent",
+            "state": "op1[A D outbox:sent | completed]  op2[- | running@1]"
+          }
+        ],
+        "violation": "op1: authorized, unpublished and nothing durable left to publish from (lost event)"
+      },
+      "detail": "op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+      "formula": "G((A(e) and not P(e)) -> R(e))",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "trace_length": 3
+    },
+    {
+      "counterexample": {
+        "cycle": [],
+        "kind": "liveness",
+        "op": "op1",
+        "prefix": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D, outbox row]",
+            "state": "op1[A D outbox:pending | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op2: DB_COMMIT rolls back (nothing persisted)",
+            "state": "op1[A D outbox:pending | completed]  op2[- | failed]"
+          },
+          {
+            "action": "op1: RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent",
+            "state": "op1[A D outbox:sent | completed]  op2[- | failed]"
+          },
+          {
+            "action": "op1: EXPIRE sent outbox row",
+            "state": "op1[A D | completed]  op2[- | failed]"
+          }
+        ],
+        "stutters": true
+      },
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "formula": "G(A(e) -> F P(e))",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "trace_length": 5
+    },
+    {
+      "counterexample": {
+        "cycle": [],
+        "kind": "liveness",
+        "op": "op1",
+        "prefix": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D, outbox row]",
+            "state": "op1[A D outbox:pending | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op2: DB_COMMIT rolls back (nothing persisted)",
+            "state": "op1[A D outbox:pending | completed]  op2[- | failed]"
+          },
+          {
+            "action": "op1: RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent",
+            "state": "op1[A D outbox:sent | completed]  op2[- | failed]"
+          },
+          {
+            "action": "op1: EXPIRE sent outbox row",
+            "state": "op1[A D | completed]  op2[- | failed]"
+          }
+        ],
+        "stutters": true
+      },
+      "detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "formula": "G(A(e) -> F N(e) >= 1)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "trace_length": 5
+    }
+  ]
+}

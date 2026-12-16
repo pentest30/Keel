@@ -1,0 +1,65 @@
+{
+ "id": "c42-current",
+ "name": "KV idempotency record written after the transfer",
+ "authority": "database",
+ "dedup": "none",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 39,
+    "quote": "accepts `POST /transfers` with an `Idempotency-Key` header",
+    "note": "abstraction: the client's decision to transfer, identified by its key, is the operation; the API is its consumer"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 48,
+    "quote": "Clients retry with the same key for at most 24 hours.",
+    "note": "the client keeps the request and its key and re-sends it: it plays the outbox row"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 12,
+    "quote": "clients retry a request with the same idempotency key or operation id when it times out",
+    "note": "the client's retry loop is the relay; a response is its acknowledgement",
+    "end_line": 13
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 41,
+    "quote": "Look up the key in a key-value store (separate from the database).",
+    "note": "the duplicate check reads a store separate from the database and the record is written after the commit (line 45): not atomic with the effect -> none",
+    "end_line": 45
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 45,
+    "quote": "Store `key \u2192 response` in the key-value store with a 24-hour expiry, then return the response.",
+    "note": "a response is returned only after the work; default false"
+   }
+  ]
+ }
+}

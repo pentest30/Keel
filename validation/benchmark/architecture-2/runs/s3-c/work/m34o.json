@@ -1,0 +1,178 @@
+{
+  "changes": [
+    {
+      "change": 1,
+      "description": "request path: step 1 STAGE -> DB_COMMIT[check+effect+outbox]",
+      "edit": {
+        "change": "replace_step",
+        "from": "STAGE",
+        "position": 1,
+        "to": "DB_COMMIT[check+effect+outbox]"
+      }
+    },
+    {
+      "change": 2,
+      "description": "request path: remove step 2 DB_COMMIT[check+effect]",
+      "edit": {
+        "change": "remove_step",
+        "position": 2,
+        "step": "DB_COMMIT[check+effect]"
+      }
+    },
+    {
+      "change": 3,
+      "description": "request path: remove step 3 RELEASE",
+      "edit": {
+        "change": "remove_step",
+        "position": 3,
+        "step": "RELEASE"
+      }
+    },
+    {
+      "change": 4,
+      "description": "background: remove RESOLVE(staged, discard on timeout)",
+      "edit": {
+        "change": "remove_worker",
+        "worker": "RESOLVE(staged, discard on timeout)"
+      }
+    },
+    {
+      "change": 5,
+      "description": "background: add RELAY(outbox)",
+      "edit": {
+        "change": "add_worker",
+        "worker": "RELAY(outbox)"
+      }
+    },
+    {
+      "change": 6,
+      "description": "background: add EXPIRE(outbox, after ACK)",
+      "edit": {
+        "change": "add_worker",
+        "worker": "EXPIRE(outbox, after ACK)"
+      }
+    }
+  ],
+  "designs_verified": 64,
+  "engine_version": "keel-core/0.2.0 model/2",
+  "order": [
+    2,
+    5,
+    6,
+    1,
+    3,
+    4
+  ],
+  "outcome": "safe_order",
+  "problem": "3.4 broker transaction before db commit",
+  "regressions": 0,
+  "scope": "each intermediate design is verified on its own, as if deployed on an empty system; records still pending at a switch (e.g. outbox rows when their relay is removed) are not modeled.",
+  "start": {
+    "applied": [],
+    "broken": [
+      "INV-03",
+      "LIV-01",
+      "LIV-03"
+    ],
+    "signature": "authority=database | STAGE -> DB_COMMIT[check+effect] -> RELEASE | workers: RESOLVE(staged, discard on timeout) | dedup=Atomic",
+    "unknown": [],
+    "verdict": "REJECTED"
+  },
+  "steps": [
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 2,
+      "description": "request path: remove step 2 DB_COMMIT[check+effect]",
+      "evidence": null,
+      "fixes": [
+        "INV-03",
+        "LIV-01",
+        "LIV-03"
+      ],
+      "signature": "authority=database | STAGE -> RELEASE | workers: RESOLVE(staged, discard on timeout) | dedup=Atomic",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 5,
+      "description": "background: add RELAY(outbox)",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | STAGE -> RELEASE | workers: RESOLVE(staged, discard on timeout), RELAY(outbox) | dedup=Atomic",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 6,
+      "description": "background: add EXPIRE(outbox, after ACK)",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | STAGE -> RELEASE | workers: RESOLVE(staged, discard on timeout), RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 1,
+      "description": "request path: step 1 STAGE -> DB_COMMIT[check+effect+outbox]",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] -> RELEASE | workers: RESOLVE(staged, discard on timeout), RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 3,
+      "description": "request path: remove step 3 RELEASE",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RESOLVE(staged, discard on timeout), RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    },
+    {
+      "breaks": [],
+      "broken": [],
+      "change": 4,
+      "description": "background: remove RESOLVE(staged, discard on timeout)",
+      "evidence": null,
+      "fixes": [],
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+      "unknown": [],
+      "verdict": "VERIFIED"
+    }
+  ],
+  "summary": "safe order: 2, 5, 6, 1, 3, 4 (no step breaks what held before it); target VERIFIED (model scope)",
+  "target": {
+    "applied": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "broken": [],
+    "signature": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=Atomic",
+    "unknown": [],
+    "verdict": "VERIFIED"
+  },
+  "target_source": "given with target",
+  "unsafe_first": [
+    {
+      "breaks": [
+        "LIV-05"
+      ],
+      "change": 4,
+      "description": "background: remove RESOLVE(staged, discard on timeout)"
+    }
+  ]
+}

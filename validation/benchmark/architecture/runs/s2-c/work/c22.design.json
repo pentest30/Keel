@@ -1,0 +1,15 @@
+{
+  "id": "c22-leased-relay", "name": "Leased multi-node outbox relay",
+  "authority": "database",
+  "steps": [{"primitive": "db_commit", "check": true, "effect": true, "outbox": true, "history": false}],
+  "workers": [{"worker": "outbox_relay", "ordered": false}, {"worker": "outbox_cleanup", "require_sent": true}],
+  "dedup": "atomic",
+  "evidence": {
+    "design.authority": [{"source": "cases.md, Case 2.2", "quote": "share one outbox table in a relational database", "note": "rows are committed in the relational database before any publish"}],
+    "design.steps[0]": [{"source": "cases.md, Case 2.2", "quote": "R1, no lost event: every committed row is eventually published.", "note": "assumed: the producer commits its effect and the outbox row in one transaction (not described)"}],
+    "design.workers[0]": [{"source": "cases.md, Case 2.2", "quote": "It then publishes each claimed row to the broker, waits for the broker's durable confirmation, and deletes the row by id.", "note": "relay that sends and records the send (delete) after confirmation; several instances, which Keel models as one"}],
+    "design.workers[1]": [{"source": "cases.md, Case 2.2", "quote": "deletes the row by id", "note": "the row is removed only after the confirmed send, by the node that sent it"}],
+    "design.dedup": [{"source": "cases.md, Case 2.2", "quote": "ignores repeats within that window", "note": "atomic dedup by operation id, but the record expires after 10 minutes (failures.dedup_expiry)"}],
+    "design.acks_failures": [{"source": "cases.md, Case 2.2", "note": "nothing says the consumer acknowledges a failed delivery: assumed false (no bug)"}]
+  }
+}

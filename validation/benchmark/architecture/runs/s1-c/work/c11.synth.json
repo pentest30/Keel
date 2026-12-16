@@ -1,0 +1,400 @@
+{
+  "counts": {
+    "conditional": 94,
+    "inconclusive": 0,
+    "rejected": 4188,
+    "verified": 4
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "minimal_conditional": [
+    {
+      "conditions": [
+        "requires committed change history (CDC) (for DB_COMMIT[check+effect+history]), availability unknown"
+      ],
+      "equivalents": [],
+      "extensions": 61,
+      "id": "db:C.ceh|hrelay|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceh|hrelay|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": true,
+            "outbox": false,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "history_relay"
+          }
+        ]
+      },
+      "recognized": "CDC + deterministic event reconstruction",
+      "signature": "authority=database | DB_COMMIT[check+effect+history] | workers: RECONSTRUCT+RELAY(history) | dedup=Atomic",
+      "states": 223,
+      "tactics": [
+        "idempotent consumer (atomic dedup)"
+      ],
+      "transitions": 699,
+      "unknown_capabilities": [
+        {
+          "capability": "committed_change_history",
+          "declared": "unknown",
+          "label": "committed change history (CDC)",
+          "needed_for": "DB_COMMIT[check+effect+history]"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    },
+    {
+      "conditions": [
+        "requires durable invisible staging (for STAGE), availability unknown"
+      ],
+      "equivalents": [
+        "db:C.ceo>S|orelay,res!|dedup"
+      ],
+      "extensions": 9,
+      "id": "db:C.ceo>S|orelay,res+|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceo>S|orelay,res+|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": true,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "stage"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "outbox_relay"
+          },
+          {
+            "fence": true,
+            "ordered": false,
+            "worker": "resolver"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox",
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] -> STAGE | workers: RELAY(outbox), RESOLVE(staged, evidence + ABORT fence) | dedup=Atomic",
+      "states": 1127,
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "fenced resolution"
+      ],
+      "transitions": 4855,
+      "unknown_capabilities": [
+        {
+          "capability": "durable_staging",
+          "declared": "unknown",
+          "label": "durable invisible staging",
+          "needed_for": "STAGE"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    },
+    {
+      "conditions": [
+        "requires durable invisible staging (for STAGE), availability unknown"
+      ],
+      "equivalents": [],
+      "extensions": 15,
+      "id": "db:S>C.ce|res+|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:S>C.ce|res+|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "primitive": "stage"
+          },
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": false,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "fence": true,
+            "ordered": false,
+            "worker": "resolver"
+          }
+        ]
+      },
+      "recognized": "Commit-Gated Messaging",
+      "signature": "authority=database | STAGE -> DB_COMMIT[check+effect] | workers: RESOLVE(staged, evidence + ABORT fence) | dedup=Atomic",
+      "states": 714,
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "fenced resolution"
+      ],
+      "transitions": 2461,
+      "unknown_capabilities": [
+        {
+          "capability": "durable_staging",
+          "declared": "unknown",
+          "label": "durable invisible staging",
+          "needed_for": "STAGE"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    },
+    {
+      "conditions": [
+        "requires durable invisible staging (for STAGE), availability unknown"
+      ],
+      "equivalents": [],
+      "extensions": 9,
+      "id": "db:S>C.ceo|orelay,res!|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:S>C.ceo|orelay,res!|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "primitive": "stage"
+          },
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": true,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "outbox_relay"
+          },
+          {
+            "fence": false,
+            "ordered": false,
+            "worker": "resolver"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox + Commit-Gated Messaging",
+      "signature": "authority=database | STAGE -> DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox), RESOLVE(staged, discard on timeout) | dedup=Atomic",
+      "states": 1180,
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "timeout discard"
+      ],
+      "transitions": 5244,
+      "unknown_capabilities": [
+        {
+          "capability": "durable_staging",
+          "declared": "unknown",
+          "label": "durable invisible staging",
+          "needed_for": "STAGE"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    },
+    {
+      "conditions": [
+        "requires independent durable journal (for JOURNAL[expected-version]), availability unknown"
+      ],
+      "equivalents": [],
+      "extensions": 33,
+      "id": "jr:Jg|jproj,jrelay.d|dedup",
+      "protocol": {
+        "authority": "journal",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "jr:Jg|jproj,jrelay.d|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "guard": true,
+            "primitive": "journal"
+          }
+        ],
+        "workers": [
+          {
+            "worker": "journal_projector"
+          },
+          {
+            "after_projection": true,
+            "ordered": false,
+            "worker": "journal_relay"
+          }
+        ]
+      },
+      "recognized": "Event sourcing + projection/publication",
+      "signature": "authority=independent journal | JOURNAL[expected-version] | workers: PROJECT(journal -> db), RELAY(journal, after projection) | dedup=Atomic",
+      "states": 237,
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "publication gated on projection"
+      ],
+      "transitions": 729,
+      "unknown_capabilities": [
+        {
+          "capability": "durable_journal",
+          "declared": "unknown",
+          "label": "independent durable journal",
+          "needed_for": "JOURNAL[expected-version]"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    }
+  ],
+  "minimal_verified": [
+    {
+      "equivalents": [],
+      "extensions": 3,
+      "id": "db:C.ceo|orelay|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceo|orelay|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": true,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "outbox_relay"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox",
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox) | dedup=Atomic",
+      "states": 223,
+      "tactics": [
+        "idempotent consumer (atomic dedup)"
+      ],
+      "transitions": 699,
+      "verdict": "VERIFIED"
+    }
+  ],
+  "outcome": "solutions",
+  "problem": "1.1 order service",
+  "rejections": [
+    {
+      "count": 764,
+      "example": "db:P>C.e|-|nodedup",
+      "example_detail": "op1: event visible without authorization (ghost event)",
+      "example_signature": "authority=database | PUBLISH(direct) -> DB_COMMIT[effect] | dedup=None",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision"
+    },
+    {
+      "count": 920,
+      "example": "br:C.e>A|-|nodedup",
+      "example_detail": "op1: database effect without authorization",
+      "example_signature": "authority=broker / event store | DB_COMMIT[effect] -> APPEND[unguarded] | dedup=None",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision"
+    },
+    {
+      "count": 229,
+      "example": "db:C.e|-|nodedup",
+      "example_detail": "op1: authorized, unpublished and nothing durable left to publish from (lost event)",
+      "example_signature": "authority=database | DB_COMMIT[effect] | dedup=None",
+      "property": "INV-03",
+      "title": "Recoverable publication gap"
+    },
+    {
+      "count": 158,
+      "example": "db:C.ceo|orelay|nodedup",
+      "example_detail": "op1: consumer applied the business effect more than once",
+      "example_signature": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox) | dedup=None",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect"
+    },
+    {
+      "count": 658,
+      "example": "br:A|-|nodedup",
+      "example_detail": "op1: event visible before the database effect",
+      "example_signature": "authority=broker / event store | APPEND[unguarded] | dedup=None",
+      "property": "INV-05",
+      "title": "Database-first visibility"
+    },
+    {
+      "count": 390,
+      "example": "db:C.o|orelay|nodedup",
+      "example_detail": "op1: authorized, not materialized and nothing durable left to project from",
+      "example_signature": "authority=database | DB_COMMIT[outbox] | workers: RELAY(outbox) | dedup=None",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap"
+    },
+    {
+      "count": 1020,
+      "example": "db:C.eo|orelay|nodedup",
+      "example_detail": "authorized 120 units but only 100 exist",
+      "example_signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=None",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)"
+    },
+    {
+      "count": 49,
+      "example": "jr:Jg>C.e|jrelay.d|dedup",
+      "example_detail": "op1: the run can stop with the obligation outstanding (no fair step remains enabled)",
+      "example_signature": "authority=independent journal | JOURNAL[expected-version] -> DB_COMMIT[effect] | workers: RELAY(journal, after projection) | dedup=Atomic",
+      "property": "LIV-01",
+      "title": "Eventual visible publication"
+    }
+  ],
+  "relaxations": [],
+  "relaxations_bounded": false,
+  "search": {
+    "authorities": [
+      "database",
+      "broker",
+      "journal"
+    ],
+    "behavioural_duplicates": 14,
+    "cancelled": false,
+    "combinations_considered": 31881600,
+    "combinations_pruned": 31877300,
+    "distinct_models": 4286,
+    "max_steps": 2,
+    "sequences_considered": 1800,
+    "sequences_pruned": 1677,
+    "step_variants": 24,
+    "truncated": false,
+    "verified_models": 4300
+  },
+  "summary": "1 minimal verified design(s): db:C.ceo|orelay|dedup (Transactional Outbox). 4300 candidates verified, 4286 distinct models: 4 verified, 94 conditional, 0 inconclusive, 4188 rejected."
+}

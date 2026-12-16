@@ -1,0 +1,99 @@
+{
+  "counts": {
+    "combinations": 8,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 7,
+    "verified": 1
+  },
+  "decision": {
+    "answers": {
+      "no": {
+        "answers": {
+          "no": {
+            "answers": {
+              "no": {
+                "combinations": 1,
+                "reasons": [],
+                "verdict": "VERIFIED"
+              },
+              "yes": {
+                "combinations": 1,
+                "reasons": [
+                  "INV-04"
+                ],
+                "verdict": "REJECTED"
+              }
+            },
+            "ask": "C. can the application, a relay or a consumer crash during a run (up to 1 time(s))?",
+            "fact": "failures.max_crashes"
+          },
+          "yes": {
+            "combinations": 2,
+            "reasons": [
+              "INV-04"
+            ],
+            "verdict": "REJECTED"
+          }
+        },
+        "ask": "B. can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?",
+        "fact": "failures.lost_acks"
+      },
+      "yes": {
+        "combinations": 4,
+        "reasons": [
+          "atomic consumer deduplication unavailable"
+        ],
+        "verdict": "REJECTED"
+      }
+    },
+    "ask": "A. does the consumer record the operation id with its business effect, atomically?",
+    "fact": "design.dedup"
+  },
+  "decisive": [
+    "design.dedup",
+    "failures.lost_acks",
+    "failures.max_crashes"
+  ],
+  "design": "authority=database | DB_COMMIT[check+effect+outbox] | workers: RELAY(outbox) | dedup=None",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [],
+  "outcome": "depends_on_answers",
+  "problem": "4.5 daily report, one send per day",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "design.dedup",
+      "flips": 1,
+      "letter": "A",
+      "question": "does the consumer record the operation id with its business effect, atomically?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 1,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.max_crashes",
+      "flips": 1,
+      "letter": "C",
+      "question": "can the application, a relay or a consumer crash during a run (up to 1 time(s))?"
+    }
+  ],
+  "summary": "the answers decide: 3 of 3 unknown(s) change the verdict (design.dedup, failures.lost_acks, failures.max_crashes); not worth asking: none"
+}

@@ -1,0 +1,18 @@
+{
+ "authority": "database",
+ "dedup": "none",
+ "workers": [],
+ "id": "c45-claim-then-send",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": false,
+   "history": false
+  },
+  {
+   "primitive": "publish"
+  }
+ ]
+}

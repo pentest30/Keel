@@ -1,0 +1,22 @@
+{
+ "id": "c35-positional",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": true,
+   "positional": true
+  }
+ ],
+ "dedup": "atomic",
+ "evidence": {}
+}

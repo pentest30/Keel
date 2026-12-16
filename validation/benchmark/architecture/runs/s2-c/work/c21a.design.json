@@ -1,0 +1,18 @@
+{
+  "id": "c21-direct", "name": "Record intent, call provider in the handler",
+  "authority": "database",
+  "steps": [
+    {"primitive": "db_commit", "check": false, "effect": true, "outbox": false, "history": false},
+    {"primitive": "publish"}
+  ],
+  "workers": [],
+  "dedup": "none",
+  "evidence": {
+    "design.authority": [{"source": "cases.md, Case 2.1", "quote": "The payment service has its own database.", "note": "the payment service's database is where it can record that an order must be charged"}],
+    "design.steps[0]": [{"source": "cases.md, Case 2.1", "quote": "For each event the service must charge the customer's card", "note": "assumed choice: the handler records the order's charge (keyed by operation id) before calling; no rule can refuse it, so check=false"}],
+    "design.steps[1]": [{"source": "cases.md, Case 2.1", "quote": "charge the customer's card through an external payment provider's HTTP API", "note": "the HTTP call to the provider is the send; no durable record of the attempt"}],
+    "design.workers": [{"source": "cases.md, Case 2.1", "note": "the case describes no job that retries charges: conservative choice, not observed"}],
+    "design.dedup": [{"source": "cases.md, Case 2.1", "quote": "no idempotency key", "note": "the provider applies every call it receives"}],
+    "design.acks_failures": [{"source": "cases.md, Case 2.1", "quote": "returns success or failure", "note": "the provider answers failure when it did not charge; assumed not to answer success without charging"}]
+  }
+}

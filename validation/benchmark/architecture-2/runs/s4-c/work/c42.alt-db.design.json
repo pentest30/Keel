@@ -1,0 +1,21 @@
+{
+ "id": "c42-key-in-db",
+ "name": "KV idempotency record written after the transfer",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ]
+}

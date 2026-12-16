@@ -1,0 +1,215 @@
+{
+  "conditional_repairs": [
+    {
+      "changes": [
+        "request path: step 1 DB_COMMIT[effect+outbox] -> DB_COMMIT[check+effect+history]",
+        "background: remove RELAY(outbox)",
+        "background: add RECONSTRUCT+RELAY(history, ordered)"
+      ],
+      "conditions": [
+        "requires committed change history (CDC) (for DB_COMMIT[check+effect+history]), availability unknown"
+      ],
+      "distance": 3,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[effect+outbox]",
+          "position": 1,
+          "to": "DB_COMMIT[check+effect+history]"
+        },
+        {
+          "change": "remove_worker",
+          "worker": "RELAY(outbox)"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RECONSTRUCT+RELAY(history, ordered)"
+        }
+      ],
+      "equivalents": [
+        "db:C.eh|hrelay#|dedup"
+      ],
+      "id": "db:C.ceh|hrelay#|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceh|hrelay#|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": true,
+            "outbox": false,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": true,
+            "worker": "history_relay"
+          }
+        ]
+      },
+      "recognized": "CDC + deterministic event reconstruction",
+      "signature": "authority=database | DB_COMMIT[check+effect+history] | workers: RECONSTRUCT+RELAY(history, ordered) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "per-aggregate ordered relay (head-of-line)"
+      ],
+      "unknown_capabilities": [
+        {
+          "capability": "committed_change_history",
+          "declared": "unknown",
+          "label": "committed change history (CDC)",
+          "needed_for": "DB_COMMIT[check+effect+history]"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    },
+    {
+      "changes": [
+        "request path: step 1 DB_COMMIT[effect+outbox] -> DB_COMMIT[check+effect+outbox+history]",
+        "background: RELAY(outbox) -> RELAY(outbox, ordered)",
+        "background: add RECONSTRUCT+RELAY(history, ordered)"
+      ],
+      "conditions": [
+        "requires committed change history (CDC) (for DB_COMMIT[check+effect+outbox+history]), availability unknown"
+      ],
+      "distance": 3,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[effect+outbox]",
+          "position": 1,
+          "to": "DB_COMMIT[check+effect+outbox+history]"
+        },
+        {
+          "change": "change_worker",
+          "from": "RELAY(outbox)",
+          "to": "RELAY(outbox, ordered)"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RECONSTRUCT+RELAY(history, ordered)"
+        }
+      ],
+      "equivalents": [
+        "db:C.eoh|orelay#,hrelay#|dedup"
+      ],
+      "id": "db:C.ceoh|orelay#,hrelay#|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceoh|orelay#,hrelay#|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": true,
+            "outbox": true,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": true,
+            "worker": "outbox_relay"
+          },
+          {
+            "ordered": true,
+            "worker": "history_relay"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox + CDC + deterministic event reconstruction",
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox+history] | workers: RELAY(outbox, ordered), RECONSTRUCT+RELAY(history, ordered) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "per-aggregate ordered relay (head-of-line)"
+      ],
+      "unknown_capabilities": [
+        {
+          "capability": "committed_change_history",
+          "declared": "unknown",
+          "label": "committed change history (CDC)",
+          "needed_for": "DB_COMMIT[check+effect+outbox+history]"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    }
+  ],
+  "current": {
+    "id": "c14",
+    "reasons": [
+      "INV-09"
+    ],
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=Atomic",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "verified_repair",
+  "problem": "1.4 per-customer order",
+  "search": {
+    "admissible": 24,
+    "candidates_verified": 388,
+    "current_longer_than_search": false,
+    "max_steps": 1,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-09); closest VERIFIED repair: 1 change(s) (background: RELAY(outbox) -> RELAY(outbox, ordered)), giving db:C.eo|orelay#|dedup (Transactional Outbox)",
+  "verified_repairs": [
+    {
+      "changes": [
+        "background: RELAY(outbox) -> RELAY(outbox, ordered)"
+      ],
+      "distance": 1,
+      "edits": [
+        {
+          "change": "change_worker",
+          "from": "RELAY(outbox)",
+          "to": "RELAY(outbox, ordered)"
+        }
+      ],
+      "equivalents": [],
+      "id": "db:C.eo|orelay#|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.eo|orelay#|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": false,
+            "effect": true,
+            "history": false,
+            "outbox": true,
+            "primitive": "db_commit"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": true,
+            "worker": "outbox_relay"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox",
+      "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox, ordered) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "per-aggregate ordered relay (head-of-line)"
+      ],
+      "verdict": "VERIFIED"
+    }
+  ]
+}

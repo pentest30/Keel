@@ -1,0 +1,62 @@
+{
+ "name": "1.4 per-customer order",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "atomic_deduplication": "yes",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ],
+  "keys": [
+   0,
+   0
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": true,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": true
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md",
+    "line": 13,
+    "end_line": 13,
+    "quote": "There are no distributed (XA / two-phase) transactions.",
+    "note": "the case describes a local database transaction wrapping the commit's writes; only distributed transactions are excluded"
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md",
+    "line": 34,
+    "end_line": 36,
+    "quote": "records the operation id and applies its effect in one local transaction",
+    "note": "the consumer's record and effect commit together (case 1.1, referenced by the other cases)"
+   }
+  ]
+ }
+}

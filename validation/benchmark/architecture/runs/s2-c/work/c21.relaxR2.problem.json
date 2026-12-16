@@ -1,0 +1,69 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "Case 2.1: charge each OrderPlaced exactly once at a provider without idempotency [R2 relaxed]",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "atomic_deduplication": "no",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "durable_journal": "unknown"
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": false,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": false
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ]
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true
+ },
+ "evidence": {
+  "capability.atomic_local_transaction": [
+   {
+    "source": "cases.md, Case 2.1",
+    "quote": "The payment service has its own database.",
+    "note": "a relational database of its own; a local transaction over its own tables is assumed (conservative reading of 'its own database')"
+   }
+  ],
+  "capability.atomic_deduplication": [
+   {
+    "source": "cases.md, Case 2.1",
+    "quote": "It has **no idempotency key**, and **no way to ask** whether a given charge already happened.",
+    "note": "the consumer of the charge is the provider: it cannot record an operation id with the charge, and nothing can look it up afterwards"
+   }
+  ],
+  "failures.lost_acks": [
+   {
+    "source": "cases.md, faults",
+    "quote": "a network acknowledgement can be lost;",
+    "note": "the provider's HTTP response (success/failure) can be lost after the charge was made"
+   }
+  ],
+  "failures.client_retries": [
+   {
+    "source": "cases.md, Case 2.1",
+    "quote": "Delivery is at least once, and each event carries a stable operation id.",
+    "note": "upstream redelivery of OrderPlaced plays the part of a client retry with the same operation id"
+   }
+  ]
+ }
+}

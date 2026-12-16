@@ -1,0 +1,1 @@
+{"authority": "database", "dedup": "none", "id": "c41-outbox", "steps": [{"primitive": "db_commit", "check": false, "effect": true, "outbox": true, "history": false}, {"primitive": "publish"}], "workers": [{"worker": "outbox_relay", "ordered": false}, {"worker": "outbox_cleanup", "require_sent": true}]}

@@ -1,0 +1,74 @@
+{
+  "counts": {
+    "combinations": 8,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 4,
+    "verified": 4
+  },
+  "decision": {
+    "answers": {
+      "no": {
+        "combinations": 4,
+        "reasons": [],
+        "verdict": "VERIFIED"
+      },
+      "yes": {
+        "combinations": 4,
+        "reasons": [
+          "LIV-03"
+        ],
+        "verdict": "REJECTED"
+      }
+    },
+    "ask": "A. does the consumer acknowledge a delivery even when its handler fails, so the delivery is dropped?",
+    "fact": "design.acks_failures"
+  },
+  "decisive": [
+    "design.acks_failures"
+  ],
+  "design": "authority=database | STAGE -> DB_COMMIT[check+effect] -> RELEASE | workers: RESOLVE(staged, evidence + ABORT fence) | dedup=Atomic",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.lost_acks",
+    "failures.client_retries"
+  ],
+  "outcome": "depends_on_answers",
+  "problem": "3.4 broker transaction before db commit",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "design.acks_failures",
+      "flips": 4,
+      "letter": "A",
+      "question": "does the consumer acknowledge a delivery even when its handler fails, so the delivery is dropped?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 0,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.client_retries",
+      "flips": 0,
+      "letter": "C",
+      "question": "can a client retry a request after a failure or a crash?"
+    }
+  ],
+  "summary": "the answers decide: 1 of 3 unknown(s) change the verdict (design.acks_failures); not worth asking: failures.lost_acks, failures.client_retries"
+}

@@ -1,0 +1,67 @@
+{
+ "id": "c13",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 52,
+    "end_line": 52,
+    "quote": "writes the business change and an outbox row in one transaction",
+    "note": "database authority"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 52,
+    "end_line": 52,
+    "quote": "writes the business change and an outbox row in one transaction",
+    "note": "effect and outbox row atomic"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 52,
+    "end_line": 55,
+    "quote": "waits for the broker's durable confirmation, then marks it sent",
+    "note": "confirmed relay that retries forever and resumes after a crash"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 57,
+    "end_line": 58,
+    "quote": "records each operation id and applies the effect in one local transaction",
+    "note": "atomic dedup (records expire: failures.dedup_expiry)"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 3,
+    "end_line": 4,
+    "quote": "Assume every component is implemented exactly as described, with no bug.",
+    "note": "no failed-delivery ack described"
+   }
+  ]
+ }
+}

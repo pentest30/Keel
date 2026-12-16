@@ -1,0 +1,39 @@
+{
+ "schema": "keel.problem/0.1",
+ "name": "3.1 alt CDC",
+ "allowed_authorities": [
+  "database"
+ ],
+ "capabilities": {
+  "atomic_local_transaction": "yes",
+  "durable_broker_log": "unknown",
+  "conditional_append": "unknown",
+  "durable_staging": "unknown",
+  "committed_change_history": "unknown",
+  "atomic_deduplication": "yes",
+  "durable_journal": "unknown"
+ },
+ "domain": {
+  "stock": 2,
+  "quantities": [
+   1,
+   1
+  ]
+ },
+ "requirements": {
+  "db_first_visibility": true,
+  "at_most_once_effect": true,
+  "eventual_publication": true,
+  "eventual_materialization": true,
+  "eventual_consumer_effect": true,
+  "per_key_order": false
+ },
+ "failures": {
+  "max_crashes": 1,
+  "client_retries": true,
+  "lost_acks": true,
+  "db_rollback": true,
+  "broker_unavailable": true,
+  "journal_unavailable": true
+ }
+}

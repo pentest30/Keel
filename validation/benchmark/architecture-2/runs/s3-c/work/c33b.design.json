@@ -1,0 +1,64 @@
+{
+ "id": "c33-orderbilled",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": false,
+   "history": false
+  },
+  {
+   "primitive": "publish"
+  }
+ ],
+ "workers": [],
+ "dedup": "none",
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 68,
+    "note": "billing's commit point",
+    "end_line": 69,
+    "quote": "creates the invoice in one local transaction"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 68,
+    "note": "invoice + dedup record; no outbox row for OrderBilled",
+    "end_line": 69,
+    "quote": "records the operation id and creates the invoice in one local transaction"
+   }
+  ],
+  "design.steps[1]": [
+   {
+    "source": "cases.md",
+    "line": 69,
+    "note": "direct publish",
+    "end_line": 70,
+    "quote": "then publishes `OrderBilled` right after its commit"
+   }
+  ],
+  "design.workers": [
+   {
+    "source": "cases.md",
+    "line": 70,
+    "note": "nothing re-sends OrderBilled: the duplicate path does not republish it",
+    "end_line": 71,
+    "quote": "When billing receives an `OrderPlaced` it has already processed, it acknowledges it and does nothing else."
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 73,
+    "note": "idempotent overwrite, no dedup record: conservative 'none' (a repeat redoes a harmless effect)",
+    "quote": "sets `billed = true` on the order"
+   }
+  ]
+ }
+}

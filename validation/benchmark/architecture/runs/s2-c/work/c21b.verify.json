@@ -1,0 +1,208 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on one aggregate, stock 2, quantities [1, 1].",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable on the request path, client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "The local transaction is keyed by operation id (a retried commit is a no-op).",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c21-outbox",
+    "name": "Durable charge request + retrying charge job",
+    "pattern": null,
+    "recognized": "Transactional Outbox",
+    "signature": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox), EXPIRE(outbox, after ACK) | dedup=None",
+    "tactics": [
+      "retention bounded by confirmed progress"
+    ]
+  },
+  "capabilities": [
+    {
+      "capability": "atomic_local_transaction",
+      "declared": "yes",
+      "label": "atomic local transaction",
+      "needed_for": "DB_COMMIT[effect+outbox]"
+    }
+  ],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "note": "a relational database of its own; a local transaction over its own tables is assumed (conservative reading of 'its own database')",
+            "quote": "The payment service has its own database.",
+            "source": "cases.md, Case 2.1"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "note": "the consumer of the charge is the provider: it cannot record an operation id with the charge, and nothing can look it up afterwards",
+            "quote": "It has **no idempotency key**, and **no way to ask** whether a given charge already happened.",
+            "source": "cases.md, Case 2.1"
+          }
+        ],
+        "fact": "capability.atomic_deduplication",
+        "value": "no"
+      },
+      {
+        "evidence": [
+          {
+            "note": "upstream redelivery of OrderPlaced plays the part of a client retry with the same operation id",
+            "quote": "Delivery is at least once, and each event carries a stable operation id.",
+            "source": "cases.md, Case 2.1"
+          }
+        ],
+        "fact": "failures.client_retries",
+        "value": "true"
+      },
+      {
+        "evidence": [
+          {
+            "note": "the provider's HTTP response (success/failure) can be lost after the charge was made",
+            "quote": "a network acknowledgement can be lost;",
+            "source": "cases.md, faults"
+          }
+        ],
+        "fact": "failures.lost_acks",
+        "value": "true"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 2665,
+    "stopped_at_violation": false,
+    "transitions": 12701
+  },
+  "inconclusive": [],
+  "problem": "Case 2.1: charge each OrderPlaced exactly once at a provider without idempotency",
+  "properties": [
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "op1: consumer applied the business effect more than once",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "verdict": "REJECTED"
+    },
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-05",
+      "title": "Database-first visibility",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 2665 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [
+    "INV-04 At-most-once consumer business effect violated: op1: consumer applied the business effect more than once"
+  ],
+  "summary": "REJECTED: INV-04 At-most-once consumer business effect violated: op1: consumer applied the business effect more than once. Evidence: 4 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [],
+  "verdict": "REJECTED",
+  "violated": [
+    {
+      "counterexample": {
+        "kind": "safety",
+        "trace": [
+          {
+            "action": "initial state",
+            "state": "op1[- | running@1]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: DB_COMMIT commits [A, D, outbox row]",
+            "state": "op1[A D outbox:pending | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: RELAY outbox row -> broker, ACK received [P]",
+            "state": "op1[A D P×1 outbox:sent | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: CONSUME: business effect, ACK lost -> redelivery [N+1]",
+            "state": "op1[A D P×1 outbox:sent N=1 | completed]  op2[- | running@1]"
+          },
+          {
+            "action": "op1: CONSUME: business effect + ACK [N+1]",
+            "state": "op1[A D P×1 outbox:sent N=2+ | completed]  op2[- | running@1]"
+          }
+        ],
+        "violation": "op1: consumer applied the business effect more than once"
+      },
+      "detail": "op1: consumer applied the business effect more than once",
+      "formula": "G(N(e) <= 1)",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "trace_length": 5
+    }
+  ]
+}

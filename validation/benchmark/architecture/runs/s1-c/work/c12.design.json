@@ -1,0 +1,81 @@
+{
+ "id": "c12",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false,
+   "unconfirmed": true
+  },
+  {
+   "worker": "outbox_cleanup",
+   "require_sent": true
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 40,
+    "end_line": 40,
+    "quote": "writes the business change and an outbox row in one database transaction",
+    "note": "database authority"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 40,
+    "end_line": 40,
+    "quote": "writes the business change and an outbox row in one database transaction",
+    "note": "effect and outbox row atomic; no business rule described, so check=false"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 41,
+    "end_line": 46,
+    "quote": "It does not wait for the broker to confirm that it stored the message.",
+    "note": "relay marks sent when the library returns, before broker confirmation: unconfirmed"
+   }
+  ],
+  "design.workers[1]": [
+   {
+    "source": "cases.md",
+    "line": 42,
+    "end_line": 43,
+    "quote": "Sent rows are deleted after a day.",
+    "note": "cleanup deletes sent rows only"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 47,
+    "end_line": 48,
+    "quote": "The consumer deduplicates as in case 1.1, atomically and by operation id.",
+    "note": "atomic dedup"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 3,
+    "end_line": 4,
+    "quote": "Assume every component is implemented exactly as described, with no bug.",
+    "note": "no failed-delivery ack described"
+   }
+  ]
+ }
+}

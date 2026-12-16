@@ -1,0 +1,26 @@
+{
+ "id": "c22-cdc",
+ "name": "single log-tailing connector + permanent consumer dedup",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": false,
+   "history": true
+  }
+ ],
+ "workers": [
+  {
+   "worker": "history_relay",
+   "ordered": true,
+   "positional": true
+  },
+  {
+   "worker": "history_expiry",
+   "require_published": true
+  }
+ ],
+ "dedup": "atomic"
+}

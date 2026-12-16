@@ -1,0 +1,67 @@
+{
+ "id": "c14",
+ "authority": "database",
+ "dedup": "atomic",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": false
+  }
+ ],
+ "workers": [
+  {
+   "worker": "outbox_relay",
+   "ordered": false
+  }
+ ],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 66,
+    "end_line": 66,
+    "quote": "writes the business change and an outbox row in one transaction",
+    "note": "database authority"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 66,
+    "end_line": 67,
+    "quote": "writes the business change and an outbox row in one transaction",
+    "note": "effect and outbox row atomic"
+   }
+  ],
+  "design.workers[0]": [
+   {
+    "source": "cases.md",
+    "line": 67,
+    "end_line": 70,
+    "quote": "when a publish fails the relay **skips that row** and continues with the next ones",
+    "note": "confirmed relay; skipping a failed row lets later rows of the same customer overtake it, so modeled as not ordered (closest)"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 72,
+    "end_line": 72,
+    "quote": "The consumer deduplicates as in case 1.1.",
+    "note": "atomic dedup"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 3,
+    "end_line": 4,
+    "quote": "Assume every component is implemented exactly as described, with no bug.",
+    "note": "no failed-delivery ack described"
+   }
+  ]
+ }
+}

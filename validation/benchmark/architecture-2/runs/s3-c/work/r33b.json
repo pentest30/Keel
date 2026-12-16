@@ -1,0 +1,182 @@
+{
+  "conditional_repairs": [
+    {
+      "changes": [
+        "request path: step 1 DB_COMMIT[effect] -> DB_COMMIT[check+effect+history]",
+        "background: add RECONSTRUCT+RELAY(history)",
+        "consumer: record the operation id with its business effect, atomically (dedup none -> atomic)"
+      ],
+      "conditions": [
+        "requires committed change history (CDC) (for DB_COMMIT[check+effect+history]), availability unknown",
+        "requires atomic consumer deduplication (for consumer dedup), availability unknown"
+      ],
+      "distance": 3,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[effect]",
+          "position": 1,
+          "to": "DB_COMMIT[check+effect+history]"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RECONSTRUCT+RELAY(history)"
+        },
+        {
+          "change": "change_dedup",
+          "from": "none",
+          "to": "atomic"
+        }
+      ],
+      "equivalents": [
+        "db:C.eh>P|hrelay|dedup"
+      ],
+      "id": "db:C.ceh>P|hrelay|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceh>P|hrelay|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": true,
+            "outbox": false,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "publish"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "history_relay"
+          }
+        ]
+      },
+      "recognized": "CDC + deterministic event reconstruction + Direct dual write",
+      "signature": "authority=database | DB_COMMIT[check+effect+history] -> PUBLISH(direct) | workers: RECONSTRUCT+RELAY(history) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "eager direct publish with durable fallback"
+      ],
+      "unknown_capabilities": [
+        {
+          "capability": "committed_change_history",
+          "declared": "unknown",
+          "label": "committed change history (CDC)",
+          "needed_for": "DB_COMMIT[check+effect+history]"
+        },
+        {
+          "capability": "atomic_deduplication",
+          "declared": "unknown",
+          "label": "atomic consumer deduplication",
+          "needed_for": "consumer dedup"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    },
+    {
+      "changes": [
+        "request path: step 1 DB_COMMIT[effect] -> DB_COMMIT[check+effect+outbox]",
+        "background: add RELAY(outbox)",
+        "consumer: record the operation id with its business effect, atomically (dedup none -> atomic)"
+      ],
+      "conditions": [
+        "requires atomic consumer deduplication (for consumer dedup), availability unknown"
+      ],
+      "distance": 3,
+      "edits": [
+        {
+          "change": "replace_step",
+          "from": "DB_COMMIT[effect]",
+          "position": 1,
+          "to": "DB_COMMIT[check+effect+outbox]"
+        },
+        {
+          "change": "add_worker",
+          "worker": "RELAY(outbox)"
+        },
+        {
+          "change": "change_dedup",
+          "from": "none",
+          "to": "atomic"
+        }
+      ],
+      "equivalents": [
+        "db:C.eo>P|orelay|dedup"
+      ],
+      "id": "db:C.ceo>P|orelay|dedup",
+      "protocol": {
+        "authority": "database",
+        "dedup": "atomic",
+        "description": "Composed by bounded enumeration over the primitive vocabulary.",
+        "id": "db:C.ceo>P|orelay|dedup",
+        "name": "synthesized candidate",
+        "pattern": null,
+        "steps": [
+          {
+            "check": true,
+            "effect": true,
+            "history": false,
+            "outbox": true,
+            "primitive": "db_commit"
+          },
+          {
+            "primitive": "publish"
+          }
+        ],
+        "workers": [
+          {
+            "ordered": false,
+            "worker": "outbox_relay"
+          }
+        ]
+      },
+      "recognized": "Transactional Outbox + Direct dual write",
+      "signature": "authority=database | DB_COMMIT[check+effect+outbox] -> PUBLISH(direct) | workers: RELAY(outbox) | dedup=Atomic",
+      "tactics": [
+        "idempotent consumer (atomic dedup)",
+        "eager direct publish with durable fallback"
+      ],
+      "unknown_capabilities": [
+        {
+          "capability": "atomic_deduplication",
+          "declared": "unknown",
+          "label": "atomic consumer deduplication",
+          "needed_for": "consumer dedup"
+        }
+      ],
+      "verdict": "CONDITIONAL"
+    }
+  ],
+  "current": {
+    "id": "c33-orderbilled",
+    "reasons": [
+      "INV-03",
+      "INV-04",
+      "LIV-01",
+      "LIV-03"
+    ],
+    "recognized": "Direct dual write",
+    "signature": "authority=database | DB_COMMIT[effect] -> PUBLISH(direct) | dedup=None",
+    "verdict": "REJECTED"
+  },
+  "engine_version": "keel-core/0.2.0 model/2",
+  "outcome": "conditional_repair_only",
+  "problem": "3.3 OrderBilled (R6)",
+  "search": {
+    "admissible": 164,
+    "candidates_verified": 930,
+    "current_longer_than_search": false,
+    "max_steps": 2,
+    "slack": 0,
+    "truncated": false
+  },
+  "summary": "current design REJECTED (INV-03, INV-04, LIV-01, LIV-03); no VERIFIED repair within max_steps = 2; closest CONDITIONAL repair: 3 change(s) (request path: step 1 DB_COMMIT[effect] -> DB_COMMIT[check+effect+history]; background: add RECONSTRUCT+RELAY(history); consumer: record the operation id with its business effect, atomically (dedup none -> atomic)), giving db:C.ceh>P|hrelay|dedup (CDC + deterministic event reconstruction + Direct dual write); 2 repairs at that distance, which holds only if its unknown capabilities are confirmed",
+  "verified_repairs": []
+}

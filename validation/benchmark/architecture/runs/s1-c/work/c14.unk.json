@@ -1,0 +1,62 @@
+{
+  "counts": {
+    "combinations": 8,
+    "conditional": 0,
+    "inconclusive": 0,
+    "rejected": 8,
+    "verified": 0
+  },
+  "decision": {
+    "combinations": 8,
+    "reasons": [
+      "INV-09"
+    ],
+    "verdict": "REJECTED"
+  },
+  "decisive": [],
+  "design": "authority=database | DB_COMMIT[effect+outbox] | workers: RELAY(outbox) | dedup=Atomic",
+  "engine_version": "keel-core/0.2.0 model/2",
+  "not_worth_asking": [
+    "failures.broker_unavailable",
+    "failures.lost_acks",
+    "failures.max_crashes"
+  ],
+  "outcome": "never_verified",
+  "problem": "1.4 per-customer order",
+  "questions": [
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.broker_unavailable",
+      "flips": 0,
+      "letter": "A",
+      "question": "can the broker be unavailable for a while (to the request path, or to a relay)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.lost_acks",
+      "flips": 0,
+      "letter": "B",
+      "question": "can a send succeed without its sender recording it, with no crash (a lost acknowledgement, or a failed write of the record)?"
+    },
+    {
+      "answers": [
+        "no",
+        "yes"
+      ],
+      "automatic": false,
+      "fact": "failures.max_crashes",
+      "flips": 0,
+      "letter": "C",
+      "question": "can the application, a relay or a consumer crash during a run (up to 1 time(s))?"
+    }
+  ],
+  "summary": "REJECTED: INV-09, whatever the answers to the 3 unknown(s): no question changes the verdict"
+}

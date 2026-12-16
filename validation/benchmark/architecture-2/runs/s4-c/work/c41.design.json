@@ -1,0 +1,69 @@
+{
+ "id": "c41-current",
+ "name": "commit then delete cache entry",
+ "authority": "database",
+ "dedup": "none",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": false,
+   "history": false
+  },
+  {
+   "primitive": "publish"
+  }
+ ],
+ "workers": [],
+ "evidence": {
+  "design.authority": [
+   {
+    "source": "cases.md",
+    "line": 27,
+    "quote": "update the price in the database and commit",
+    "note": "the database holds the authoritative price"
+   }
+  ],
+  "design.steps[0]": [
+   {
+    "source": "cases.md",
+    "line": 27,
+    "quote": "update the price in the database and commit",
+    "note": "no rule can refuse a price update: check false"
+   }
+  ],
+  "design.steps[1]": [
+   {
+    "source": "cases.md",
+    "line": 27,
+    "quote": "then delete the cache entry.",
+    "note": "the invalidation is sent after the commit, with no durable record (dual write)"
+   }
+  ],
+  "design.workers": [
+   {
+    "source": "cases.md",
+    "line": 23,
+    "quote": "Cache entries have **no expiry**.",
+    "note": "nothing else removes or refreshes an entry: no expiry, no invalidation job"
+   }
+  ],
+  "design.dedup": [
+   {
+    "source": "cases.md",
+    "line": 27,
+    "quote": "then delete the cache entry.",
+    "note": "modeled none; a repeated delete is idempotent anyway"
+   }
+  ],
+  "design.acks_failures": [
+   {
+    "source": "cases.md",
+    "line": 25,
+    "quote": "look up the cache",
+    "note": "conservative choice, not observed: default false"
+   }
+  ]
+ }
+}

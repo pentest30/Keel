@@ -1,0 +1,211 @@
+{
+  "assumptions": [
+    "Finite model: 2 concurrent operation(s) on one aggregate, stock 2, quantities [1, 1].",
+    "At most 1 application crash(es) per run; durable state survives a crash.",
+    "Fairness: a progress step (handler step, relay, projector, resolver, expiry, consumer) that is enabled infinitely often eventually succeeds. Outages, rollbacks and lost ACKs may occur but never forever.",
+    "Client retries are possible but never relied upon for liveness.",
+    "Copy and effect counters saturate at 2 (2 means 'more than once').",
+    "Modeled failures: lost ACKs, database rollback, broker unavailable on the request path, client retries with stable operation ids.",
+    "A lost ACK also stands for any failure between a send and its record (a relay recording its progress, a consumer acknowledging), a crash included.",
+    "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries.",
+    "INV-09 checks the order in which events become visible; INV-10 checks every physical copy, including copies re-sent after a lost acknowledgement. Consumers are assumed to read one aggregate's copies in log order (a per-key FIFO partition) and to redeliver an unacknowledged copy before the next one; consumer-side reordering is not modeled.",
+    "Ordered workers send one aggregate's records in authorization order and wait on the oldest unpublished one (head-of-line).",
+    "The local transaction is keyed by operation id (a retried commit is a no-op).",
+    "Results hold for this abstract model only, not for an unbounded system or a deployed implementation."
+  ],
+  "candidate": {
+    "id": "c22-cdc",
+    "name": "single log-tailing connector + permanent consumer dedup",
+    "pattern": null,
+    "recognized": "CDC + deterministic event reconstruction",
+    "signature": "authority=database | DB_COMMIT[check+effect+history] | workers: RECONSTRUCT+RELAY(history, ordered, replay from position), EXPIRE(history, after publication) | dedup=Atomic",
+    "tactics": [
+      "idempotent consumer (atomic dedup)",
+      "per-aggregate ordered relay (head-of-line)",
+      "replay from a recorded position (log-tailing relay)",
+      "retention bounded by confirmed progress"
+    ]
+  },
+  "capabilities": [
+    {
+      "capability": "atomic_local_transaction",
+      "declared": "yes",
+      "label": "atomic local transaction",
+      "needed_for": "DB_COMMIT[check+effect+history]"
+    },
+    {
+      "capability": "committed_change_history",
+      "declared": "yes",
+      "label": "committed change history (CDC)",
+      "needed_for": "DB_COMMIT[check+effect+history]"
+    },
+    {
+      "capability": "atomic_deduplication",
+      "declared": "yes",
+      "label": "atomic consumer deduplication",
+      "needed_for": "consumer dedup"
+    }
+  ],
+  "engine_version": "keel-core/0.2.0 model/2",
+  "evidence": {
+    "supported": [
+      {
+        "evidence": [
+          {
+            "note": "a relational database; the rows are 'committed', so the business write and its outbox row are assumed to commit together",
+            "quote": "Several identical nodes share one outbox table in a relational database.",
+            "source": "cases.md, Case 2.2"
+          }
+        ],
+        "fact": "capability.atomic_local_transaction",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "note": "no conditional append and no cross-node idempotent publish",
+            "quote": "The broker has no conditional or idempotent publish across nodes.",
+            "source": "cases.md, Case 2.2"
+          }
+        ],
+        "fact": "capability.conditional_append",
+        "value": "no"
+      },
+      {
+        "evidence": [
+          {
+            "note": "only if the database exposes retained, ordered change history to one log-tailing connector; to be confirmed by the DBAs",
+            "source": "hypothetical"
+          }
+        ],
+        "fact": "capability.committed_change_history",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "note": "assumed: the id record and the effect commit together (the case says to assume no bug); only the retention is limited",
+            "quote": "The consumer keeps recorded operation ids for **10 minutes** and ignores repeats within that window.",
+            "source": "cases.md, Case 2.2"
+          }
+        ],
+        "fact": "capability.atomic_deduplication",
+        "value": "yes"
+      },
+      {
+        "evidence": [
+          {
+            "note": "the consumer keeps operation ids (or a per-key high-water mark) for as long as a copy can exist: permanently, or tied to a business row",
+            "source": "proposed change"
+          }
+        ],
+        "fact": "failures.dedup_expiry",
+        "value": "false"
+      }
+    ],
+    "unsupported": []
+  },
+  "exploration": {
+    "complete": true,
+    "max_crashes": 1,
+    "max_states": 500000,
+    "operations": 2,
+    "states": 1581,
+    "stopped_at_violation": false,
+    "transitions": 5627
+  },
+  "inconclusive": [],
+  "problem": "Case 2.2: leased multi-node outbox relay, consumer dedup window of 10 minutes [dedup records kept permanently] [CDC, per-key order]",
+  "properties": [
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-01",
+      "title": "No event for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-02",
+      "title": "No database effect for an unauthorized decision",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-03",
+      "title": "Recoverable publication gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-04",
+      "title": "At-most-once consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-05",
+      "title": "Database-first visibility",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-06",
+      "title": "Recoverable materialization gap",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-07",
+      "title": "Decisions are irrevocable",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-08",
+      "title": "Domain capacity respected (per aggregate)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-09",
+      "title": "Per-aggregate publication order",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "holds in all 1581 reachable states",
+      "property": "INV-10",
+      "title": "Per-aggregate delivery order (every physical copy)",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-01",
+      "title": "Eventual visible publication",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-02",
+      "title": "Eventual database materialization",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-03",
+      "title": "Eventual consumer business effect",
+      "verdict": "VERIFIED"
+    },
+    {
+      "detail": "no fair run leaves the obligation outstanding (under the fairness and crash-bound assumptions)",
+      "property": "LIV-05",
+      "title": "Staged events are eventually resolved",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "reasons": [],
+  "summary": "VERIFIED (model scope): every checked property holds in the 1581 reachable states. Evidence: 5 fact(s) cited, 0 claim(s) without evidence",
+  "unavailable_capabilities": [],
+  "unknown_capabilities": [],
+  "verdict": "VERIFIED",
+  "violated": []
+}

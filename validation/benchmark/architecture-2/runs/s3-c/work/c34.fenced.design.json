@@ -1,0 +1,28 @@
+{
+ "id": "c34-fenced-resolver",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "stage"
+  },
+  {
+   "primitive": "db_commit",
+   "check": true,
+   "effect": true,
+   "outbox": false,
+   "history": false
+  },
+  {
+   "primitive": "release"
+  }
+ ],
+ "workers": [
+  {
+   "worker": "resolver",
+   "fence": true,
+   "ordered": false
+  }
+ ],
+ "dedup": "atomic",
+ "evidence": {}
+}

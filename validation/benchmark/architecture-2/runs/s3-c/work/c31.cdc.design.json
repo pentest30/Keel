@@ -1,0 +1,25 @@
+{
+ "id": "c31-cdc",
+ "authority": "database",
+ "steps": [
+  {
+   "primitive": "db_commit",
+   "check": false,
+   "effect": true,
+   "outbox": true,
+   "history": true
+  }
+ ],
+ "workers": [
+  {
+   "worker": "history_relay",
+   "ordered": true,
+   "positional": true
+  },
+  {
+   "worker": "history_expiry",
+   "require_published": true
+  }
+ ],
+ "dedup": "atomic"
+}
