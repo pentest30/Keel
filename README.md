@@ -1232,6 +1232,11 @@ docs/                  Field reports and the backlog they raise
 - The backlog from a field case (a file drop over SFTP with scheduled pickup) in
   [docs/field-report-sftp.md](docs/field-report-sftp.md): relays that re-emit under a new
   identity, more consumer dedup modes, and the inbox as the next family.
+- The backlog from a second field case (telecom provisioning: a creation that calls
+  several partners, and a product sync by diff) in
+  [docs/field-report-provisioning.md](docs/field-report-provisioning.md): updates made of
+  a removal and a new post, relays that close on a failure, messages in several parts,
+  diffs computed at request time, and naming the assumption that decides each verdict.
 - Structured counterexample traces (who acts, on whom, which steps are faults) and
   Mermaid diagrams in `keel adr`: counterexamples as sequences, migration plans as steps
   with their verdicts, the unknowns tree.
