@@ -1571,7 +1571,7 @@ pub fn render_matrix(m: &Matrix) -> String {
     let sets = fault_sets();
     let _ = write!(out, "{:<30}", "design");
     for f in &sets {
-        let _ = write!(out, "{:<14}", format!("conv/{}", faults_name(f)));
+        let _ = write!(out, "{:<18}", format!("conv/{}", faults_name(f)));
     }
     out.push_str("manual\n");
     for d in Design::all() {
@@ -1583,7 +1583,7 @@ pub fn render_matrix(m: &Matrix) -> String {
                 .iter()
                 .find(|c| c.design == code && c.prop == Prop::Converge && &c.faults == f)
                 .unwrap();
-            let _ = write!(out, "{:<14}", verdict_name(c.verdict));
+            let _ = write!(out, "{:<18}", verdict_name(c.verdict));
         }
         let c = m
             .checks

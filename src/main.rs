@@ -29,6 +29,12 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel sources check <sources.json> <repository> [--repo <name>=<path>]...
+                                    Reads each citation of a sketch's sources file at its
+                                    revision (git show) and looks for its quote, whitespace
+                                    aside, within its lines. A path is read in <repository> at
+                                    the sources' commit; <name>@<revision>:<path> in the
+                                    repository --repo names. Exit 1 if a citation fails.
   keel predictions freeze <file>
                                     Freezes predictions before a calculation: records the
                                     file's SHA-256 and the time (UTC) in <file>.sha256. A
@@ -151,6 +157,7 @@ fn main() -> ExitCode {
         }
         Some("sketch") => sketch(&args[1..]),
         Some("predictions") => predictions(&args[1..]),
+        Some("sources") => sources(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -1469,6 +1476,77 @@ fn sketch_presence(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn sources(args: &[String]) -> ExitCode {
+    use keel::sourcing::{Sources, check_citations};
+    let usage = || {
+        eprintln!(
+            "usage: keel sources check <sources.json> <repository> [--repo <name>=<path>]...\n\n{USAGE}"
+        );
+        ExitCode::from(1)
+    };
+    let (Some("check"), Some(file), Some(repo)) =
+        (args.first().map(String::as_str), args.get(1), args.get(2))
+    else {
+        return usage();
+    };
+    let mut named: Vec<(String, String)> = Vec::new();
+    let mut it = args[3..].iter();
+    while let Some(a) = it.next() {
+        match (a.as_str(), it.next().and_then(|v| v.split_once('='))) {
+            ("--repo", Some((name, path))) => named.push((name.to_string(), path.to_string())),
+            _ => return usage(),
+        }
+    }
+    let s = match Sources::read(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut read = |name: Option<&str>, rev: &str, path: &str| -> Result<String, String> {
+        let dir = match name {
+            None => repo.as_str(),
+            Some(n) => named
+                .iter()
+                .find(|(k, _)| k == n)
+                .map(|(_, p)| p.as_str())
+                .ok_or_else(|| format!("no repository given for {n} (--repo {n}=<path>)"))?,
+        };
+        let out = std::process::Command::new("git")
+            .args(["-C", dir, "show", &format!("{rev}:{path}")])
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "git show {rev}:{path} in {dir}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+    };
+    let rows = check_citations(&s, &mut read);
+    let failed = rows.iter().filter(|r| !r.ok).count();
+    for r in &rows {
+        if r.ok {
+            println!("ok    {}  {}", r.fact, r.citation);
+        } else {
+            println!("FAIL  {}  {}\n      {}", r.fact, r.citation, r.detail);
+        }
+    }
+    println!(
+        "\n{} citation(s), {} found in their lines, {failed} not.",
+        rows.len(),
+        rows.len() - failed
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn predictions(args: &[String]) -> ExitCode {
     match (args.first().map(String::as_str), args.get(1), args.len()) {
         (Some("freeze"), Some(file), 2) => match keel::predictions::freeze(file) {
@@ -1596,6 +1674,7 @@ fn presence_predictions(
         file: path.to_string(),
         sha256,
         frozen_at,
+        keel: keel::predictions::keel_version(),
         rows,
     };
     if p.hypotheses.contains_key(HYPOTHESES[0].key) {

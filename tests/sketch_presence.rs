@@ -286,6 +286,7 @@ fn predictions_are_frozen_before_the_calculation() {
     assert!(out.status.success());
     let text_out = String::from_utf8_lossy(&out.stdout);
     assert!(text_out.contains("Hits: 1; misses: 1;"), "{text_out}");
+    assert!(text_out.contains("computed by Keel "), "{text_out}");
     let conflict = run(&[
         "sketch",
         "--presence",
@@ -301,5 +302,71 @@ fn predictions_are_frozen_before_the_calculation() {
             .status
             .success()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `keel sources check` reads each cited file at the sources' commit and fails when a
+/// quote is not within its lines.
+#[test]
+fn sources_check_reads_each_citation_at_its_commit() {
+    let keel = env!("CARGO_BIN_EXE_keel");
+    let dir = std::env::temp_dir().join(format!("keel-sources-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(
+        repo.join("Hub.cs"),
+        "class Hub {\n    void Close() {\n        Remove();\n    }\n}\n",
+    )
+    .unwrap();
+    git(&["add", "Hub.cs"]);
+    git(&["commit", "-q", "-m", "hub"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    // A later change moves the line: the citation is read at its commit, not in the tree.
+    std::fs::write(repo.join("Hub.cs"), "\n\nclass Hub {}\n").unwrap();
+    let file = dir.join("sources.json");
+    let write = |line: u32| {
+        let text = format!(
+            r#"{{"commit": "{commit}", "evidence": {{"step.close.entry": [{{"source": "Hub.cs", "line": {line}, "quote": "Remove();"}}]}}}}"#
+        );
+        std::fs::write(&file, text).unwrap();
+    };
+    let run = || {
+        std::process::Command::new(keel)
+            .args([
+                "sources",
+                "check",
+                file.to_str().unwrap(),
+                repo.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+    };
+    write(3);
+    let ok = run();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stdout)
+    );
+    write(2);
+    let moved = run();
+    assert!(!moved.status.success());
+    assert!(String::from_utf8_lossy(&moved.stdout).contains("starting at line 3"));
     let _ = std::fs::remove_dir_all(&dir);
 }

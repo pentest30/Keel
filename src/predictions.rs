@@ -82,7 +82,19 @@ pub struct Comparison {
     pub file: String,
     pub sha256: String,
     pub frozen_at: String,
+    /// The Keel that computed the verdicts: version and commit.
+    pub keel: String,
     pub rows: Vec<Row>,
+}
+
+/// This build of Keel: its version and the commit it was built from, `+modified` when
+/// the working tree differed from it (`unknown` outside a git checkout).
+pub fn keel_version() -> String {
+    format!(
+        "{} ({})",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("KEEL_COMMIT").unwrap_or("unknown")
+    )
 }
 
 impl Predictions {
@@ -171,8 +183,8 @@ pub fn outcome(expected: Expected, computed: Computed) -> Outcome {
 /// confidence.
 pub fn render(c: &Comparison) -> String {
     let mut out = format!(
-        "Predictions {} (SHA-256 {}), frozen {}\n\n",
-        c.file, c.sha256, c.frozen_at
+        "Predictions {} (SHA-256 {}), frozen {}; computed by Keel {}\n\n",
+        c.file, c.sha256, c.frozen_at, c.keel
     );
     let _ = writeln!(
         out,

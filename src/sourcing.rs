@@ -13,6 +13,10 @@
 //! Sources never change a verdict otherwise. A step kind without a source is listed: the
 //! model claims it without saying where it comes from. A kind that a proposed design adds
 //! has no code yet, so no source.
+//!
+//! A citation's source is a path in the code base, read at the sources' `commit`, or
+//! `<name>@<revision>:<path>` in another repository. `check_citations` reads each cited
+//! file at its revision and looks for the quote within the cited lines.
 
 use crate::evidence::{Evidence, EvidenceMap, cite};
 use serde::{Deserialize, Serialize};
@@ -39,6 +43,9 @@ pub struct Sources {
     /// The code base and its version, free text.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub about: String,
+    /// The revision of the code base the paths are read at: a commit or a tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// Evidence by fact: `step.<key>` or `assumes.<key>`.
     #[serde(default)]
     pub evidence: EvidenceMap,
@@ -235,6 +242,123 @@ impl Export {
     }
 }
 
+/// Where a citation's file is: in the code base (`repo` is `None`) or in a named
+/// repository, at a revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub repo: Option<String>,
+    pub rev: String,
+    pub path: String,
+}
+
+/// Reads `<name>@<revision>:<path>`, or a path of the code base at `commit`.
+pub fn locate(source: &str, commit: Option<&str>) -> Result<Location, String> {
+    if let Some((name, rest)) = source.split_once('@')
+        && let Some((rev, path)) = rest.split_once(':')
+        && !name.is_empty()
+        && !name.contains(char::is_whitespace)
+        && !rev.is_empty()
+    {
+        return Ok(Location {
+            repo: Some(name.to_string()),
+            rev: rev.to_string(),
+            path: path.to_string(),
+        });
+    }
+    match commit {
+        Some(c) => Ok(Location {
+            repo: None,
+            rev: c.to_string(),
+            path: source.to_string(),
+        }),
+        None => Err("the sources name no commit to read the code base at".into()),
+    }
+}
+
+/// One citation checked against the cited file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CitationCheck {
+    /// `step.<key>`, `assumes.<key>` or `contradicted_by.<key>`.
+    pub fact: String,
+    pub citation: String,
+    pub ok: bool,
+    /// Why it failed, or where else the quote is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+fn squeeze(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Checks one citation against the text of its file: the quote, whitespace aside, must
+/// lie within lines `line..=end_line`.
+pub fn check_quote(e: &Evidence, text: &str) -> Result<(), String> {
+    let (Some(line), Some(quote)) = (e.line, e.quote.as_deref()) else {
+        return Err("a citation to check needs a line and a quote".into());
+    };
+    let end = e.end_line.unwrap_or(line);
+    let lines: Vec<&str> = text.lines().collect();
+    if line == 0 || end < line || end as usize > lines.len() {
+        return Err(format!(
+            "lines {line}-{end} are not in the file ({} lines)",
+            lines.len()
+        ));
+    }
+    let want = squeeze(quote);
+    if want.is_empty() {
+        return Err("the quote is empty".into());
+    }
+    let window = |a: usize, b: usize| squeeze(&lines[a..b].join("\n"));
+    if window(line as usize - 1, end as usize).contains(&want) {
+        return Ok(());
+    }
+    // Where it is, if it is elsewhere: the first window of the same height.
+    let height = (end - line + 1) as usize;
+    let found: Vec<String> = (0..lines.len())
+        .filter(|&a| window(a, (a + height).min(lines.len())).contains(&want))
+        .take(3)
+        .map(|a| (a + 1).to_string())
+        .collect();
+    Err(if found.is_empty() {
+        format!("the quote is not in lines {line}-{end}, nor elsewhere in the file")
+    } else {
+        format!(
+            "the quote is not in lines {line}-{end}; a window of {height} line(s) starting at line {} holds it",
+            found.join(", ")
+        )
+    })
+}
+
+/// Reads a file at a revision: `(repo, rev, path)`, `repo` being `None` for the code base.
+pub type ReadAt<'a> = dyn FnMut(Option<&str>, &str, &str) -> Result<String, String> + 'a;
+
+/// Checks every citation of the sources, reading each cited file with `read`.
+pub fn check_citations(s: &Sources, read: &mut ReadAt) -> Vec<CitationCheck> {
+    let mut items: Vec<(String, &Evidence)> = Vec::new();
+    for (fact, es) in &s.evidence {
+        items.extend(es.iter().map(|e| (fact.clone(), e)));
+    }
+    for (key, es) in &s.contradicted_by {
+        items.extend(es.iter().map(|e| (format!("contradicted_by.{key}"), e)));
+    }
+    items
+        .into_iter()
+        .map(|(fact, e)| {
+            let outcome = locate(&e.source, s.commit.as_deref()).and_then(|at| {
+                let text = read(at.repo.as_deref(), &at.rev, &at.path)?;
+                check_quote(e, &text)
+            });
+            CitationCheck {
+                fact,
+                citation: cite(e),
+                ok: outcome.is_ok(),
+                detail: outcome.err().unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
 fn check_items(errors: &mut Vec<String>, at: &str, items: &[Evidence]) {
     if items.is_empty() {
         errors.push(format!("{at}: no item"));
@@ -308,6 +432,69 @@ mod tests {
             quote: None,
             note: None,
         }
+    }
+
+    fn quoted(source: &str, line: u32, end: Option<u32>, quote: &str) -> Evidence {
+        Evidence {
+            source: source.into(),
+            line: Some(line),
+            end_line: end,
+            quote: Some(quote.into()),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_citation_is_found_in_its_lines_whitespace_aside() {
+        let text = "class Hub {\n    if (x)\n        return;\n    Save();\n}\n";
+        assert_eq!(
+            check_quote(&quoted("hub.cs", 2, Some(3), "if (x) return;"), text),
+            Ok(())
+        );
+        assert_eq!(
+            check_quote(&quoted("hub.cs", 4, None, "Save();"), text),
+            Ok(())
+        );
+        let moved = check_quote(&quoted("hub.cs", 2, None, "Save();"), text).unwrap_err();
+        assert!(moved.contains("starting at line 4"), "{moved}");
+        let past = check_quote(&quoted("hub.cs", 5, Some(9), "}"), text).unwrap_err();
+        assert!(past.contains("not in the file"), "{past}");
+        assert!(check_quote(&item("hub.cs", 2), text).is_err());
+    }
+
+    #[test]
+    fn citations_are_read_at_their_revision() {
+        assert_eq!(
+            locate("dotnet/aspnetcore@v8.0.34:src/Hub.cs", Some("abc")),
+            Ok(Location {
+                repo: Some("dotnet/aspnetcore".into()),
+                rev: "v8.0.34".into(),
+                path: "src/Hub.cs".into(),
+            })
+        );
+        assert_eq!(locate("src/Hub.cs", Some("abc")).unwrap().rev, "abc");
+        assert!(locate("src/Hub.cs", None).is_err());
+        let mut s = Sources {
+            commit: Some("abc".into()),
+            ..Sources::default()
+        };
+        s.evidence.insert(
+            "step.close.read".into(),
+            vec![quoted("src/Hub.cs", 1, None, "Read();")],
+        );
+        s.contradicted_by.insert(
+            "calls_end_before_close".into(),
+            vec![quoted("other@v1:Lib.cs", 2, None, "Run();")],
+        );
+        let mut seen = Vec::new();
+        let rows = check_citations(&s, &mut |repo, rev, path| {
+            seen.push(format!("{repo:?} {rev} {path}"));
+            Ok("Read();\nWait();\n".to_string())
+        });
+        assert_eq!(seen, ["None abc src/Hub.cs", "Some(\"other\") v1 Lib.cs"]);
+        assert!(rows[0].ok);
+        assert!(!rows[1].ok);
+        assert_eq!(rows[1].fact, "contradicted_by.calls_end_before_close");
     }
 
     #[test]

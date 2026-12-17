@@ -119,14 +119,23 @@ code each kind models, and what supports or contradicts each hypothesis:
 ```json
 {
   "about": "the code base and its version",
+  "commit": "the commit or tag the paths are read at",
   "evidence": {
     "step.close.read": [{ "source": "src/ConnectionRegistry.cs", "line": 20, "end_line": 31,
-                          "quote": "var entries = await cache.ReadAll(userKey);" }],
-    "assumes.heartbeat_before_close": [{ "source": "...", "note": "why it holds" }]
+                          "quote": "var entries = await cache.ReadAll(userKey);" }]
   },
-  "contradicted_by": {}
+  "contradicted_by": {
+    "heartbeat_before_close": [{ "source": "some/framework@v1.2.3:src/Connection.cs",
+                                 "line": 120, "quote": "...", "note": "why it does not hold" }]
+  }
 }
 ```
+
+A source is a path of the code base, read at `commit`, or `<name>@<revision>:<path>` in
+another repository. `keel sources check <sources.json> <repository> [--repo
+<name>=<path>]...` reads each cited file at its revision (`git show`) and looks for the
+quote, whitespace aside, within the cited lines. It fails on a citation whose quote is
+not there, and says where in the file it is when it moved.
 
 - `--sources <file>`: each step of a counterexample cites the code of its kind, and the
   run lists the kinds that no source cites. A kind that only a proposed design takes has
@@ -155,6 +164,13 @@ The catalogue cannot state this case. It would need:
 This sketch checks one such case by hand; the vocabulary is not implemented.
 
 ## Limits
+
+- The sketches share the kernel's exploration, shortest traces and component searches,
+  not everything the catalogue has. Only this sketch sets a state budget, so only it can
+  say INCONCLUSIVE; the saga and outbox sketches explore without limit. No sketch has
+  the catalogue's ablation: a verdict that depends on a hypothesis no source settles is
+  given for each value of the hypothesis, not as one CONDITIONAL verdict. That is the
+  next step.
 
 - Bounded: 2 connections for every design and 3 for the five above, each fault at most
   once, one reconciler.

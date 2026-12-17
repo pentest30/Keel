@@ -1138,6 +1138,7 @@ crash that turns this gap into a lost event.
 ## Layout
 
 ```
+build.rs               Records the commit Keel is built from (shown with a predictions comparison)
 src/spec.rs            Problem Q: requirements, capabilities (yes/no/unknown), domain, failures, limits
 src/protocol.rs        Primitive vocabulary, protocol composition, capability requirements
 src/model.rs           Durable/volatile state and transition semantics
