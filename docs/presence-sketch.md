@@ -109,7 +109,7 @@ separate+guarded+rec          holds  holds  holds  holds         holds
 The two designs that hold everything at 2 connections hold everything at 3, with every
 verdict reached (at most 8.6 million states).
 
-## Sources, hypotheses and export
+## Sources, hypotheses, export and predictions
 
 Each step of the sketch has a kind (`open.entry`, `close.read`, `heartbeat.entry`,
 `cache.expiry`, `fault.lapse`...; `STEPS` in `src/sketch_presence.rs` lists the 33). A
@@ -138,6 +138,12 @@ code each kind models, and what supports or contradicts each hypothesis:
   to review it against the code. It lists the actors; each step with its actor, kind,
   text, state, whether it is a fault, and the code it models. It also gives the steps
   that repeat forever, the kinds no source cites, and the hypotheses assumed and withdrawn.
+- `keel predictions freeze <file>` records the file's SHA-256 and the time before the
+  calculation. `--predictions <file>` then refuses predictions that are not frozen or
+  have changed since, computes each predicted verdict, and prints the hits, the misses,
+  how often each confidence band was right, and why each miss was predicted.
+
+Who found what (the question, the model, the code reading) is still written by hand.
 
 ## What Keel's vocabulary lacks
 

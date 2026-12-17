@@ -250,3 +250,56 @@ fn a_source_for_an_unknown_step_is_an_error() {
     let errors = src.validate(&STEPS, &keel::sketch_presence::HYPOTHESES);
     assert_eq!(errors.len(), 1, "{errors:?}");
 }
+
+/// Predictions are compared only once frozen, and refused when changed since.
+#[test]
+fn predictions_are_frozen_before_the_calculation() {
+    let keel = env!("CARGO_BIN_EXE_keel");
+    let dir = std::env::temp_dir().join(format!("keel-predictions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p.json");
+    let _ = std::fs::remove_file(dir.join("p.json.sha256"));
+    let text = r#"{"sketch": "presence", "connections": 1,
+        "hypotheses": {"heartbeat_before_close": false},
+        "predictions": [
+          {"design": "separate+loaded", "faults": "none", "property": "converge",
+           "verdict": "fails", "confidence": 90, "why": "a late heartbeat"},
+          {"design": "separate+loaded", "faults": "none", "property": "manual",
+           "verdict": "holds", "confidence": 55, "why": "a guess"}
+        ]}"#;
+    std::fs::write(&file, text).unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(keel)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let f = file.to_str().unwrap();
+    assert!(
+        !run(&["sketch", "--presence", "--predictions", f])
+            .status
+            .success()
+    );
+    assert!(run(&["predictions", "freeze", f]).status.success());
+    assert!(!run(&["predictions", "freeze", f]).status.success());
+    let out = run(&["sketch", "--presence", "--predictions", f]);
+    assert!(out.status.success());
+    let text_out = String::from_utf8_lossy(&out.stdout);
+    assert!(text_out.contains("Hits: 1; misses: 1;"), "{text_out}");
+    let conflict = run(&[
+        "sketch",
+        "--presence",
+        "--assume",
+        "heartbeat_before_close",
+        "--predictions",
+        f,
+    ]);
+    assert!(!conflict.status.success());
+    std::fs::write(&file, text.replace("90", "91")).unwrap();
+    assert!(
+        !run(&["sketch", "--presence", "--predictions", f])
+            .status
+            .success()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -29,6 +29,15 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel predictions freeze <file>
+                                    Freezes predictions before a calculation: records the
+                                    file's SHA-256 and the time (UTC) in <file>.sha256. A
+                                    sketch run with --predictions <file> refuses predictions
+                                    not frozen, or changed since, and compares them with its
+                                    verdicts. The file (JSON): sketch, connections, hypotheses
+                                    ({<h>: true|false}), predictions: [{design, faults (none,
+                                    lapse+crash...), property, verdict (holds|fails),
+                                    confidence (50 to 100), why}]
   keel sketch --saga [--real] [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>]
                      [--commit <fails|unknown|fails,unknown>] [--delete-fails always]
                      [--props <list>] [--count-in-catch] [--no-keys] [--json]
@@ -52,7 +61,7 @@ USAGE:
   keel sketch --presence [--connections <1|2|3>] [--design <code>] [--faults <list>]
                          [--manual] [--max-states <n>] [--json | --export]
                          [--sources <file>] [--assume <h>] [--withdraw <h>]
-                         [--heartbeat-before-close]
+                         [--heartbeat-before-close] [--predictions <file>]
                                     Experiment, presence variant: the decision to show a user
                                     offline reads a connection registry in a cache and writes
                                     a database row. Without --design, every design against
@@ -69,7 +78,9 @@ USAGE:
                                     what supports (assumes.<h>) or contradicts
                                     (contradicted_by) each hypothesis. --export (with
                                     --design): each counterexample as JSON, its actors and
-                                    steps, with the code each step models.
+                                    steps, with the code each step models. --predictions:
+                                    frozen predictions (keel predictions freeze), compared
+                                    with the computed verdicts.
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--db-errors]
               [--state-effect [--versioned-write]] [--requeue <any|head|tail>] [--no-compare]
@@ -139,6 +150,7 @@ fn main() -> ExitCode {
             sketch_presence(&args[1..])
         }
         Some("sketch") => sketch(&args[1..]),
+        Some("predictions") => predictions(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -1266,6 +1278,7 @@ fn sketch_presence(args: &[String]) -> ExitCode {
     let mut cfg = Config::default();
     let (mut json, mut exported, mut design) = (false, false, None);
     let mut sources: Option<Sources> = None;
+    let mut predictions: Option<String> = None;
     let mut chosen: BTreeMap<String, bool> = BTreeMap::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -1306,6 +1319,13 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            "--predictions" => match it.next() {
+                Some(path) => predictions = Some(path.clone()),
+                None => {
+                    eprintln!("--predictions expects a file\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
             "--connections" => match it.next().and_then(|v| v.parse::<usize>().ok()) {
                 Some(n @ 1..=MAX_CONN) => cfg.connections = n,
                 _ => {
@@ -1358,6 +1378,9 @@ fn sketch_presence(args: &[String]) -> ExitCode {
     }
     let empty = Sources::default();
     let src = sources.as_ref().unwrap_or(&empty);
+    if let Some(path) = predictions {
+        return presence_predictions(&path, &cfg, src, &chosen);
+    }
     let uses = resolve(&HYPOTHESES, src, &chosen);
     let runs = uses[0].how.runs();
     let basis = render_basis(&uses, sources.as_ref());
@@ -1443,6 +1466,148 @@ fn sketch_presence(args: &[String]) -> ExitCode {
             }
         }
     }
+    ExitCode::SUCCESS
+}
+
+fn predictions(args: &[String]) -> ExitCode {
+    match (args.first().map(String::as_str), args.get(1), args.len()) {
+        (Some("freeze"), Some(file), 2) => match keel::predictions::freeze(file) {
+            Ok(record) => {
+                println!("{record}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("usage: keel predictions freeze <file>\n\n{USAGE}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Compares frozen predictions with the presence sketch's verdicts.
+fn presence_predictions(
+    path: &str,
+    cfg: &keel::sketch_presence::Config,
+    sources: &keel::sourcing::Sources,
+    chosen: &std::collections::BTreeMap<String, bool>,
+) -> ExitCode {
+    use keel::predictions::{Comparison, Computed, Row, outcome, read_frozen, render};
+    use keel::sketch_presence::{Config, Design, Fault, HYPOTHESES, Prop, Verdict, check};
+    use keel::sourcing::{Use, resolve};
+    let (p, sha256, frozen_at) = match read_frozen(path) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    if p.sketch != "presence" {
+        eprintln!(
+            "{path}: predictions for the {} sketch, not presence",
+            p.sketch
+        );
+        return ExitCode::from(1);
+    }
+    for k in p.hypotheses.keys() {
+        if !HYPOTHESES.iter().any(|h| h.key == k) {
+            eprintln!("{path}: unknown hypothesis '{k}'");
+            return ExitCode::from(1);
+        }
+    }
+    // The predictions say under which hypotheses they are made; the command line may not
+    // say otherwise.
+    for (k, v) in &p.hypotheses {
+        if chosen.get(k).is_some_and(|c| c != v) {
+            eprintln!(
+                "{path}: the predictions are made with {k} {}, the command line says otherwise",
+                if *v { "assumed" } else { "withdrawn" }
+            );
+            return ExitCode::from(1);
+        }
+    }
+    let mut choice = chosen.clone();
+    choice.extend(p.hypotheses.clone());
+    let uses = resolve(&HYPOTHESES, sources, &choice);
+    if uses[0].how == Use::BothWays {
+        eprintln!(
+            "{path}: say under which value of {} the predictions are made (\"hypotheses\"), or cite a source",
+            HYPOTHESES[0].key
+        );
+        return ExitCode::from(1);
+    }
+    let hbc = uses[0].how == Use::Assumed;
+    let connections = p.connections.unwrap_or(cfg.connections);
+    let mut rows = Vec::new();
+    for x in &p.predictions {
+        let Some(d) = Design::parse(&x.design) else {
+            eprintln!("{path}: unknown design '{}'", x.design);
+            return ExitCode::from(1);
+        };
+        let mut faults = Vec::new();
+        for f in x
+            .faults
+            .split('+')
+            .filter(|f| *f != "none" && !f.is_empty())
+        {
+            match Fault::parse(f) {
+                Some(f) => faults.push(f),
+                None => {
+                    eprintln!("{path}: unknown fault '{f}' in '{}'", x.faults);
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        let prop = match x.property.as_str() {
+            "converge" => Prop::Converge,
+            "manual" => Prop::Manual,
+            other => {
+                eprintln!("{path}: unknown property '{other}': converge, manual");
+                return ExitCode::from(1);
+            }
+        };
+        let c = check(
+            &d,
+            &Config {
+                connections,
+                faults,
+                manual: prop == Prop::Manual,
+                heartbeat_before_close: hbc,
+                max_states: cfg.max_states,
+            },
+            prop,
+        );
+        let computed = match c.verdict {
+            Verdict::Holds => Computed::Holds,
+            Verdict::Fails => Computed::Fails,
+            Verdict::Inconclusive => Computed::Inconclusive,
+        };
+        rows.push(Row {
+            prediction: x.clone(),
+            computed,
+            outcome: outcome(x.verdict, computed),
+            states: c.states,
+        });
+    }
+    let cmp = Comparison {
+        file: path.to_string(),
+        sha256,
+        frozen_at,
+        rows,
+    };
+    if p.hypotheses.contains_key(HYPOTHESES[0].key) {
+        println!(
+            "{}: {} (as the predictions say)",
+            HYPOTHESES[0].key,
+            if hbc { "assumed" } else { "withdrawn" }
+        );
+    } else {
+        println!("{}", uses[0].line());
+    }
+    print!("{}", render(&cmp));
     ExitCode::SUCCESS
 }
 

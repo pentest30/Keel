@@ -1186,6 +1186,7 @@ src/mcp/schema.rs      keel_schema: problem and protocol shapes, derived from th
 tests/mcp.rs           `keel mcp` end to end: handshake, tools, agreement with the CLI, errors, cancellation
 src/sketch_presence.rs `keel sketch --presence`: a decision that reads a cache and writes a database
 src/sourcing.rs        Sketch steps and hypotheses cited from a sources file; structured counterexample export
+src/predictions.rs     Predictions frozen by SHA-256 before a calculation, and their comparison
 tests/sketch_presence.rs  The presence sketch's findings, one test each
 docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
 ```

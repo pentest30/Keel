@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod migrate;
 pub mod model;
 pub mod pareto;
+pub mod predictions;
 pub mod protocol;
 pub mod recognize;
 pub mod reconstruction;
