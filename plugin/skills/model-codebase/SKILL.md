@@ -278,6 +278,17 @@ Cases the vocabulary does not express (rule 7):
     at the failing item.
 
   `batch_items_isolated`, the single name both replace, is refused.
+- An outbox commit, or a consumer with dedup, keyed by a message id: `message_ids_unique`
+  says two distinct messages never share an id, or a write whose id is already there
+  fails its transaction. Without it, an outbox row whose id another row still holds is
+  not written while the commit keeps its effect (an `ON CONFLICT DO NOTHING`, a store that
+  drops a duplicate in silence), and a copy whose id another message already recorded is
+  acknowledged as a duplicate without its effect. Source it where the id is made: a
+  generator in the library (a Snowflake id, a sequential GUID) is the source; an id the
+  application passes in (a request's own `Id`) has no source in the library, so assert it
+  without one and the properties it affects stay conditional on it. A test that shows
+  what a collision does is not evidence that one happens: cite it in a note, not in
+  `contradicted_by`.
 - A relay whose pass waits behind other work in the same job: leave
   `assumes.fair_progress` out, so no liveness property is VERIFIED, and report the
   head-of-line blocking.

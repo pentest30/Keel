@@ -150,6 +150,9 @@ pub enum Hypothesis {
     SendOutcomeKnown,
     /// Appends are deduplicated by operation id for as long as they can be retried.
     AppendDedupUnbounded,
+    /// Two distinct messages never share an id, or a write whose id is already there fails
+    /// its transaction.
+    MessageIdsUnique,
     /// The broker neither loses nor duplicates on its own a message it accepted.
     BrokerKeepsAccepted,
     /// RELEASE makes a staged event visible exactly once.
@@ -228,7 +231,7 @@ pub fn retired(name: &str) -> Option<&'static str> {
 }
 
 impl Hypothesis {
-    pub const ALL: [Hypothesis; 33] = [
+    pub const ALL: [Hypothesis; 34] = [
         H::CommitReplayIsNoop,
         H::CommitOutcomeKnown,
         H::CommitErrorsPropagate,
@@ -236,6 +239,7 @@ impl Hypothesis {
         H::StableOperationIds,
         H::SendOutcomeKnown,
         H::AppendDedupUnbounded,
+        H::MessageIdsUnique,
         H::BrokerKeepsAccepted,
         H::ReleaseExactlyOnce,
         H::RelayMarksOnlySentRows,
@@ -275,6 +279,7 @@ impl Hypothesis {
             H::StableOperationIds => "stable_operation_ids",
             H::SendOutcomeKnown => "send_outcome_known",
             H::AppendDedupUnbounded => "append_dedup_unbounded",
+            H::MessageIdsUnique => "message_ids_unique",
             H::BrokerKeepsAccepted => "broker_keeps_accepted",
             H::ReleaseExactlyOnce => "release_exactly_once",
             H::RelayMarksOnlySentRows => "relay_marks_only_sent_rows",
@@ -345,6 +350,9 @@ impl Hypothesis {
             H::AppendDedupUnbounded => {
                 "The broker and the journal deduplicate appends by operation id for as long as the operation can be retried (no deduplication window)."
             }
+            H::MessageIdsUnique => {
+                "Two distinct messages never share an id, or a write whose id is already there fails its transaction: an outbox row never takes the id of another operation's row, a consumer's dedup record never stands for another operation's message."
+            }
             H::BrokerKeepsAccepted => {
                 "The broker neither loses nor duplicates on its own a message it accepted: a copy is redelivered only after a lost acknowledgement."
             }
@@ -401,6 +409,7 @@ impl Hypothesis {
                 | H::CommitErrorsPropagate
                 | H::SendOutcomeKnown
                 | H::AppendDedupUnbounded
+                | H::MessageIdsUnique
                 | H::RelayMarksOnlySentRows
                 | H::RelayLosesOnlyInOutage
                 | H::BatchReadIsolated
@@ -427,6 +436,9 @@ impl Hypothesis {
             }
             H::AppendDedupUnbounded => {
                 "a retry that arrives after the deduplication window is appended again"
+            }
+            H::MessageIdsUnique => {
+                "an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row; a copy may get the id of another operation's dedup record: it is taken for a duplicate and acknowledged without its effect"
             }
             H::RelayMarksOnlySentRows => {
                 "when the relay marks a row sent, it may mark another pending row sent too without sending it"
@@ -485,6 +497,15 @@ impl Hypothesis {
                 .steps
                 .iter()
                 .any(|s| matches!(s, Step::Append { .. } | Step::Journal { .. })),
+            // A collision needs another operation's row or dedup record.
+            H::MessageIdsUnique => {
+                p.domain.quantities.len() >= 2
+                    && (d
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, Step::DbCommit { outbox: true, .. }))
+                        || d.dedup != crate::protocol::Dedup::None)
+            }
             H::BrokerKeepsAccepted | H::ConsumerRedeliversFailures => publishes,
             // Keel starts a retry only once the first attempt failed or crashed; a
             // duplicate that runs alongside it exists only when clients retry.
@@ -541,6 +562,9 @@ impl Hypothesis {
             H::StableOperationIds => &[Inv04, Inv08, Inv10, Inv11, Inv13],
             H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13],
             H::AppendDedupUnbounded => &[Inv04, Inv10, Inv11, Inv12],
+            // A dropped row leaves nothing to publish from (INV-03, LIV-01); a copy taken
+            // for a duplicate never has its effect (LIV-03).
+            H::MessageIdsUnique => &[Inv03, Liv01, Liv03],
             H::BrokerKeepsAccepted => &[Inv04, Inv10, Inv14, Liv03, Liv04],
             H::ReleaseExactlyOnce => &[Inv04, Inv10, Liv04],
             H::RelayMarksOnlySentRows => &[Inv03, Inv09, Liv01, Liv03, Liv04],

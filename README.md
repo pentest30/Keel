@@ -990,6 +990,7 @@ takes the worst case, in one of two ways:
 | `append_dedup_unbounded` | yes | a late retry is appended again (as `failures.append_dedup_window`) |
 | `relay_marks_only_sent_rows` | yes | marking a row sent can mark another pending row, never sent |
 | `relay_loses_only_in_outage` | yes | a relay that gives up or skips confirmation loses rows without an outage |
+| `message_ids_unique` | yes | with two operations or more, an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row (INV-03, LIV-01); a copy may get the id of another operation's dedup record: it is acknowledged as a duplicate without its effect (LIV-03) |
 | `consumer_dedup_kept` | yes | dedup records can expire (as `failures.dedup_expiry`) |
 | `consumer_redelivers_failures` | yes | a consumer can acknowledge a failed delivery (as `acks_failures`) |
 | `batch_read_isolated` | yes | in a component the design declares `batched`, one record that cannot be read, at every pass, stops the pass: no record of the batch advances |

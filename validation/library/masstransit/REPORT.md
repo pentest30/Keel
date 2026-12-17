@@ -36,6 +36,23 @@ Keel's design (`masstransit.design.json`): `DB_COMMIT[effect+outbox]` and one
 instances skip each other's rows), declared `batched`. No cleanup worker, no consumer (publish
 path only).
 
+**`message_ids_unique` (added 2026-12, with the hypothesis).** Keel's worst case without it
+is a commit whose outbox row has another message's id, so the insert does nothing and no row is
+written. Here the hypothesis is asserted with a source, because the rows the relay reads are not
+keyed by an id the application chooses:
+
+- **`OutboxState`.** Keyed by `OutboxId` (`EntityFrameworkOutboxConfigurationExtensions.cs:288-289`).
+  The library sets it with `NewId.NextGuid()` in a private field and adds the row as an insert
+  (`EntityFrameworkScopedBusContext.cs:45`, `64-77`).
+- **`OutboxMessage`.** Keyed by `SequenceNumber` (`:324-325`), which no code of the integration
+  sets, so the database assigns it (`EntityFrameworkOutboxExtensions.cs:24-61`).
+- **`MessageId`.** Defaults to `NewId.Next()` (`MessageSendContext.cs:33-35`), but the
+  application can set it. It is a plain column with no unique index (`:327`; both unique
+  indexes include `SequenceNumber`), so a repeated `MessageId` is still written.
+
+The consumer side of the hypothesis (the inbox's alternate key on `MessageId, ConsumerId`,
+`:245-249`) is outside this model, which has no consumer.
+
 Unlike CAP, Keel's relay matches the code here without over-approximation: there is no
 separate first send, every message goes through the delivery loop, so a stopped loop stops
 everything.

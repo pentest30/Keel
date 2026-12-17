@@ -34,6 +34,7 @@
   },
   "assumes": [
     "commit_errors_propagate",
+    "message_ids_unique",
     "relay_marks_only_sent_rows",
     "workers_keep_no_volatile_state",
     "single_instance(outbox_relay)"
@@ -58,6 +59,36 @@
       {
         "source": "https://learn.microsoft.com/en-us/ef/core/saving/transactions",
         "note": "EF Core: 'By default, if the database provider supports transactions, all changes in a single call to SaveChanges are applied in a transaction. If any of the changes fail, then the transaction is rolled back and none of the changes are applied to the database.'"
+      }
+    ],
+    "assumes.message_ids_unique": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 64,
+        "end_line": 77,
+        "quote": "OutboxId = _outboxId,",
+        "note": "each commit's outbox is a new OutboxState entity added to the DbContext (an insert), keyed by _outboxId, a private field the library sets with NewId.NextGuid() (lines 45 and 69): the application does not choose it"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/Configuration/EntityFrameworkOutboxConfigurationExtensions.cs",
+        "line": 288,
+        "end_line": 289,
+        "quote": "outbox.HasKey(p => p.OutboxId);",
+        "note": "the OutboxState row the relay locks and delivers is keyed by that library-generated id"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/Configuration/EntityFrameworkOutboxConfigurationExtensions.cs",
+        "line": 324,
+        "end_line": 327,
+        "quote": "outbox.HasKey(p => p.SequenceNumber);",
+        "note": "each OutboxMessage row is keyed by SequenceNumber; MessageId, which the application can set (MessageSendContext.MessageId has a public setter; the default is NewId.Next(), src/MassTransit/Contexts/Context/MessageSendContext.cs:33-35), is a plain column with no unique index (the unique indexes, lines 349-354 and 367-371, both include SequenceNumber). A message whose MessageId repeats another's is still written"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkOutboxExtensions.cs",
+        "line": 24,
+        "end_line": 61,
+        "quote": "collection.Add(outboxMessage);",
+        "note": "AddSend builds the OutboxMessage without a SequenceNumber (no code in the integration sets one) and adds it as an insert: the key is left to the database, so no message's row takes the key of another's"
       }
     ],
     "assumes.relay_marks_only_sent_rows": [

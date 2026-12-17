@@ -765,7 +765,11 @@ mod unit {
             .map(|h| h["name"].as_str().unwrap())
             .collect();
         assert_eq!(hypotheses.len(), crate::hypotheses::Hypothesis::ALL.len());
-        for h in ["batch_read_isolated", "batch_process_isolated"] {
+        for h in [
+            "batch_read_isolated",
+            "batch_process_isolated",
+            "message_ids_unique",
+        ] {
             assert!(hypotheses.contains(&h), "{h} not described");
         }
         assert!(!hypotheses.contains(&"batch_items_isolated"));

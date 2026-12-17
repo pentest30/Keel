@@ -16,8 +16,9 @@
 //! can succeed while the handler sees a failure, a relay can mark a row it did not send,
 //! a weaker relay can lose a row without an outage, a consumer can drop a failed
 //! delivery, dedup records and append windows can lapse, a record that fails at every
-//! read can stop the whole pass of a batched component, and one that fails at every
-//! processing can hold the records the pass reaches after it.
+//! read can stop the whole pass of a batched component, one that fails at every
+//! processing can hold the records the pass reaches after it, and a message can get the id
+//! of another operation's outbox row or dedup record.
 
 use crate::exceptions::Behavior;
 use crate::hypotheses::{Component, Hypothesis as H};
@@ -952,6 +953,27 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     let all: usize = (1 << writes.len()) - 1;
                     let (t, done, _) = commit(all);
                     emit(format!("{replay}DB_COMMIT commits [{done}]"), true, t);
+                    // Without `message_ids_unique`, the outbox row may get the id of
+                    // another operation's row still in the outbox: the insert does nothing
+                    // (an ignored conflict, a duplicate the store drops in silence), and the
+                    // transaction commits the rest.
+                    let row = writes.iter().position(|w| w.1 == "outbox row");
+                    if let Some(i) = row.filter(|_| !p.assumes(H::MessageIdsUnique)) {
+                        for f in (0..s.durable.len()).filter(|&f| f != e) {
+                            if s.durable[f].outbox == Row::Absent {
+                                continue;
+                            }
+                            let (t, done, _) = commit(all & !(1 << i));
+                            emit(
+                                format!(
+                                    "{replay}DB_COMMIT commits [{done}]; its outbox row has {}'s id: the insert does nothing, no row",
+                                    op_name(f)
+                                ),
+                                false,
+                                t,
+                            );
+                        }
+                    }
                     if !p.assumes(H::CommitOutcomeKnown) {
                         let (mut t, done, _) = commit(all);
                         finish(&mut t, e, HandlerStatus::Failed);
@@ -1627,6 +1649,20 @@ fn consumer(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tr
                         false,
                         &|d| d.consumed = inc(d.consumed),
                     );
+                }
+                // Without `message_ids_unique`, the copy may carry the id of another
+                // operation's message, already recorded: it is taken for a duplicate.
+                if !p.assumes(H::MessageIdsUnique) {
+                    for f in (0..s.durable.len()).filter(|&f| f != e && s.durable[f].dedup) {
+                        emit(
+                            &format!(
+                                "CONSUME: its id is {}'s, already recorded: taken for a duplicate, ACK (no effect)",
+                                op_name(f)
+                            ),
+                            false,
+                            &|d| d.consumed = inc(d.consumed),
+                        );
+                    }
                 }
                 out.extend(unrecorded(
                     p,
