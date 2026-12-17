@@ -116,7 +116,21 @@ scan cut by the crash, one from the lost ack).
 
 **No crash is needed** for the first two. Because `no-ghost` holds "in every state", it already
 catches the effect that comes before the commit. A crash between the send (or `tx(O)`) and
-`tx(B)` makes that state permanent; the shortest run does not need one.
+`tx(B)` makes that state permanent; the shortest run does not need one. The first one, as
+`keel sketch --mermaid` draws it:
+
+```mermaid
+sequenceDiagram
+    participant R1 as request 1
+    participant DB as database
+    participant Broker as broker
+    participant C1 as consumer
+    R1->>Broker: message 1
+    Broker->>C1: message 1
+    C1->>DB: check(I) of 1: not recorded
+    C1->>DB: commits tx(E+I) of 1
+    Note over R1,C1: no-ghost is broken here
+```
 
 **One minimal solution:**
 
@@ -205,8 +219,10 @@ rows-settle; without `check(I)` or `I`, at-most-once; without the `ack`, quiesce
 
 ## Variants
 
-Three variants, each behind its own flag. Without the flags, the runs above are unchanged:
-the same solutions, sizes and counts.
+Five variants, each behind its own flag: `--updates` (and `--deletes`), `--consumers 2`,
+`--keyed-effect`, `--db-errors` and `--state-effect` (with `--requeue` and
+`--versioned-write`). Without the flags, the runs above are unchanged: the same solutions,
+sizes and counts.
 
 ### `--updates`: two changes to one business row
 
@@ -231,16 +247,25 @@ second deletes the row, and a scan no longer finds it.
 
 **The polling publisher falls on every-change**, with no crash:
 
-```
-handler: tx(B) | scan: scan(B){send; mark} | consumer: check(I); tx(E+I); ack
-  breaks every-change
-      request 1: handler commits tx(B)
-      request 2: handler commits tx(B)
-      scan reads the business row: its last change is change 2
-      scan sends message 2
-      scan marks the business row
-      broker delivers message 2 ... commits tx(E+I) ... ack
-      then nothing more can happen
+```mermaid
+sequenceDiagram
+    participant R1 as request 1
+    participant R2 as request 2
+    participant DB as database
+    participant Scan as scan
+    participant Broker as broker
+    participant C1 as consumer
+    R1->>DB: commits tx(B)
+    R2->>DB: commits tx(B)
+    Scan->>DB: reads the row: last change is change 2
+    Scan->>Broker: message 2
+    Scan->>DB: marks the row
+    Broker->>C1: message 2
+    C1->>DB: check(I) of 2: not recorded
+    C1->>DB: commits tx(E+I) of 2
+    C1->>Broker: ack 2
+    Note over C1: done with 2
+    Note over R1,C1: nothing more can happen, and every-change never holds
 ```
 
 Change 1 is overwritten before any scan reads it. With `--deletes`, the run is shorter: both
@@ -295,21 +320,29 @@ Two messages give the same table, row for row, and the same solution and fallen 
 
 **The inbox with a separate check falls on at-most-once:**
 
-```
-handler: tx(B+O) | scan: scan(O){send; mark} | consumer: check(I); tx(E+I); ack
-  breaks at-most-once
-      request 1: handler commits tx(B+O)
-      scan picks row 1
-      scan sends message 1
-      CRASH of the service: requests in progress and the scan stop
-      scan picks row 1
-      scan sends message 1
-      broker delivers message 1 to the consumer
-      consumer, message 1: check(I): not recorded
-      broker delivers message 1 to the second consumer
-      second consumer, message 1: check(I): not recorded
-      consumer, message 1: commits tx(E+I)
-      second consumer, message 1: commits tx(E+I)
+```mermaid
+sequenceDiagram
+    participant R1 as request 1
+    participant DB as database
+    participant Scan as scan
+    participant Broker as broker
+    participant C1 as consumer
+    participant C2 as second consumer
+    R1->>DB: commits tx(B+O)
+    Scan->>DB: picks row 1
+    Scan->>Broker: message 1
+    rect rgb(255, 221, 221)
+        Note over R1,Scan: CRASH: requests in progress and the scan stop
+    end
+    Scan->>DB: picks row 1
+    Scan->>Broker: message 1
+    Broker->>C1: message 1
+    C1->>DB: check(I) of 1: not recorded
+    Broker->>C2: message 1
+    C2->>DB: check(I) of 1: not recorded
+    C1->>DB: commits tx(E+I) of 1
+    C2->>DB: commits tx(E+I) of 1
+    Note over R1,C2: at-most-once is broken here
 ```
 
 **One minimal solution, size 9:**
@@ -366,6 +399,281 @@ no longer minimal. Its "without …" lines:
 | the scan's `mark` | quiescence |
 | the consumer's `ack` | quiescence |
 
+### `--db-errors`: a failed consumer transaction is an exception
+
+**What changes in the model.** Two things, behind one flag:
+
+- **One transient database error** may fail any consumer transaction that would write.
+  The transaction writes nothing. It is a fault, like the crash: never forced.
+- **The unique violation is an exception too.** Without the flag, a duplicate on
+  `tx(E+I!)` aborts the transaction and the consumer goes on to the next operation, as if
+  the code had caught it. With the flag, every failed transaction raises an exception, and
+  the exception ends the consumer's run on that message.
+
+**A new hole: the consumer's error handler.** It is one of:
+
+| Handler | Writes as | Counts | What it does |
+|---|---|---|---|
+| none | (nothing) | 0 | the exception propagates: no ack, and the broker redelivers the message |
+| ack on any error | `on error: ack` | 1 | catches every error and acknowledges |
+| ack on the unique violation only | `on error: ack on a unique violation only` | 1 | catches the duplicate and acknowledges; anything else propagates |
+
+The space triples: 98,100 designs with two consumers.
+
+**The three handlers on the design of `--consumers 2`** (`tx(B+O)` · `scan(O){send; mark}` ·
+`tx(E+I!); ack`), checked one by one (`tests/sketch.rs`):
+
+| Handler | Result |
+|---|---|
+| ack on any error | breaks **no-loss** and **ack-after-persist**: the transient error fails `tx(E+I!)`, the handler acknowledges, and the effect never comes |
+| none | breaks **quiescence**: after a crash between the commit and the ack, every redelivery hits the unique violation, raises, and is redelivered again |
+| ack on the unique violation only | holds every property |
+
+As you expected. But the search finds that this design is **not minimal**.
+
+Two consumers, one message:
+
+| Size | Designs | Checked | Skipped | Valid |
+|---|---|---|---|---|
+| 2 – 8 | 19,636 | 19,636 | 0 | 0 |
+| 9 | 17,216 | 17,216 | 0 | **1** |
+| 10 | 22,160 | 22,152 | 8 | **1** |
+| 11 | 21,928 | 21,895 | 33 | 0 |
+| 12 | 13,560 | 13,502 | 58 | 0 |
+| 13 | 3,600 | 3,558 | 42 | 0 |
+
+**Two minimal solutions:**
+
+| Size | Design | Recognized afterwards |
+|---|---|---|
+| 9 | `tx(B+O)` · `scan(O){send; mark}` · `consumer: tx(E+I!)` · on error: ack on a unique violation only | outbox + inbox with a unique constraint, **never acking on success** |
+| 10 | `tx(B+O)` · `scan(O){send; mark}` · `consumer: check(I); tx(E+I!); ack` · no handler | outbox + inbox with a unique constraint and a check |
+
+**[1] never acknowledges on success.** It commits the effect and ends without an ack; the
+broker redelivers the message; the redelivery hits the unique violation, and the handler
+acknowledges. Every message is delivered twice, but every property holds: nothing in them
+asks for one delivery. `tx(E+I!); ack` with the same handler, the design you expected, holds
+too, but contains [1]: deleting its `ack` leaves a valid design. A property such as "a message
+whose effect committed is acknowledged without another delivery" would bring [1] down; it is
+not part of the five.
+
+**[2] needs no handler.** A duplicate that races past `check(I)` raises the unique violation
+and is redelivered, unacknowledged. The redelivery finds the id at `check(I)`, skips, and
+acknowledges. A transient error is redelivered the same way. So the check before the
+transaction does what the handler does, for one more operation.
+
+"Without …" lines of [1]:
+
+| Without | Breaks |
+|---|---|
+| `O` in the business transaction | no-loss |
+| the scan's `send` | no-loss |
+| the scan's `mark` | quiescence |
+| the error handler | quiescence (the duplicate raises, and is redelivered forever) |
+| the unique constraint | at-most-once |
+| `I` in the consumer's transaction | at-most-once |
+
+"Without …" lines of [2]: the same for the producer; without `check(I)`, quiescence (the
+duplicate's violation propagates forever); without the unique constraint or `I`,
+at-most-once; without the `ack`, quiescence.
+
+**The design that was minimal without errors falls on quiescence** (`tx(E+I!); ack`, no
+handler): its unique violation, once an exception, is redelivered forever.
+
+**One consumer** (`--db-errors --messages 1`, `db-errors-1.txt`): the outbox and the inbox of
+run 1, unchanged, size 9, with no handler. A transient error propagates and the message is
+redelivered; a duplicate is skipped by `check(I)` and acknowledged.
+
+### `--state-effect`: the effect sets a value, and the last write must win
+
+**What changes in the model.** `--state-effect` implies `--updates`: two changes to one row,
+each with its own message. The consumer's effect now *sets* its value for the row to the
+value of the change it carries, instead of counting.
+
+- **Versions.** The version of a change is its commit order on the row (1 or 2), the version
+  a database row lock gives. The value of a change is its version.
+- **A new property, `converges`:** once nothing is left to do, the consumer holds the value
+  of the last committed change. It is checked like the other liveness properties: no fair run
+  may stay, forever, with another value.
+- **`at-most-once` is dropped.** Setting the same value twice is setting it once. An older
+  value written after a newer one is what can go wrong, and `converges` catches it.
+- **Handled, for a value:** a message counts as handled once its value is written, or once a
+  newer value is. That is what `every-change` and `ack-after-persist` now read.
+
+**The order of the broker is now an explicit assumption** (`--requeue`):
+
+| Value | Broker | Scan |
+|---|---|---|
+| `any` (the default, used by every run above) | delivers any message it holds, in any order | picks any unmarked row |
+| `head` | a FIFO queue; a message it takes back (consumer crash, lost ack, end without ack) goes to the **head** | reads in commit order: the oldest unmarked row first |
+| `tail` | the same, but a message taken back goes to the **tail** | the same |
+
+With an ordered broker, the queue holds at most 4 messages, and a send waits while it is full.
+A message taken back never waits. No minimal solution below fills the queue: the bound plays
+no part in them.
+
+**A new primitive: the versioned write.** `tx(E>v)` writes the value only if its version is
+newer than the one stored; otherwise the transaction commits without it. It counts one more
+than `tx(E)`. It exists only with `--versioned-write`.
+
+**How the search was run.** With a value, at-most-once no longer rejects designs early: most
+of them pass every safety check and must be explored whole for liveness. And designs where
+the handler sends as well as a scan reach 100,000 to 400,000 states each with an ordered
+broker. The full search takes 9 minutes with one consumer (`state-head-1c.txt`, 249 M
+states), and would take hours with two. So the searches were run in two ways:
+
+- **Full**, over every design: one consumer with redelivery at the head (`state-head-1c`),
+  and one consumer with redelivery at the tail and the versioned write
+  (`state-tail-1c-versioned`).
+- **Producer fixed** (`--fix-producer`): the handler is `tx(B+O)` and the scan is
+  `scan(O){send; mark}`, and only the consumer is searched. `--updates` already showed that
+  the producer must be a log of changes, and the polling publisher fails here too (below). The
+  two full searches give the same solutions as the fixed-producer ones.
+
+**Results, producer fixed:**
+
+| Consumers | Redelivery | Without the versioned write | With it |
+|---|---|---|---|
+| 1 | head | `tx(E); ack`, size 7 | the same (the versioned write is not needed) |
+| 1 | tail | **no solution** | `tx(E>v); ack`, size 8 |
+| 2 | head | **no solution** | `tx(E>v); ack`, size 8 |
+| 2 | tail | **no solution** | `tx(E>v); ack`, size 8 |
+
+The fixed-producer size tables (`state-fixed-*.txt`) are short: 60 to 207 consumer programs.
+For example, one consumer at the tail, with the versioned write:
+
+| Size | Designs | Checked | Skipped | Valid |
+|---|---|---|---|---|
+| 6 | 1 | 1 | 0 | 0 |
+| 7 | 8 | 8 | 0 | 0 |
+| 8 | 29 | 29 | 0 | **1** |
+| 9 | 52 | 45 | 7 | 0 |
+| 10 | 30 | 15 | 15 | 0 |
+
+The full search, one consumer at the head:
+
+| Size | Designs | Checked | Skipped | Valid |
+|---|---|---|---|---|
+| 2 – 6 | 1,872 | 1,872 | 0 | 0 |
+| 7 | 3,164 | 3,164 | 0 | **1** |
+| 8 | 5,988 | 5,977 | 11 | 0 |
+| 9 | 8,896 | 8,847 | 49 | 0 |
+| 10 | 8,880 | 8,778 | 102 | 0 |
+| 11 | 3,600 | 3,510 | 90 | 0 |
+
+The full search, one consumer at the tail, with the versioned write
+(`state-tail-1c-versioned.txt`, 1,016 M states, 37 minutes):
+
+| Size | Designs | Checked | Skipped | Valid |
+|---|---|---|---|---|
+| 2 – 7 | 6,908 | 6,908 | 0 | 0 |
+| 8 | 9,152 | 9,152 | 0 | **1** |
+| 9 | 14,884 | 14,873 | 11 | 0 |
+| 10 | 17,776 | 17,727 | 49 | 0 |
+| 11 | 12,480 | 12,378 | 102 | 0 |
+| 12 | 3,600 | 3,510 | 90 | 0 |
+
+Its one solution is the fixed-producer one, `tx(E>v); ack` behind the outbox, size 8.
+
+**One consumer, redelivery at the head: no deduplication at all.** The minimal design is the
+outbox with `tx(E); ack`, size 7, two operations smaller than the outbox and inbox of run 1.
+A duplicate is written again before anything newer, so it changes nothing. Its "without …"
+lines all break every-change:
+
+| Without | Breaks | Why |
+|---|---|---|
+| `O` in the business transaction | every-change | nothing is ever sent |
+| the scan's `send` | every-change | the scan marks without sending |
+| the scan's `mark` | every-change | the scan reads in order and never gets past the oldest row |
+| the consumer's `ack` | every-change | the message goes back to the head, and blocks the one behind it forever |
+
+**Redelivery at the tail, or two consumers: deduplication is not enough.** No consumer
+without the versioned write holds, with or without `check(I)`, `I`, or the unique
+constraint. The two counterexamples:
+
+One consumer, redelivery at the tail (`tx(E); ack`):
+
+```mermaid
+sequenceDiagram
+    participant R1 as request 1
+    participant R2 as request 2
+    participant DB as database
+    participant Scan as scan
+    participant Broker as broker
+    participant C1 as consumer
+    R1->>DB: commits tx(B+O)
+    R2->>DB: commits tx(B+O)
+    Scan->>DB: picks row 1
+    Scan->>Broker: message 1
+    Scan->>DB: marks row 1
+    Scan->>DB: picks row 2
+    Scan->>Broker: message 2
+    Scan->>DB: marks row 2
+    Broker->>C1: message 1
+    rect rgb(255, 221, 221)
+        Note over C1: CRASH: an unacknowledged message goes back
+    end
+    Broker->>C1: message 2
+    C1->>DB: commits tx(E) of 2
+    C1->>Broker: ack 2
+    Note over C1: done with 2
+    Broker->>C1: message 1
+    C1->>DB: commits tx(E) of 1
+    C1->>Broker: ack 1
+    Note over C1: done with 1
+    Note over R1,C1: nothing more can happen, and converges never holds
+```
+
+Two consumers (`tx(E); ack`), with redelivery at the head; no fault is needed:
+
+```mermaid
+sequenceDiagram
+    participant R1 as request 1
+    participant R2 as request 2
+    participant DB as database
+    participant Scan as scan
+    participant Broker as broker
+    participant C1 as consumer
+    participant C2 as second consumer
+    R1->>DB: commits tx(B+O)
+    R2->>DB: commits tx(B+O)
+    Scan->>DB: picks row 1
+    Scan->>Broker: message 1
+    Scan->>DB: marks row 1
+    Scan->>DB: picks row 2
+    Scan->>Broker: message 2
+    Scan->>DB: marks row 2
+    Broker->>C1: message 1
+    Broker->>C2: message 2
+    C2->>DB: commits tx(E) of 2
+    C1->>DB: commits tx(E) of 1
+    C1->>Broker: ack 1
+    Note over C1: done with 1
+    C2->>Broker: ack 2
+    Note over C2: done with 2
+    Note over R1,C2: nothing more can happen, and converges never holds
+```
+
+The inbox does not help: message 1 was never applied, so `check(I)` lets it through. Two
+consumers break the order with no fault at all.
+
+**With the versioned write**, one minimal design in each case: the outbox with
+`tx(E>v); ack`, size 8. No `I`, no `check(I)`, no unique constraint: the version is the
+deduplication too, since a duplicate is never newer. Its "without …" lines:
+
+| Without | Breaks |
+|---|---|
+| `O` in the business transaction | every-change |
+| the scan's `send` | every-change |
+| the scan's `mark` | every-change, or quiescence |
+| the version condition | **converges**: the counterexamples above |
+| the consumer's `ack` | quiescence, or every-change at the head |
+
+**The polling publisher cannot carry a value**, whatever the consumer and the order
+(`tests/sketch.rs`). The scan reads change 1; change 2 commits; the scan sends change 1 and
+marks the row. The mark covers change 2, which is never sent. No crash is needed. A mark
+conditional on the version read would fix it; it is not a primitive of the sketch.
+
 ## Time and space
 
 Wall-clock times on 12 threads; they vary by about 30 % from one run to the next.
@@ -389,10 +697,20 @@ The variants were run guided only:
 | `--consumers 2`, 2 msg | 32,700 | 43 | 25,813 | 907 | 5,937 | 203.5 M | 722.5 s |
 | `--keyed-effect`, 1 msg | 18,000 | 252 | 10,966 | – | 6,782 | 1.0 M | 0.7 s |
 | `--keyed-effect`, 2 msg | 18,000 | 252 | 10,966 | 331 | 6,451 | 77.3 M | 186.7 s |
+| `--db-errors`, 1 msg | 54,000 | 32 | 45,404 | – | 8,564 | 0.6 M | 0.6 s |
+| `--db-errors --consumers 2`, 1 msg | 98,100 | 141 | 81,128 | – | 16,831 | 5.4 M | 6.6 s |
+| `--state-effect --requeue head` | 32,400 | 252 | 19,597 | 478 | 12,073 | 249.0 M | 520.2 s |
+| `--state-effect --versioned-write --requeue tail` | 64,800 | 252 | 39,601 | 655 | 24,292 | 1,016.5 M | 2,240.7 s |
+| `--state-effect --fix-producer`, each of the 8 runs | 60 – 207 | – | – | – | – | 0.01 – 0.8 M | under 1 s |
 
-The keyed effect is the slowest: with at-most-once out of reach, few designs fail a safety
-check, and 6,451 must be explored whole for liveness. The times do not include the baseline
+The runs where at-most-once cannot reject a design are the slowest (the keyed effect, the
+value): few designs fail a safety check, and thousands must be explored whole for liveness.
+Two consumers multiply the states of each design. The times do not include the baseline
 search each variant runs afterwards, to explain what fell.
+
+`--db-errors --consumers 2` was not run with two messages: with three times the designs of
+`--consumers 2`, it would take about 40 minutes, and with one message it already shows the
+race and the error handlers.
 
 The search came under a minute once safety was checked on the fly. The stored counterexamples
 cut the states explored by 15 to 80 %, but save little time with two messages: the cost there
@@ -402,10 +720,20 @@ check liveness.
 The full outputs, with every counterexample, are in this folder: `strict-2.txt`,
 `strict-business-row-2.txt`, `rows-settle-business-row-2.txt`, `specified-2.txt` (first
 round), and the same with one message. The variants: `updates-2.txt`, `deletes-2.txt`,
-`consumers-2-1.txt`, `consumers-2-2.txt`, `keyed-effect-1.txt`, `keyed-effect-2.txt`.
+`consumers-2-1.txt`, `consumers-2-2.txt`, `keyed-effect-1.txt`, `keyed-effect-2.txt`,
+`db-errors-1.txt`, `db-errors-consumers-2-1.txt`, `state-head-1c.txt`,
+`state-tail-1c-versioned.txt`, and the eight `state-fixed-*.txt`. `REQUIREMENTS.md` draws one
+table from all of them: each requirement, the element it imposes, and the counterexample
+without it.
 
 ## Reading the traces
 
+- **As diagrams.** `keel sketch --mermaid` prints every counterexample of a search (the
+  designs that fell, and each solution's "without …" lines) as Markdown with Mermaid
+  sequence diagrams: one column per actor, faults in red, the fair cycle in a `loop`. The
+  diagrams of five runs are in `diagrams/`: `strict-2.md`, `updates-2.md`,
+  `consumers-2-1.md`, `db-errors-consumers-2-1.md`, and two of the `state-fixed-*` runs. The
+  sections above draw five of them.
 - **Liveness counterexamples** give a shortest run to the states the run never leaves, then
   "then forever:" a cycle that takes every fair step those states take. The run can repeat
   that cycle without starving anyone. "Then nothing more can happen" means the run stops with
@@ -430,5 +758,10 @@ round), and the same with one message. The variants: `updates-2.txt`, `deletes-2
   publisher (8) and the outbox (9) are both minimal.
 - **The effect is an increment, unless `--keyed-effect`.** With the flag, the effect written
   twice counts once, and the smaller solution without `I` appears (see the variant).
+- **`--db-errors`: one transient error, and an ack in the handler is never lost.** The
+  error handler's ack is not subject to the lost-ack fault.
+- **`--state-effect`: two changes, one row, and versions in commit order.** The scan of an
+  ordered broker reads in commit order, which a relay ordering by id does not give when ids
+  are taken before commit. The queue of an ordered broker holds 4 messages.
 - **`--updates` keeps one message per change.** It models a row that changes twice, not a
   stream of changes, and a scan that reads only the last one.

@@ -1,0 +1,80 @@
+Sketch search: 2 message(s), business row scannable, two changes to one business row, the effect sets a value (versioned write available), FIFO broker taking messages back at the tail, scan in commit order, properties: every-change, ack-after-persist, no-ghost, quiescence, rows-settle, converges
+Space: 64800 designs; skipped 252 (contain a smaller valid design); decided 64548: 1016508401 states, 2913852114 transitions; 2240653 ms
+Counterexample-guided: 39601 replayed a stored counterexample (655 stored), 655 failed on one message, 24292 checked in the full model
+
+size  designs  checked  skipped  valid
+   2        1        1        0      0
+   3       15       15        0      0
+   4      111      111        0      0
+   5      525      525        0      0
+   6     1760     1760        0      0
+   7     4496     4496        0      0
+   8     9152     9152        0      1
+   9    14884    14873       11      0
+  10    17776    17727       49      0
+  11    12480    12378      102      0
+  12     3600     3510       90      0
+
+1 minimal solution(s):
+
+[1] size 8: handler: tx(B+O) | scan: scan(O){send; mark} | consumer: tx(E>v); ack
+    verified: every-change, ack-after-persist, no-ghost, quiescence, rows-settle, converges (1314 states, 2589 transitions)
+    producer: the O row commits with the business write; a scan of O rows sends, then marks
+    consumer: applies every delivery; writes the value only if its version is newer; acknowledges after the effect
+    recognized: transactional outbox + versioned write (an older value never overwrites a newer one)
+    without O from the handler's tx(B+O): breaks every-change
+        request 1: handler commits tx(B)
+        request 2: handler commits tx(B)
+        then nothing more can happen
+    without the scan's send: breaks every-change
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        then nothing more can happen
+    without the scan's mark: breaks every-change
+        request 2: handler commits tx(B+O)
+        request 1: handler commits tx(B+O)
+        scan picks row 2
+        scan sends message 2
+        broker delivers message 2 to the consumer
+        consumer, message 2: commits tx(E>v)
+        then forever:
+          scan picks row 2
+          scan sends message 2
+          consumer, message 2: ack
+          consumer done with message 2
+          broker delivers message 2 to the consumer
+          consumer, message 2: commits tx(E>v): not newer, the effect is not written
+    without the version condition of the consumer's tx(E>v): breaks converges
+        request 1: handler commits tx(B+O)
+        request 2: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        scan picks row 2
+        scan sends message 2
+        scan marks row 2
+        broker delivers message 1 to the consumer
+        CRASH of the consumer: an unacknowledged message goes back to the broker
+        broker delivers message 2 to the consumer
+        consumer, message 2: commits tx(E)
+        consumer, message 2: ack
+        consumer done with message 2
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E)
+        consumer, message 1: ack
+        consumer done with message 1
+        then nothing more can happen
+    without the consumer's ack: breaks quiescence
+        request 1: handler commits tx(B+O)
+        scan picks row 1
+        scan sends message 1
+        scan marks row 1
+        CRASH of the service: requests in progress and the scan stop
+        broker delivers message 1 to the consumer
+        consumer, message 1: commits tx(E>v)
+        then forever:
+          consumer done with message 1 without an ack: the broker redelivers it
+          broker delivers message 1 to the consumer
+          consumer, message 1: commits tx(E>v): not newer, the effect is not written
