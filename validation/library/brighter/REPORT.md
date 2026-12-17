@@ -278,7 +278,7 @@ default there). The model is checked by `cargo test --test library_brighter`.
 ## Re-run with the vocabulary of 2026-12
 
 Everything above is the study as it was done, with the vocabulary frozen. Since then Keel gained
-four pieces of vocabulary, three of them because of this library
+four pieces of vocabulary, each found at least in part on this library
 (`docs/superpowers/specs/2026-12-17-vocabulary-gaps-design.md`): a `dispatch` step, the split of
 `batch_items_isolated` into `batch_read_isolated` and `batch_process_isolated`, a relay that
 `skips_aged`, and `message_ids_unique`. The model is rewritten with them; the verdicts above are
@@ -366,6 +366,10 @@ change, not what Brighter does. Its `MaxAge` is a filter in the sweeper's query
   (checked in the explored graph), LIV-01's `until` names both behaviors, INV-03 stays UNKNOWN,
   and INV-06 is CONDITIONAL on `single_instance(outbox_cleanup)`, as in the earlier variant.
   Excepted on LIV-01 alone, the deletion makes INV-03 REJECTED.
+
+The tests `a_max_age_would_bound_the_stopped_batch_as_a_documented_age_out` and
+`a_max_age_with_a_deleting_archiver_removes_the_aged_row` replace the one the earlier section
+names (`a_max_age_would_bound_the_stopped_batch_as_a_documented_loss`).
 
 ### The new verdict
 

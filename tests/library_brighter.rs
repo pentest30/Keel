@@ -29,7 +29,7 @@ use serde_json::Value;
 const PIN: &str = "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:";
 /// Master after #4836, cited only for batch_process_isolated (the fix of #4823).
 const MASTER: &str = "BrighterCommand/Brighter@6b9ae0281e13f8cae0246d25c53805fde675c12c:";
-/// PR #4725, open, at its branch's head.
+/// PR #4725 (open, not merged) as read for the study: its branch at 908de745 (2026-12-14).
 const PR4725: &str = "BrighterCommand/Brighter@908de745902ea678cae1d2200740906717e4bf8d:";
 const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
 const DISPATCH_ACK: &str = "DISPATCH own outbox row -> broker, ACK received [P]";
