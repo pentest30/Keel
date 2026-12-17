@@ -4,6 +4,15 @@
 2026-12-16. Nothing here is implemented in Keel yet. The fixes described below were made
 in the operator's code, on branches under review. None is deployed.
 
+**Which Keel.** The sync flow was checked with a build that predates the named hypotheses
+and the ablation that main has had since 2026-12-14 (`104ef56`, `1f71166`): the binary
+contains neither the hypothesis names nor `keel_ablate`, so its verdict was not computed
+from the ablation. It reports `keel-core/0.2.0`, like main, so the version string does not
+tell the builds apart. The creation flow used `keel sketch --saga`, built from a branch
+that includes the hypotheses, but the saga sketch does not use the hypothesis registry.
+Limits 2 and 5 below are already addressed on main: they stay in this report, marked as
+such, because they record what the build used here could not do.
+
 ## The case
 
 The case is anonymized. A telecom operator's provisioning service owns the contract in
@@ -151,8 +160,9 @@ verifies the fix: re-read before forgetting.
 `unconfirmed` means "does not wait for confirmation". Here, the job receives the error
 response and closes anyway, on refusals as well as on unavailability.
 
-**Proposal:** a relay mode `closes_on_failure`, with an assumption text that covers
-refusals.
+**Already on main:** the modeled hypothesis `relay_loses_only_in_outage`. Withdrawn, Keel
+explores a relay that loses a row on a permanent error, not only during an outage. The
+build used here predates it.
 
 ### 3. Messages in several parts, with a status computed on a subset
 
@@ -179,19 +189,25 @@ final state.
 - The sensitivity runs and `keel_unknowns` were launched by hand, and they decided how to
   read LIV-04.
 
-Benchmark 2 ([RESULT.md](../validation/benchmark/architecture-2/RESULT.md)) points the
-same way. On case 4.3, the modelling assumption "a retried commit is a no-op" hid a double
-debit. The lesson drawn from it: a false VERIFIED is the worst failure for a validator, and
-each verdict should name the assumption that decides it.
+**Already on main, except for the saga sketch.** Since 2026-12-14, each exclusion is a
+named hypothesis, the ablation withdraws them one at a time, and the main verdict rests on
+it. `commit_replay_is_noop` and `fair_progress` name the first two points, and the
+ablation does what the sensitivity runs did by hand. This is also main's answer to
+benchmark 2 ([RESULT.md](../validation/benchmark/architecture-2/RESULT.md)), where the
+assumption "a retried commit is a no-op" hid a double debit on case 4.3: `1f71166`
+rechecks its ten cases.
 
-Both verdicts here were REJECTED, and the tests agree, so no false VERIFIED was observed.
-But the repaired creation design is VERIFIED under assumptions that were listed by hand:
-- one job run at a time;
-- one custom product instead of three;
-- the SIM and the phone number are not modeled.
-
-**Proposal:** for each verdict, relax Keel's built-in assumptions one at a time, and
-report the ones that flip it: "VERIFIED, provided that X".
+What remains:
+- **Rerun both flows on main, with `keel_ablate`,** to see whether the ablation names what
+  was found by hand here.
+- **Bring the saga sketch under the registry.** Its readings (when an attempt is counted;
+  whether the external systems accept a key) are chosen for each run, and never ablated.
+  The repaired creation design is VERIFIED under bounds that were listed by hand: one job
+  run at a time, one custom product instead of three, the SIM and the phone number not
+  modeled.
+- **The scope of `commit_replay_is_noop`.** Here, a replay is refused within one contract
+  only: nothing stops the same operation on two contracts. Whether the hypothesis, keyed
+  by operation id, covers that case is a question.
 
 ### 6. Cost and ergonomics
 
