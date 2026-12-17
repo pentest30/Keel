@@ -8,6 +8,7 @@ each hit. A hit is a lead, not evidence; the evidence is the lines you read.
 - [Commit point](#commit-point)
 - [Sends on the request path](#sends-on-the-request-path)
 - [Partners called over HTTP](#partners-called-over-http)
+- [Changes made of several calls](#changes-made-of-several-calls)
 - [Outbox tables and relays](#outbox-tables-and-relays)
 - [Change data capture](#change-data-capture)
 - [Consumers and deduplication](#consumers-and-deduplication)
@@ -58,7 +59,31 @@ When a handler or a job calls a partner's API, the response is the acknowledgeme
 - what identity each call carries (an operation id, a business key, nothing), and what the
   caller keeps of the response (an identity the partner assigns), and when it records it;
 - whether the partner's code is in the repository: then read how it handles a repeat,
-  instead of assuming.
+  instead of assuming;
+- what the caller does when the call fails. Read every catch around a partner call: a
+  catch that still removes or updates the local record as if the call had succeeded
+  makes the database forget what the partner still holds, and leaves no error anywhere.
+  Note each local write inside a catch.
+
+## Changes made of several calls
+
+A partner with no update call is often changed by removing a resource, then posting it
+again with the new values: two calls, and no atomicity between them. Read:
+- what happens when the removal fails: whether the local record keeps the resource, and
+  whether the new post is still attempted;
+- what happens when the new post fails after a successful removal: the resource is gone
+  until something posts it again;
+- any guard that reads the partner before posting, and which fields it compares. A guard
+  keyed on a type or a zone that ignores the changed value finds the old resource after a
+  failed removal, and skips the new post as if it were done.
+
+A change sent in parts (one call per item) ends with a status: read which parts it is
+computed on. Parts created already done (unchanged items) and parts with no record at all
+(removals) do not weigh on it, so a failure there can still end in a success status.
+
+Keel has no step for either today. Unless a weaker primitive covers every trace of the
+code (rule 7 of SKILL.md), declare them in the design's `outside_model` with the
+properties they can affect: INV-03, LIV-01 and LIV-03 for a change lost in silence.
 
 ## Outbox tables and relays
 
@@ -121,3 +146,12 @@ streams. The retention setting bounds the history.
 Partition or message keys (Kafka key, Service Bus `SessionId`, SQS FIFO
 `MessageGroupId`), a single active relay, sequence or version numbers checked by the
 consumer.
+
+A request that stores a difference against the current records (what to add, remove or
+change), for a job to apply later, is diffed against a state that may not include an
+earlier request still waiting. Two requests in a row can each look right and still end on
+the older values, with no fault at all. Read what the job applies: the stored difference,
+or a difference recomputed at run time against the database or the partner. Read also
+whether two pending requests for the same key can exist, and in which order the job takes
+them. LIV-04 judges convergence as the newest message applied last, which a difference
+does not satisfy: declare the diff in `outside_model` with LIV-04.
