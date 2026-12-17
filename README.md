@@ -1182,7 +1182,9 @@ src/mcp/mod.rs         MCP server on stdio: JSON-RPC framing, version negotiatio
 src/mcp/tools.rs       MCP tools: definitions, argument checks, structured results
 src/mcp/schema.rs      keel_schema: problem and protocol shapes, derived from the types where possible
 tests/mcp.rs           `keel mcp` end to end: handshake, tools, agreement with the CLI, errors, cancellation
-docs/                  Field reports and the backlog they raise
+src/sketch_presence.rs `keel sketch --presence`: a decision that reads a cache and writes a database
+tests/sketch_presence.rs  The presence sketch's findings, one test each
+docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
 ```
 
 ## Known limits of the synthesis

@@ -46,6 +46,17 @@ USAGE:
                                     systems accept no key. --real: the design as built (counts
                                     in the catch), its smallest fault sets, the fewest changes
                                     that make it hold, and how the runs of each design end
+  keel sketch --presence [--connections <1|2|3>] [--design <code>] [--faults <list>]
+                         [--manual] [--heartbeat-before-close] [--max-states <n>] [--json]
+                                    Experiment, presence variant: the decision to show a user
+                                    offline reads a connection registry in a cache and writes
+                                    a database row. Without --design, every design against
+                                    every fault set (none, lapse, crash, both) for converge,
+                                    and against a busy status the user sets for manual.
+                                    Designs: separate|atomic + loaded|versioned [+hb] [+rec] [+tomb];
+                                    separate+loaded is the design as built.
+                                    --heartbeat-before-close assumes a connection's heartbeat
+                                    is done before its close handler starts.
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--db-errors]
               [--state-effect [--versioned-write]] [--requeue <any|head|tail>] [--no-compare]
@@ -111,6 +122,9 @@ fn main() -> ExitCode {
         Some("unknowns") => unknowns(&args[1..]),
         Some("ablate") => ablate(&args[1..]),
         Some("sketch") if args[1..].iter().any(|a| a == "--saga") => sketch_saga(&args[1..]),
+        Some("sketch") if args[1..].iter().any(|a| a == "--presence") => {
+            sketch_presence(&args[1..])
+        }
         Some("sketch") => sketch(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
@@ -1227,6 +1241,91 @@ fn unknowns(args: &[String]) -> ExitCode {
     } else {
         ExitCode::from(2)
     }
+}
+
+fn sketch_presence(args: &[String]) -> ExitCode {
+    use keel::sketch_presence::{
+        Config, Design, Fault, MAX_CONN, Prop, check, matrix, render_check, render_matrix,
+    };
+    let mut cfg = Config::default();
+    let (mut json, mut design) = (false, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--presence" => {}
+            "--json" => json = true,
+            "--manual" => cfg.manual = true,
+            "--heartbeat-before-close" => cfg.heartbeat_before_close = true,
+            "--connections" => match it.next().and_then(|v| v.parse::<usize>().ok()) {
+                Some(n @ 1..=MAX_CONN) => cfg.connections = n,
+                _ => {
+                    eprintln!("--connections expects 1, 2 or 3\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--max-states" => match it.next().and_then(|v| v.parse::<usize>().ok()) {
+                Some(n) if n > 0 => cfg.max_states = n,
+                _ => {
+                    eprintln!("--max-states expects a positive number\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--design" => match it.next().and_then(|v| Design::parse(v)) {
+                Some(d) => design = Some(d),
+                None => {
+                    eprintln!(
+                        "--design expects separate|atomic + loaded|versioned [+hb] [+rec] [+tomb] (versioned needs atomic)\n\n{USAGE}"
+                    );
+                    return ExitCode::from(1);
+                }
+            },
+            "--faults" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--faults expects a list: lapse, crash\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                cfg.faults.clear();
+                for name in list.split(',').filter(|x| !x.is_empty()) {
+                    match Fault::parse(name) {
+                        Some(f) if !cfg.faults.contains(&f) => cfg.faults.push(f),
+                        Some(_) => {}
+                        None => {
+                            eprintln!("unknown fault '{name}': lapse, crash\n\n{USAGE}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            other => {
+                eprintln!("unknown option '{other}' for keel sketch --presence\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    match design {
+        Some(d) => {
+            let mut checks = vec![check(&d, &cfg, Prop::Converge)];
+            if cfg.manual {
+                checks.push(check(&d, &cfg, Prop::Manual));
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&checks).unwrap());
+            } else {
+                for c in &checks {
+                    println!("{}", render_check(c));
+                }
+            }
+        }
+        None => {
+            let m = matrix(cfg.connections, cfg.heartbeat_before_close, cfg.max_states);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&m).unwrap());
+            } else {
+                print!("{}", render_matrix(&m));
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn sketch_saga(args: &[String]) -> ExitCode {
