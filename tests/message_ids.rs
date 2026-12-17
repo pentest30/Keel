@@ -403,10 +403,22 @@ fn a_dispatch_without_its_row_sends_the_colliding_row() {
 
     // On the whole graph, every failure on: a dispatch, or a crash after its send, that
     // gets the other operation's row publishes that operation's message, never its own,
-    // and only after a collision left its own row absent.
+    // and only after a collision left its own row absent. Also with a relay and replays
+    // that commit again: a replay that collides keeps the row the first commit wrote, which
+    // the relay may have sent, and the dispatch then reads that row.
     let q = without_it(both_fit());
-    let g = explore(&q, &d, q.limits.max_states);
-    assert!(g.complete);
+    let mut replays = q.clone();
+    replays.assumes.remove(&Hypothesis::CommitReplayIsNoop);
+    let mut relayed = proto("outbox-no-dedup");
+    relayed.steps.push(keel::protocol::Step::Dispatch);
+    for (q, d) in [(&q, &d), (&q, &relayed), (&replays, &relayed)] {
+        let g = explore(q, d, q.limits.max_states);
+        assert!(g.complete);
+        check_the_others_sends(&g);
+    }
+}
+
+fn check_the_others_sends(g: &keel::explore::Graph) {
     let mut kinds = std::collections::BTreeSet::new();
     for (a, es) in g.states.iter().zip(&g.edges) {
         for &(l, t) in es {

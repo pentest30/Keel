@@ -581,7 +581,12 @@ pub fn successors_of(
                     fair: false,
                     next: sent,
                 });
-            } else if let Some(f) = s.durable[e].collided.checked_sub(1).map(usize::from) {
+            } else if let Some(f) = s.durable[e]
+                .collided
+                .checked_sub(1)
+                .map(usize::from)
+                .filter(|_| row == Row::Absent)
+            {
                 // Its row was dropped by a collision: the read by id got the other
                 // operation's row, and that message is out (again, if it was sent).
                 let other = s.durable[f].outbox;
@@ -989,7 +994,11 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                                 continue;
                             }
                             let (mut t, done, _) = commit(all & !(1 << i));
-                            t.durable[e].collided = f as u8 + 1;
+                            // A replay keeps the row an earlier commit wrote: a read by id
+                            // then gets that one.
+                            if t.durable[e].outbox == Row::Absent {
+                                t.durable[e].collided = f as u8 + 1;
+                            }
                             emit(
                                 format!(
                                     "{replay}DB_COMMIT commits [{done}]; its outbox row has {}'s id: the insert does nothing, no row",
@@ -1280,7 +1289,12 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 // and gets that one, whatever its state (Brighter's `GetAsync` does not
                 // filter on it), and sends that operation's message: again, if it was sent.
                 // A broker outage leaves the state as the skip above does.
-                if let Some(f) = d.collided.checked_sub(1).map(usize::from) {
+                if let Some(f) = d
+                    .collided
+                    .checked_sub(1)
+                    .map(usize::from)
+                    .filter(|_| d.outbox == Row::Absent)
+                {
                     let row = s.durable[f].outbox;
                     let other = op_name(f);
                     let gets =
