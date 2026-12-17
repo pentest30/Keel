@@ -297,10 +297,12 @@ left as they were.
     header-bag reader (`DictionaryStringObjectJsonConverter.cs:99-103`) and the bench tests
     `unreadable-header` and `unreadable-row`. The producer lookup (`OutboxProducerMediator.cs:1321`)
     is taken out of this list: it is part of an item's processing, not of the read.
-  - `batch_process_isolated` is asserted, with the send loop and its pipeline
-    (`OutboxProducerMediator.cs:1314-1366`, `1584-1589`), the bench tests `poison-other-topic` and
-    `poison-same-topic`, and master after #4836 (`OutboxProducerMediator.cs:1132-1149` at
-    `6b9ae028`, the sweeper's lookup that logs, trips the topic and goes on).
+  - `batch_process_isolated` is contradicted, by that producer lookup
+    (`OutboxProducerMediator.cs:1321` at 10.8.2) and by
+    [#4823](https://github.com/BrighterCommand/Brighter/issues/4823). The send itself is isolated
+    (`1333-1340`, `1584-1589`; bench `poison-other-topic` and `poison-same-topic`), the lookup
+    before it is not. #4836 fixed it on master `6b9ae028`; that is named in the note, not cited
+    as a source, since the model is pinned to 10.8.2.
   - `message_ids_unique` is asserted **without a source**. `PostgreSqlQueries.cs:16` (`ON CONFLICT
     ("messageid") DO NOTHING`) and the bench test `duplicate-id` stay under
     `commit_errors_propagate`, their notes now saying that they show what a collision does, not
@@ -329,16 +331,20 @@ that the spec names ("a stopped batch also stops first sends in the model") is g
 explored graph has, from states where the batch is stopped, a dispatch confirmed by the broker
 (`a_stopped_batch_does_not_stop_first_sends`).
 
-**The read and the processing are told apart.** LIV-01 needs both. The read is contradicted:
-LIV-01 is REJECTED on it, as before, with the same citations. The processing is sourced: it is
-no longer an unsourced premise. One case is left out, and it is recorded here rather than hidden
-in the premise: at the pinned 10.8.2, the producer lookup ran outside the pipeline
-(`OutboxProducerMediator.cs:1321`, #4823), so a message whose topic has no producer threw out of
-the send loop and the messages after it in the batch waited. That case contradicts the
-hypothesis at 10.8.2; #4836 fixed it on master. The model asserts the hypothesis for the send
-failures, which the code and the bench show isolated, and leaves the missing producer to this
-paragraph. Contradicting it instead was checked: every verdict is the same (LIV-01 is REJECTED
-on the read either way).
+**The read and the processing are told apart.** LIV-01 needs both, and the pinned code
+contradicts both. The read: LIV-01 is REJECTED on it, as before, with the same citations. The
+processing: each send goes through a pipeline that catches its failure, but the producer lookup
+runs before it, outside the pipeline (`OutboxProducerMediator.cs:1321`, #4823), so a message whose
+topic has no producer throws out of the send loop, and the messages after it in the batch wait at
+every sweep. #4836 fixed that on master after 10.8.2. So with the read's citations removed, LIV-01
+is still REJECTED, now on the lookup. The plan for this re-run said to assert
+`batch_process_isolated`, which was a mistake: the pinned code contradicts it, and a first
+version of this re-run asserted it before it was corrected. Property by property, asserted then
+contradicted: INV-01, INV-02, INV-05, INV-06, INV-07, INV-08, INV-13 VERIFIED, then VERIFIED;
+INV-03 UNKNOWN, then UNKNOWN (it does not need the hypothesis); INV-14 UNKNOWN, then UNKNOWN;
+LIV-02 and LIV-05 CONDITIONAL, then CONDITIONAL; LIV-01 REJECTED on the read with
+`batch_process_isolated` needed and sourced, then REJECTED on the read with
+`batch_process_isolated` needed and contradicted. The state counts are the same.
 
 **The id premise.** `message_ids_unique` is needed by INV-03 and LIV-01: without it, a second
 operation whose id collides commits its business write and writes no outbox row (`op2: DB_COMMIT
@@ -381,7 +387,7 @@ the same verdict per property.
 | INV-01, INV-02, INV-07, INV-08, INV-13 | VERIFIED | VERIFIED | VERIFIED |
 | INV-05, INV-06 | VERIFIED | VERIFIED | VERIFIED |
 | INV-03 | UNKNOWN, contradicted premise | UNKNOWN, contradicted premise; `message_ids_unique` needed, no source | UNKNOWN, contradicted premise; `message_ids_unique` needed, no source |
-| LIV-01 | REJECTED on `batch_items_isolated` | REJECTED on `batch_read_isolated`; `batch_process_isolated` and `message_ids_unique` needed, no source | REJECTED on `batch_read_isolated`; `batch_process_isolated` needed, sourced; `message_ids_unique` needed, no source |
+| LIV-01 | REJECTED on `batch_items_isolated` | REJECTED on `batch_read_isolated`; `batch_process_isolated` and `message_ids_unique` needed, no source | REJECTED on `batch_read_isolated`; `batch_process_isolated` needed, contradicted; `message_ids_unique` needed, no source |
 | LIV-02, LIV-05 | CONDITIONAL on `fair_progress` | same | same |
 | INV-14 | UNKNOWN, contradicted premise | same | same |
 
@@ -395,7 +401,7 @@ The ablation, every hypothesis asserted, then one withdrawn at a time (the hypot
 | INV-05 | needed | - | - | - | - | - | - | - | - |
 | INV-06 | needed | - | - | unmodeled | - | - | - | - | - |
 | INV-14 | - | - | - | - | - | - | - | - | unmodeled |
-| LIV-01 | needed | needed | needed | unmodeled | **needed** | needed | unmodeled | unmodeled | - |
+| LIV-01 | needed | needed | needed | unmodeled | **needed** | **needed** | unmodeled | unmodeled | - |
 | LIV-02 | needed | - | - | unmodeled | - | - | unmodeled | - | - |
 | LIV-05 | - | - | - | unmodeled | - | - | unmodeled | - | - |
 

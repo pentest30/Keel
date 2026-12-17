@@ -13,8 +13,8 @@
 //!
 //! Re-run with the vocabulary of 2026-12 (REPORT.md, last section): ClearOutboxAsync is a
 //! `dispatch` step after the commit, so a stopped batch no longer stops first sends;
-//! batch_process_isolated is asserted with the send pipeline and the bench as sources (the
-//! read stays contradicted); message_ids_unique is asserted without a source (the id is the
+//! batch_process_isolated is contradicted at 10.8.2 by the producer lookup outside the send's
+//! pipeline (#4823), beside the contradicted read; message_ids_unique is asserted without a source (the id is the
 //! application's); PR #4725 is a relay that `skips_aged`, `relay_skips_aged` excepted.
 
 use keel::ablation::{Cause, JudgedProperty, Judgement, Need, Support, judge};
@@ -27,8 +27,8 @@ use keel::verify::{Counterexample, PropId, Verdict};
 use serde_json::Value;
 
 const PIN: &str = "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:";
-/// Master after #4836, cited only for batch_process_isolated (the fix of #4823).
-const MASTER: &str = "BrighterCommand/Brighter@6b9ae0281e13f8cae0246d25c53805fde675c12c:";
+/// An upstream issue: cited by its URL, not pinned (it is not code).
+const ISSUE: &str = "https://github.com/BrighterCommand/Brighter/issues/";
 /// PR #4725 (open, not merged) as read for the study: its branch at 908de745 (2026-12-14).
 const PR4725: &str = "BrighterCommand/Brighter@908de745902ea678cae1d2200740906717e4bf8d:";
 const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
@@ -90,6 +90,12 @@ fn the_model_is_valid_pinned_and_every_asserted_hypothesis_has_a_source() {
         }
     }
     assert!(p.assumes(Hypothesis::MessageIdsUnique));
+    // The model is pinned to 10.8.2, where the producer lookup is outside the send's pipeline.
+    assert!(!p.assumes(Hypothesis::BatchProcessIsolated));
+    assert!(
+        p.contradicted_by
+            .contains_key(&Hypothesis::BatchProcessIsolated)
+    );
     let all = p
         .evidence
         .iter()
@@ -103,8 +109,11 @@ fn the_model_is_valid_pinned_and_every_asserted_hypothesis_has_a_source() {
         );
     for (key, e) in all {
         if e.source.contains("Brighter/") {
-            let master = key == "assumes.batch_process_isolated" && e.source.starts_with(MASTER);
-            assert!(e.source.starts_with(PIN) || master, "{key}: {}", e.source);
+            assert!(
+                e.source.starts_with(PIN) || e.source.starts_with(ISSUE),
+                "{key}: {}",
+                e.source
+            );
         }
     }
 }
@@ -154,6 +163,23 @@ fn keel_rejects_eventual_publication_on_the_unisolated_batch_read() {
         Some(Counterexample::Liveness { until, .. }) => assert!(until.is_empty(), "{until:?}"),
         other => panic!("{other:?}"),
     }
+    // The processing of the batch is not isolated either at 10.8.2: the producer lookup
+    // (#4823). Needed by LIV-01, and contradicted.
+    let premise = liv01
+        .premises
+        .iter()
+        .find(|y| y.hypotheses == [Hypothesis::BatchProcessIsolated])
+        .unwrap_or_else(|| panic!("{:?}", liv01.premises));
+    assert_eq!(premise.need, Need::Needed);
+    assert_eq!(premise.support, Support::Contradicted);
+    assert!(
+        premise
+            .evidence
+            .iter()
+            .any(|e| e.source.starts_with(PIN) && e.line == Some(1321)),
+        "{:?}",
+        premise.evidence
+    );
     // The only REJECTED property: the others that fail are UNKNOWN, on premises Keel does not
     // model (several relays for INV-03, the broker's own loss for INV-14).
     let rejected: Vec<&str> = j
@@ -227,19 +253,11 @@ fn message_ids_unique_is_an_unsourced_premise_of_publication() {
             premise.counterexample
         );
     }
-    // The items of a batch are isolated: needed by LIV-01, and sourced.
-    let liv01 = property(&j, PropId::Liv01);
-    let premise = liv01
-        .premises
-        .iter()
-        .find(|y| y.hypotheses == [Hypothesis::BatchProcessIsolated])
-        .unwrap_or_else(|| panic!("{:?}", liv01.premises));
-    assert_eq!(premise.need, Need::Needed);
-    assert_eq!(premise.support, Support::Sourced);
 }
 
 /// Without the contradiction, Keel names the premise itself: needed, unsourced, with the trace.
-/// This is what pointed the bench at the read loop.
+/// This is what pointed the bench at the read loop. LIV-01 stays REJECTED, now on the producer
+/// lookup of the send loop, which the pinned code contradicts too.
 #[test]
 fn without_the_citations_the_stopped_batch_is_an_unsourced_premise() {
     let (mut p, d) = brighter();
@@ -257,6 +275,14 @@ fn without_the_citations_the_stopped_batch_is_an_unsourced_premise() {
         trace(premise.counterexample.as_ref())
             .iter()
             .any(|a| a == STOP)
+    );
+    // LIV-01 is still REJECTED, on the other contradicted part of the pass: the lookup.
+    assert_eq!(liv01.verdict, Verdict::Rejected, "{}", liv01.detail);
+    assert_eq!(liv01.cause, Cause::ContradictedPremise);
+    assert!(
+        liv01.detail.contains("OutboxProducerMediator.cs:1321"),
+        "{}",
+        liv01.detail
     );
 }
 
@@ -408,8 +434,12 @@ fn a_max_age_with_a_deleting_archiver_removes_the_aged_row() {
     let d: Protocol = serde_json::from_value(d).unwrap();
     assert!(p.validate().is_ok(), "{:?}", p.validate());
 
-    // Every behavior on: some edge takes an aged row out of the outbox, by the cleanup.
-    let g = explore(&p, &d, p.limits.max_states);
+    // Every behavior on: some edge takes an aged row out of the outbox, by the cleanup. The
+    // stall of the batch's processing (contradicted at 10.8.2) is left out of this graph only,
+    // to keep it within the state budget: it has nothing to do with the cleanup.
+    let mut q = p.clone();
+    q.assumes.insert(Hypothesis::BatchProcessIsolated);
+    let g = explore(&q, &d, q.limits.max_states);
     assert!(g.complete);
     let deleted = g.states.iter().zip(&g.edges).any(|(a, es)| {
         es.iter().any(|&(l, t)| {

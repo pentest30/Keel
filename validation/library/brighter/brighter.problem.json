@@ -34,7 +34,6 @@
     "max_steps": 1
   },
   "assumes": [
-    "batch_process_isolated",
     "commit_errors_propagate",
     "message_ids_unique",
     "relay_marks_only_sent_rows",
@@ -47,33 +46,6 @@
         "line": 1334,
         "end_line": 1338,
         "note": "PostgreSQL transaction of the caller, shared by the business write and the outbox insert"
-      }
-    ],
-    "assumes.batch_process_isolated": [
-      {
-        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
-        "line": 1314,
-        "end_line": 1366,
-        "quote": "var sent = await ExecuteWithResiliencePipelineAsync(",
-        "note": "each message of the batch is sent through the resilience pipeline; a failed send is not thrown: the loop marks nothing, trips the topic and goes on to the next message"
-      },
-      {
-        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
-        "line": 1584,
-        "end_line": 1589,
-        "quote": "Log.ExceptionWhilstTryingToPublishMessage(s_logger, ex);",
-        "note": "the pipeline's catch: the send's exception is logged and returned as false"
-      },
-      {
-        "source": "validation/library/brighter/bench/Program.cs",
-        "note": "bench tests poison-other-topic and poison-same-topic (results.txt): a message over RabbitMQ's 16 MiB limit fails, and the 4 messages read in the same batch after it are delivered, on another topic or on the same one"
-      },
-      {
-        "source": "BrighterCommand/Brighter@6b9ae0281e13f8cae0246d25c53805fde675c12c:src/Paramore.Brighter/OutboxProducerMediator.cs",
-        "line": 1132,
-        "end_line": 1149,
-        "quote": "catch (ConfigurationException ex) when (clearSource == OutboxClearSource.Sweeper && _producerRegistry.Producers.Any())",
-        "note": "master after #4836 (merged 2026-12-14): the sweeper's producer lookup (called at 1372-1375) logs a message with no matching producer, trips its topic and goes on. At the pinned 10.8.2 the lookup ran outside the pipeline (OutboxProducerMediator.cs:1321, BrighterCommand/Brighter#4823): such a message threw out of the send loop and the rest of the batch waited. The hypothesis is asserted for the send failures the code and the bench show isolated; the missing-producer case at 10.8.2 is the exception, recorded in REPORT.md"
       }
     ],
     "assumes.commit_errors_propagate": [
@@ -149,6 +121,18 @@
       {
         "source": "validation/library/brighter/bench/Program.cs",
         "note": "bench tests unreadable-header and unreadable-row (results.txt): a message whose header bag holds 1e30, written through Brighter's own mapper and outbox, or one row whose MessageType is changed by hand, stops the sweeper for every message, and an explicit ClearOutboxAsync that includes it; deleting the row releases the others at once. Both reproduce on master 6b9ae028, after #4836, built from source (master-results.txt)"
+      }
+    ],
+    "batch_process_isolated": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 1321,
+        "quote": "var producer = _producerRegistry.LookupBy(GetProducerLookupTopic(message), message.Header.Type, requestContext);",
+        "note": "the send loop is isolated only around the send (1333-1340, the pipeline's catch at 1584-1589; bench poison-other-topic and poison-same-topic): the producer lookup is outside the pipeline, so a message whose topic has no producer throws out of the loop, the sweep fails (787-791), and the messages after it in the batch wait, at every sweep. Fixed upstream on master by #4836 (6b9ae028), after the pinned version"
+      },
+      {
+        "source": "https://github.com/BrighterCommand/Brighter/issues/4823",
+        "note": "the sweeper stops dispatching every message when one outstanding message has no matching producer; opened 2026-12-07, closed by #4836"
       }
     ],
     "single_instance(outbox_relay)": [
