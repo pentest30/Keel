@@ -5,17 +5,30 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- What Brighter's hosting package needs: 10.0.12 for 10.8.2; master needs 10.0.16. -->
+    <HostingVersion Condition="'$(HostingVersion)' == ''">10.0.12</HostingVersion>
   </PropertyGroup>
 
-  <!-- Brighter 10.8.2 = BrighterCommand/Brighter tag 10.8.2, commit d79d5cd70fe830d061f382ad5c416056c055d304. -->
-  <ItemGroup>
+  <!-- Brighter 10.8.2 = BrighterCommand/Brighter tag 10.8.2, commit d79d5cd70fe830d061f382ad5c416056c055d304.
+       Build with -p:BrighterSource=<a Brighter checkout> to test Brighter built from that source instead. -->
+  <ItemGroup Condition="'$(BrighterSource)' == ''">
     <PackageReference Include="Paramore.Brighter" Version="10.8.2" />
     <PackageReference Include="Paramore.Brighter.Extensions.DependencyInjection" Version="10.8.2" />
     <PackageReference Include="Paramore.Brighter.MessagingGateway.RMQ.Async" Version="10.8.2" />
     <PackageReference Include="Paramore.Brighter.Outbox.Hosting" Version="10.8.2" />
     <PackageReference Include="Paramore.Brighter.Outbox.PostgreSql" Version="10.8.2" />
     <PackageReference Include="Paramore.Brighter.PostgreSql" Version="10.8.2" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BrighterSource)' != ''">
+    <ProjectReference Include="$(BrighterSource)/src/Paramore.Brighter/Paramore.Brighter.csproj" />
+    <ProjectReference Include="$(BrighterSource)/src/Paramore.Brighter.Extensions.DependencyInjection/Paramore.Brighter.Extensions.DependencyInjection.csproj" />
+    <ProjectReference Include="$(BrighterSource)/src/Paramore.Brighter.MessagingGateway.RMQ.Async/Paramore.Brighter.MessagingGateway.RMQ.Async.csproj" />
+    <ProjectReference Include="$(BrighterSource)/src/Paramore.Brighter.Outbox.Hosting/Paramore.Brighter.Outbox.Hosting.csproj" />
+    <ProjectReference Include="$(BrighterSource)/src/Paramore.Brighter.Outbox.PostgreSql/Paramore.Brighter.Outbox.PostgreSql.csproj" />
+    <ProjectReference Include="$(BrighterSource)/src/Paramore.Brighter.PostgreSql/Paramore.Brighter.PostgreSql.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="$(HostingVersion)" />
   </ItemGroup>
 
 </Project>

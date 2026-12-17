@@ -107,6 +107,12 @@ pub struct Requirements {
     /// an order-sensitive consumer converges even if it sees stale copies on the way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub per_key_convergence: bool,
+    /// INV-14: a message the broker confirmed stays held by the broker until a consumer
+    /// takes it. Added after Brighter (validation/library/brighter), whose RabbitMQ
+    /// messages are transient by default: a broker restart drops what the outbox already
+    /// marked dispatched, and no other property of a publish-only model sees it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broker_holds_confirmed: bool,
 }
 
 impl Requirements {

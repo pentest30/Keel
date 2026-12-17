@@ -4,7 +4,8 @@ The third library run through the circuit of CAP (`../cap/REPORT.md`) and MassTr
 (`../masstransit/REPORT.md`), with one rule added: **Keel's vocabulary is frozen.** Nothing in
 `src/` was changed for Brighter, so what Keel says here comes from primitives and hypotheses
 that existed before it saw this library. The question is what Keel finds alone, what it cannot
-express, and what only the bench finds.
+express, and what only the bench finds. One property was added after the study, out of the
+freeze, and is marked as such (INV-14, below).
 
 ## The library and the version
 
@@ -13,8 +14,10 @@ express, and what only the bench finds.
   the loaded assembly's version, `10.8.2+d79d5cd7…`.
 - **Path:** `DepositPostAsync` with the caller's PostgreSQL transaction, `ClearOutboxAsync` after
   the commit, and the `TimedOutboxSweeper`; the RabbitMQ async transport; default options.
-- **Master** (`fc5d04ac`, 2026-12-15) has the same code at every line cited below that matters to
-  the findings (read, not run).
+- **Master** `6b9ae028` (2026-12-16), after PR #4836: the two defect tests and the header-type
+  test were rerun against Brighter built from that source (`bench/master-results.txt`), with the
+  same results. The read loop is at `RelationDatabaseOutbox.cs:1699` and `1714` there, the
+  `GetDecimal` at `DictionaryStringObjectJsonConverter.cs:108`.
 
 ## The path, as the code has it
 
@@ -23,7 +26,7 @@ All paths under `src/`, at the pinned commit.
 | Step | Code |
 |---|---|
 | `DepositPostAsync` writes the message to the outbox in the caller's open transaction; a failed write throws `ChannelFailureException` | `RelationDatabaseOutbox.cs:1334-1338`, `OutboxProducerMediator.cs:295-308` |
-| only a duplicate key is swallowed; PostgreSQL then aborts the transaction | `RelationDatabaseOutbox.cs:1344-1349` |
+| on PostgreSQL the insert ends with `ON CONFLICT ("messageid") DO NOTHING`: a second message with an id already in the outbox raises nothing and is not written, while the rest of the transaction commits (bench `duplicate-id`). The duplicate-key catch of `RelationDatabaseOutbox.cs:1344-1349` is not reached on PostgreSQL. The id is `request.Id`, which the application chooses | `PostgreSqlQueries.cs:16`, `JsonMessageMapper.cs:49`, `Event.cs:62-68` |
 | after its commit, the application calls `ClearOutboxAsync`, which reads the deposited messages **by id** and sends them | `CommandProcessor.cs:1398-1450`, `OutboxProducerMediator.cs:449-514` |
 | the `TimedOutboxSweeper` takes a lock, then reads up to `BatchSize` (100) undispatched messages older than `MinimumMessageAge` (5 s), **newest first**, skipping tripped topics | `TimedOutboxSweeper.cs:251-284`, `OutboxProducerMediator.cs:742-806`, `PostgreSqlQueries.cs:8-9` |
 | the batch is mapped **inside the read loop**, with no catch per row | `RelationDatabaseOutbox.cs:1697-1712` |
@@ -50,20 +53,22 @@ path only).
 | INV-03 recoverable publication gap | UNKNOWN, contradicted premise | may need `single_instance(outbox_relay)`, which the code contradicts; Keel does not model several relays |
 | LIV-01 eventual publication | REJECTED, contradicted premise | needs `batch_items_isolated`, which the code contradicts: two commits, then a record that fails at every pass, after which no record of the batch advances |
 | LIV-02, LIV-05 | CONDITIONAL | `fair_progress` has no source |
+| INV-14 a confirmed message stays held by the broker (added after the study) | UNKNOWN, contradicted premise | rests on `broker_keeps_accepted` alone, which the transient defaults contradict |
 
 No exception is declared: Brighter documents no loss on the publication path (no give-up, no
 expiry, confirms always on). So the LIV-01 counterexample has no `until`.
 
 The ablation (`keel ablate`), every hypothesis asserted, then one withdrawn at a time:
 
-| | commit_errors_propagate | relay_marks_only_sent_rows | workers_keep_no_volatile_state | batch_items_isolated | fair_progress | single_instance(outbox_relay) |
-|---|---|---|---|---|---|---|
-| INV-03 | needed | needed | unmodeled | - | - | unmodeled |
-| INV-05 | needed | - | - | - | - | - |
-| INV-06 | needed | - | unmodeled | - | - | - |
-| LIV-01 | needed | needed | unmodeled | **needed** | unmodeled | unmodeled |
-| LIV-02 | needed | - | unmodeled | - | unmodeled | - |
-| LIV-05 | - | - | unmodeled | - | unmodeled | - |
+| | commit_errors_propagate | relay_marks_only_sent_rows | workers_keep_no_volatile_state | batch_items_isolated | fair_progress | single_instance(outbox_relay) | broker_keeps_accepted |
+|---|---|---|---|---|---|---|---|
+| INV-03 | needed | needed | unmodeled | - | - | unmodeled | - |
+| INV-05 | needed | - | - | - | - | - | - |
+| INV-06 | needed | - | unmodeled | - | - | - | - |
+| INV-14 (added after) | - | - | - | - | - | - | unmodeled |
+| LIV-01 | needed | needed | unmodeled | **needed** | unmodeled | unmodeled | - |
+| LIV-02 | needed | - | unmodeled | - | unmodeled | - | - |
+| LIV-05 | - | - | unmodeled | - | unmodeled | - | - |
 
 Worst case, every hypothesis withdrawn (for information): REJECTED on INV-03, INV-05, INV-06,
 LIV-01, LIV-02, 19,744 states; 674 with every hypothesis asserted; 27 ablation runs.
@@ -72,18 +77,68 @@ LIV-01, LIV-02, 19,744 states; 674 with every hypothesis asserted; 27 ablation r
 
 | Premise | Status | How |
 |---|---|---|
-| `commit_errors_propagate` | confirmed by the code | `OutboxProducerMediator.cs:295-308`, `RelationDatabaseOutbox.cs:1344-1349` |
+| `commit_errors_propagate` | confirmed by the code, under a premise outside the vocabulary | a failed write throws (`OutboxProducerMediator.cs:295-308`). A duplicate id does not fail: it is dropped in silence (`PostgreSqlQueries.cs:16`, bench `duplicate-id`). So the hypothesis holds only if **message ids are unique per message**, which Keel cannot express (it has one id per operation) and the application must ensure |
 | `relay_marks_only_sent_rows` | confirmed by the code | marked by id in the ack callback: `OutboxProducerMediator.cs:915-948`, `PostgreSqlQueries.cs:23` |
 | `workers_keep_no_volatile_state` | confirmed by the code and a test | each sweep reads the database; bench `kill-after-commit` |
-| `batch_items_isolated` | **contradicted; defect reproduced** | the read loop, `RelationDatabaseOutbox.cs:1697-1712`; bench `unreadable-header`, `unreadable-row` |
+| `batch_items_isolated` | **contradicted; defect reproduced, on 10.8.2 and on master after #4836** | the read loop, `RelationDatabaseOutbox.cs:1697-1712`; bench `unreadable-header`, `unreadable-row`; also the producer lookup outside the send's pipeline (`OutboxProducerMediator.cs:1321`), #4823, fixed by #4836 |
 | `single_instance(outbox_relay)` | contradicted by the code; the test shows no loss, only duplicates | `InMemoryLock` by default, and `ClearOutbox` beside the sweeper; bench `two-sweepers` |
 | `fair_progress` | no source; confirmed by a test for one scenario | bench `backlog-after-outage`; stays unsourced in the model, a test is not a proof for every run |
+| `broker_keeps_accepted` (INV-14, added after) | contradicted by the defaults; documented | transient messages and a non-durable exchange (`RmqMessagingGatewayConnection.cs:61-64`, `195`); bench `broker-restart` |
 
 The sends being isolated is confirmed by the code and by two tests (`poison-other-topic`,
 `poison-same-topic`): a message over RabbitMQ's 16 MiB limit fails, and the 4 messages read in
 the same batch after it are delivered, on another topic or on the same one. Keel's
 `batch_items_isolated` asks for the whole pass to be isolated, and the pass is not: its read is
 the weak point.
+
+## Upstream: the same class of defect, at another place
+
+[BrighterCommand/Brighter#4823](https://github.com/BrighterCommand/Brighter/issues/4823) (opened
+2026-12-07): the sweeper stopped dispatching every message when one outstanding message had no
+matching producer. The producer lookup ran outside the send's resilience pipeline
+(`OutboxProducerMediator.cs:1321` at 10.8.2), so its exception left the send loop and the rest of
+the batch waited. PR [#4836](https://github.com/BrighterCommand/Brighter/pull/4836), merged on
+2026-12-14, fixes it: it changes only `OutboxProducerMediator.cs`, where a sweep now logs, trips
+the topic and goes on.
+
+It is the same class as the defect below (one item of the batch stops the whole pass), at a
+different place: #4823 is in the send loop, this one is in the read. #4836 does not touch the
+read: `MapListFunctionAsync` is unchanged on master `6b9ae028`, and both tests below reproduce
+there. I missed #4823 in my first search of the issues; it is cited here and in the model's
+`contradicted_by` beside the read loop.
+
+**PR [#4725](https://github.com/BrighterCommand/Brighter/pull/4725)** (open, branch at `908de745`)
+adds an optional `MaxAge` per publication (`Publication.cs:115-128` there). The filter is in SQL:
+the sweeper's query gets `AND NOT (topic = @t AND timestamp < @cutoff)` for each topic with a
+MaxAge (`ExpiredMessageFragment`, `PostgreSqlQueries.cs:41` there). So once the unreadable row
+is older than its topic's MaxAge, the sweeper no longer reads it, and the block ends. What it
+would change, read and not run:
+
+- **To Keel's verdict.** The expiry is documented, optional and notified, so it is declared as
+  an exception (`expiry_before_done`, sourced to the PR) on both properties it touches: LIV-01 and
+  INV-03. LIV-01 stays REJECTED on the stopped batch, but the counterexample gains its `until`
+  ("… in the real system, only until an excepted behavior ends it: expiry_before_done: … MaxAge
+  …"). INV-03 is then what it is without the expiry: UNKNOWN on several senders. Excepted on
+  LIV-01 alone, the same behavior would make INV-03 REJECTED, which would count a documented loss
+  against one property and not the other. The test
+  `a_max_age_would_bound_the_stopped_batch_as_a_documented_loss` keeps both.
+- **Why an expiry, and not a row kept as recoverable.** What becomes of an expired message
+  depends on the archiver: without one, its row stays in the outbox and the sweeper leaves it
+  out; with a provider that stores, it moves to the archive; with `NullOutboxArchiveProvider`,
+  "messages just being deleted from the outbox and not stored". In the first two cases a copy
+  survives, but nothing in Brighter sends it again. Keel has two ways to say it: a relay that
+  gives up (the row stays, counted as recoverable) or an expiry (the row goes). The give-up
+  does not fit: Keel's relay gives up after a failed send, inside the pass the bad row stops, so
+  it cannot end the block (checked: no `until` appears), while the MaxAge filter acts before the
+  read. So the model takes the expiry, the worst of the three ends, and the exception names the
+  loss on both properties.
+- **Its reach.** Only if the poison row's topic has a MaxAge; the default is no limit. And the
+  block is bounded by losing data: every undispatched message of that topic older than MaxAge
+  is left out with it.
+- **The archiver trips on the same row.** The expiry pass reads the expired rows of a topic
+  through the same mapping (`OutboxArchiver.cs:353` there, `SELECT *` through `MapAMessage`), and
+  its error is caught per topic (`OutboxArchiver.cs:336-340`). With the poison row expired, that
+  topic's expired rows are never archived nor notified; other topics are unaffected.
 
 ## The defect: one unreadable row stops the sweeper
 
@@ -96,7 +151,10 @@ a process that died between its commit and its `ClearOutbox`.
 
 `ClearOutbox` itself still works for other messages, since it reads by id (bench: a sixth
 message cleared explicitly is delivered). So new traffic flows while the backlog that only the
-sweeper can deliver is stuck. This is the same structure as CAP's retry pass
+sweeper can deliver is stuck. `ClearOutbox` of the unreadable message itself throws the same
+`JsonException`, since it reads it back by id through the same mapping; so does a
+`ClearOutbox` that names it beside an ordinary message, and the ordinary one is then not sent
+either (bench `unreadable-header`). This is the same structure as CAP's retry pass
 ([dotnetcore/CAP#1827](https://github.com/dotnetcore/CAP/issues/1827)).
 
 **How Brighter writes such a row by itself.** The header bag is written as JSON with Brighter's
@@ -108,23 +166,38 @@ mapper sets `header.Bag["score"] = 1e30`; the deposit succeeds, the row holds
 `{"score":1E+30}`, and every sweep then fails with
 `JsonException: The JSON value could not be converted to …Dictionary[String,Object]`.
 
+The reader also changes types on the way back: every number that is not an `Int32` comes back
+as a `decimal`. Bench `header-types` writes an `int`, a `long` (5,000,000,000 and
+`long.MaxValue`) and a `double` (1.5); the `int` comes back as `Int32`, the three others as
+`Decimal`. A consumer of the header bag that casts to `long` or `double` throws. Past `decimal`'s
+range, the read fails, which is the defect.
+
 So there are two defects, and either is enough to be worth reporting:
 
-1. **Brighter writes a header bag it cannot read** (the serializer is not symmetric for numbers).
+1. **Brighter writes a header bag it cannot read** (the serializer is not symmetric for numbers;
+   below the failure, `long` and `double` come back as `decimal`).
 2. **One unreadable row stops the sweeper for every message** (the read is not isolated per row).
 
 **Tests** (`bench/results.txt`):
 
 - `unreadable-header`: 4 ordinary messages, then one whose bag holds 1e30, all deposited and not
-  cleared. With the row, after 20 s: 0 of the 4 delivered, 42 errors logged. After deleting
-  it: 4 of 4 at once.
+  cleared. With the row, after 20 s: 0 of the 4 delivered, 42 errors logged. `ClearOutboxAsync`
+  of the scored message throws `JsonException`, alone or with a fifth ordinary message, which is
+  then not sent. After deleting the row: 5 of 5 at once.
 - `unreadable-row`: the minimal reproduction, by hand. One of 5 rows gets a `MessageType` this
   version does not know (`Enum.Parse` throws). 0 of 4 delivered in 20 s; a sixth message, cleared
   explicitly, is delivered; after deleting the row, the 4 go at once.
 
-**Upstream, read only.** Nothing in BrighterCommand/Brighter's issues on either point. The
-closest is #4151 (closed): the naming policy changed header-bag *keys* on a round trip. A
-different symptom of the same JSON options.
+Both reproduce on master `6b9ae028`, after #4836, built from source
+(`bench/master-results.txt`): same counts, same exception.
+
+**Upstream.** Before this study, nothing in BrighterCommand/Brighter's issues on the read loop or
+on the number types; the closest were #4823 (above: the send loop, fixed) and #4151 (closed: the
+naming policy changed header-bag *keys* on a round trip). The user has since reported both:
+[#4877](https://github.com/BrighterCommand/Brighter/issues/4877) (the header bag does not
+round-trip numbers) and [#4878](https://github.com/BrighterCommand/Brighter/issues/4878) (one
+unreadable row stops the sweeper). Copies, and a draft review comment for PR #4725, are in
+`upstream/`.
 
 ## What Keel found, what it could not express, what only the bench found
 
@@ -142,27 +215,35 @@ bench to the read loop. Two caveats keep this modest:
   wrong without it, and gives UNKNOWN on INV-03 rather than VERIFIED. The bench answers what Keel
   could not: two sweepers lose nothing, and send each of the 40 messages twice.
 - *Fairness under load.* `fair_progress` is unmodeled; the bench drains one backlog of 250, in
-  40 s once the broker is back.
+  10 to 40 s once the broker is back (two full runs).
 
-**Not expressible, and Keel is silent.**
+**Not expressible, and Keel was silent; now UNKNOWN, out of the freeze.**
 
 - *The broker losing what it confirmed.* With the defaults (transient messages, non-durable
   exchange), a RabbitMQ restart loses messages that Brighter already marked dispatched (bench
   `broker-restart`: 3 marked, 0 left; with `PersistMessages` and a durable exchange,
-  `broker-restart-durable` keeps all 3). Keel's `broker_keeps_accepted` only reaches the consumer
-  side, and this model has no consumer, so no property of the model sees it. It is a documented
-  default (`RmqMessagingGatewayConnection.cs:61-64`: "Defaults to false"), not a defect. It also
-  caught the bench itself: the first `backlog-after-outage` run counted 250 of 251, the missing one
-  being the message left in the queue when the broker stopped.
+  `broker-restart-durable` keeps all 3). With the frozen vocabulary, `broker_keeps_accepted` only
+  reached the consumer side, and this model has no consumer, so no property saw it. It is a
+  documented default (`RmqMessagingGatewayConnection.cs:61-64`: "Defaults to false"), not a
+  defect. It also caught the bench itself: the first `backlog-after-outage` run counted 250 of
+  251, the missing one being the message left in the queue when the broker stopped.
+- **Added after the study: INV-14**, `requirements.broker_holds_confirmed`, "a message the
+  broker confirmed stays held by the broker until a consumer takes it". It comes from Brighter.
+  Keel has no trace of a broker losing a confirmed message, so INV-14 is decided by
+  `broker_keeps_accepted` alone: VERIFIED with a source, CONDITIONAL without, UNKNOWN when the
+  hypothesis is not asserted or is contradicted. Here the defaults contradict it: UNKNOWN on a
+  contradicted premise, with the citation. Keel still finds nothing here by itself; it no longer
+  stays silent.
 
 **Only from the bench.** The realistic way to produce the unreadable row (a number in the header
-bag) comes from reading the serializer, which Keel does not model. So do the duplicates' rate
-(every message, with two sweepers) and the drain time of a backlog.
+bag) comes from reading the serializer, which Keel does not model. So do the type changes of the
+header bag, the silent drop of a duplicate id, the duplicates' rate (every message, with two
+sweepers) and the drain time of a backlog.
 
 ## Observed along the way
 
-- With the broker down, each commit followed by `ClearOutboxAsync` took about 0.6 s (250 in
-  144 s); CAP's took 80 to 105 s.
+- With the broker down, each commit followed by `ClearOutboxAsync` took about 0.6 to 0.7 s
+  (250 in 144 s, then 177 s); CAP's took 80 to 105 s.
 - Brighter keeps its logger factory in a static field, set by the first host that builds a command
   processor. The bench builds several hosts in one process and had to share one factory (the
   first run failed with `ObjectDisposedException` on `LoggerFactory`). Not a defect for an
@@ -175,7 +256,8 @@ bag) comes from reading the serializer, which Keel does not model. So do the dup
   the base class of the MySQL, SQL Server, SQLite and Spanner outboxes too, and none of them
   overrides `MapListFunctionAsync`, `MapAMessage` or `GetContextBag` (read, not run).
 - The consumer side (inbox) is not modeled.
-- Master was read, not run.
+- On master, only `unreadable-row`, `unreadable-header` and `header-types` were run.
+- PR #4725 was read, not run.
 
 ## Running it again
 
@@ -187,4 +269,6 @@ From `bench/`, with Docker and the .NET 10 SDK:
 
 It starts `keel-br-pg` (PostgreSQL 16, port 55434) and `keel-br-rmq` (RabbitMQ 4, port 55674),
 builds the bench against the NuGet packages of Brighter 10.8.2 and runs every test;
-`./run.ps1 <test>` runs one. The model is checked by `cargo test --test library_brighter`.
+`./run.ps1 <test>` runs one. `./run.ps1 <test> <Brighter checkout>` builds it against Brighter
+built from that source instead (master needs `Microsoft.Extensions.Hosting` 10.0.16, the
+default there). The model is checked by `cargo test --test library_brighter`.

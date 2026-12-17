@@ -73,6 +73,8 @@ pub enum PropId {
     Inv12,
     #[serde(rename = "INV-13")]
     Inv13,
+    #[serde(rename = "INV-14")]
+    Inv14,
     #[serde(rename = "LIV-01")]
     Liv01,
     #[serde(rename = "LIV-02")]
@@ -86,7 +88,7 @@ pub enum PropId {
 }
 
 impl PropId {
-    pub const ALL: [PropId; 18] = [
+    pub const ALL: [PropId; 19] = [
         PropId::Inv01,
         PropId::Inv02,
         PropId::Inv03,
@@ -100,6 +102,7 @@ impl PropId {
         PropId::Inv11,
         PropId::Inv12,
         PropId::Inv13,
+        PropId::Inv14,
         PropId::Liv01,
         PropId::Liv02,
         PropId::Liv03,
@@ -122,6 +125,7 @@ impl PropId {
             PropId::Inv11 => "INV-11",
             PropId::Inv12 => "INV-12",
             PropId::Inv13 => "INV-13",
+            PropId::Inv14 => "INV-14",
             PropId::Liv01 => "LIV-01",
             PropId::Liv02 => "LIV-02",
             PropId::Liv03 => "LIV-03",
@@ -144,6 +148,7 @@ impl PropId {
             PropId::Inv11 => "At most one authoritative record per decision",
             PropId::Inv12 => "No rejection reported for a recorded decision",
             PropId::Inv13 => "Database effect applied at most once per decision",
+            PropId::Inv14 => "A confirmed message stays held by the broker until consumed",
             PropId::Liv01 => "Eventual visible publication",
             PropId::Liv02 => "Eventual database materialization",
             PropId::Liv03 => "Eventual consumer business effect",
@@ -165,6 +170,7 @@ impl PropId {
             PropId::Inv11 => "G(records(e) <= 1)",
             PropId::Inv12 => "G(Rejected(e) -> not A(e))",
             PropId::Inv13 => "G(db_applied(e) <= 1)",
+            PropId::Inv14 => "G(P(e) -> held(e) W consumed(e))",
             PropId::Inv10 => {
                 "G((key(e) = key(f) and A(e) before A(f) and copy(e) published after P(f)) -> copy discarded by dedup)"
             }
@@ -185,6 +191,7 @@ impl PropId {
             PropId::Inv10 => "proposed v0.2 (FR-01 ordering, physical deliveries)",
             PropId::Inv11 | PropId::Inv12 => "proposed v0.2 (append deduplication window)",
             PropId::Inv13 => "proposed v0.3 (replayed commits and projections)",
+            PropId::Inv14 => "proposed v0.4 (from Brighter: transient messages by default)",
             _ => "spec v0.1",
         }
     }
@@ -270,6 +277,11 @@ impl PropId {
                 PropId::Inv13 => (d.db_applied > 1).then_some(
                     "the decision's database transaction or projection was applied twice (a double effect, such as a double debit)",
                 ),
+                // Keel has no trace in which the broker drops a copy it confirmed: the
+                // property holds in every model, and its verdict comes from its premise,
+                // broker_keeps_accepted, which is not modeled. Without it, INV-14 is
+                // UNKNOWN; contradicted by the sources, UNKNOWN on a contradicted premise.
+                PropId::Inv14 => None,
                 PropId::Inv10 => d.stale_delivery.then_some(
                     "a copy was published after a later event of the same aggregate and will be applied out of order",
                 ),
@@ -341,6 +353,9 @@ pub fn properties_for(p: &Problem) -> Vec<PropId> {
     }
     if r.per_key_convergence {
         v.push(PropId::Liv04);
+    }
+    if r.broker_holds_confirmed {
+        v.push(PropId::Inv14);
     }
     // Every staged (invisible) event is released or discarded eventually; otherwise it
     // is redelivered or retained forever. Only designs that STAGE can violate it.

@@ -43,7 +43,7 @@ pub struct Evidence {
 pub type EvidenceMap = BTreeMap<String, Vec<Evidence>>;
 
 /// Requirement names, as in the problem's `requirements`.
-pub const REQUIREMENTS: [&str; 7] = [
+pub const REQUIREMENTS: [&str; 8] = [
     "db_first_visibility",
     "at_most_once_effect",
     "eventual_publication",
@@ -51,6 +51,7 @@ pub const REQUIREMENTS: [&str; 7] = [
     "eventual_consumer_effect",
     "per_key_order",
     "per_key_convergence",
+    "broker_holds_confirmed",
 ];
 
 /// Failure names, as in the problem's `failures`.
