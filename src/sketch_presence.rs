@@ -61,8 +61,9 @@
 //! compared, so each state renumbers them densely, keeping their order: the state space
 //! stays finite although heartbeats and reconciler runs repeat forever.
 
+use crate::explore::{self, System};
+use crate::liveness::{Bottoms, bottom_components, fair_cycle_in};
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 
 pub const MAX_CONN: usize = 3;
@@ -938,127 +939,39 @@ fn describe(s: &State, cfg: &Config, d: &Design) -> String {
     out
 }
 
-/// The graph of symmetric states; actions are named again when a trace is replayed.
-struct Graph {
-    states: Vec<State>,
-    parent: Vec<Option<u32>>,
-    /// (target, steady) per state.
-    edges: Vec<Vec<(u32, bool)>>,
-    /// A successor of the state was dropped at the state budget.
-    truncated: Vec<bool>,
-    complete: bool,
+/// The presence model as a system for the explorer: states are symmetric (the least of
+/// their permutations of the connections), steady steps are the fair ones. Actions are
+/// named again when a trace is replayed on concrete states.
+struct Presence<'a> {
+    d: &'a Design,
+    cfg: &'a Config,
 }
+
+impl System for Presence<'_> {
+    type State = State;
+    type Label = String;
+
+    fn initial(&self) -> State {
+        symmetric(renumbered(State::default()), self.cfg.connections)
+    }
+
+    fn successors(&self, s: &State, out: &mut Vec<explore::Step<State, String>>) {
+        out.extend(
+            successors(self.d, self.cfg, s)
+                .into_iter()
+                .map(|x| explore::Step {
+                    label: x.label,
+                    fair: x.steady,
+                    next: symmetric(x.next, self.cfg.connections),
+                }),
+        );
+    }
+}
+
+type Graph = explore::Graph<State, String>;
 
 fn explore(d: &Design, cfg: &Config) -> Graph {
-    let n = cfg.connections;
-    let init = symmetric(renumbered(State::default()), n);
-    let mut index: HashMap<State, u32> = HashMap::new();
-    let mut g = Graph {
-        states: vec![init.clone()],
-        parent: vec![None],
-        edges: Vec::new(),
-        truncated: Vec::new(),
-        complete: true,
-    };
-    index.insert(init, 0);
-    let mut i = 0;
-    while i < g.states.len() {
-        let succ = successors(d, cfg, &g.states[i]);
-        let mut out = Vec::with_capacity(succ.len());
-        let mut cut = false;
-        for x in succ {
-            let next = symmetric(x.next, n);
-            let target = match index.get(&next) {
-                Some(&t) => t,
-                None => {
-                    if g.states.len() >= cfg.max_states {
-                        g.complete = false;
-                        cut = true;
-                        continue;
-                    }
-                    let t = g.states.len() as u32;
-                    index.insert(next.clone(), t);
-                    g.states.push(next);
-                    g.parent.push(Some(i as u32));
-                    t
-                }
-            };
-            out.push((target, x.steady));
-        }
-        g.edges.push(out);
-        g.truncated.push(cut);
-        i += 1;
-    }
-    g
-}
-
-/// Strongly connected components of the graph of steady steps (iterative Tarjan).
-fn steady_components(g: &Graph) -> (Vec<u32>, usize) {
-    let n = g.states.len();
-    const NONE: u32 = u32::MAX;
-    let mut index = vec![NONE; n];
-    let mut low = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut comp = vec![NONE; n];
-    let mut stack: Vec<u32> = Vec::new();
-    let mut next_index = 0u32;
-    let mut count = 0usize;
-    let mut work: Vec<(u32, usize)> = Vec::new();
-    for root in 0..n as u32 {
-        if index[root as usize] != NONE {
-            continue;
-        }
-        work.push((root, 0));
-        while let Some(&(v, k0)) = work.last() {
-            let vu = v as usize;
-            if k0 == 0 && index[vu] == NONE {
-                index[vu] = next_index;
-                low[vu] = next_index;
-                next_index += 1;
-                stack.push(v);
-                on_stack[vu] = true;
-            }
-            let edges = &g.edges[vu];
-            let mut k = k0;
-            let mut descend = None;
-            while k < edges.len() {
-                let (w, steady) = edges[k];
-                k += 1;
-                if !steady {
-                    continue;
-                }
-                let wu = w as usize;
-                if index[wu] == NONE {
-                    descend = Some(w);
-                    break;
-                } else if on_stack[wu] {
-                    low[vu] = low[vu].min(index[wu]);
-                }
-            }
-            work.last_mut().unwrap().1 = k;
-            if let Some(w) = descend {
-                work.push((w, 0));
-                continue;
-            }
-            if low[vu] == index[vu] {
-                loop {
-                    let w = stack.pop().unwrap();
-                    on_stack[w as usize] = false;
-                    comp[w as usize] = count as u32;
-                    if w == v {
-                        break;
-                    }
-                }
-                count += 1;
-            }
-            work.pop();
-            if let Some(&(parent, _)) = work.last() {
-                let pu = parent as usize;
-                low[pu] = low[pu].min(low[vu]);
-            }
-        }
-    }
-    (comp, count)
+    explore::explore_system(&Presence { d, cfg }, cfg.max_states, &|_| false)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1098,49 +1011,6 @@ pub struct Check {
     pub counterexample: Option<Counterexample>,
 }
 
-/// The states from the initial state (excluded) to `target`.
-fn path_to(g: &Graph, target: u32) -> Vec<u32> {
-    let mut states = vec![target];
-    let mut at = target;
-    while let Some(p) = g.parent[at as usize] {
-        states.push(p);
-        at = p;
-    }
-    states.pop();
-    states.reverse();
-    states
-}
-
-/// Steady steps from `start` back to it, staying in its component: the states after
-/// `start`, ending with it.
-fn cycle_from(g: &Graph, comp: &[u32], start: u32) -> Vec<u32> {
-    let c = comp[start as usize];
-    let mut prev: HashMap<u32, u32> = HashMap::new();
-    let mut queue = VecDeque::from([start]);
-    while let Some(v) = queue.pop_front() {
-        for &(w, steady) in &g.edges[v as usize] {
-            if !steady || comp[w as usize] != c {
-                continue;
-            }
-            if w == start {
-                let mut states = vec![start];
-                let mut at = v;
-                while at != start {
-                    states.push(at);
-                    at = prev[&at];
-                }
-                states.reverse();
-                return states;
-            }
-            if let std::collections::hash_map::Entry::Vacant(e) = prev.entry(w) {
-                e.insert(v);
-                queue.push_back(w);
-            }
-        }
-    }
-    Vec::new()
-}
-
 /// Replays a path of symmetric states from the concrete state `from`: each step takes a
 /// concrete successor in the next state's class, so connection names stay consistent.
 fn replay(g: &Graph, cfg: &Config, d: &Design, from: State, states: &[u32]) -> (Vec<Step>, State) {
@@ -1163,15 +1033,16 @@ fn replay(g: &Graph, cfg: &Config, d: &Design, from: State, states: &[u32]) -> (
 
 fn counterexample(
     g: &Graph,
-    comp: Option<&[u32]>,
+    ends: Option<&Bottoms>,
     cfg: &Config,
     d: &Design,
     s: u32,
 ) -> Counterexample {
+    let states = |steps: Vec<(u32, u32)>| steps.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
     let init = renumbered(State::default());
-    let (prefix, at) = replay(g, cfg, d, init, &path_to(g, s));
-    let cycle = match comp {
-        Some(comp) => replay(g, cfg, d, at, &cycle_from(g, comp, s)).0,
+    let (prefix, at) = replay(g, cfg, d, init, &states(g.path_to(s)));
+    let cycle = match ends {
+        Some(b) => replay(g, cfg, d, at, &states(fair_cycle_in(g, b, s))).0,
         None => Vec::new(),
     };
     Counterexample { prefix, cycle }
@@ -1196,29 +1067,18 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
             st.manual == 2 && st.status != Status::Busy
         }),
         Prop::Converge => {
-            let (comp, count) = steady_components(&g);
             // A component is known to be bottom only if none of its states lost a
             // successor at the state budget.
-            let mut bottom = vec![true; count];
-            for (v, edges) in g.edges.iter().enumerate() {
-                if g.truncated[v] {
-                    bottom[comp[v] as usize] = false;
-                }
-                for &(w, steady) in edges {
-                    if steady && comp[v] != comp[w as usize] {
-                        bottom[comp[v] as usize] = false;
-                    }
-                }
-            }
+            let ends = bottom_components(&g);
             (0..g.states.len() as u32)
                 .find(|&s| {
-                    bottom[comp[s as usize] as usize] && {
+                    ends.ends_in(s) && {
                         let st = &g.states[s as usize];
                         st.status != expected(st)
                     }
                 })
                 .inspect(|&s| {
-                    result.counterexample = Some(counterexample(&g, Some(&comp), cfg, d, s));
+                    result.counterexample = Some(counterexample(&g, Some(&ends), cfg, d, s));
                 })
         }
     };

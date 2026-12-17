@@ -47,9 +47,10 @@
 //! (handler, scan, broker, consumer). The saga space is small, so the search here is
 //! plain: smallest first, every design not skipped is checked in full.
 
+use crate::explore::{self, System};
+use crate::liveness::bottom_components;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// The two external systems.
@@ -715,7 +716,7 @@ impl Model {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum CallOut {
     Created,
     /// A create-or-return call finds the resource that lives under the key.
@@ -730,7 +731,7 @@ enum CallOut {
 }
 
 /// Why a compensation deletes nothing.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Why {
     NoId,
     Nothing,
@@ -738,7 +739,7 @@ enum Why {
 }
 
 /// One deletion step: what it deleted and what it failed to delete, per system as bits.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Gone {
     deleted: [u8; 2],
     failed: [u8; 2],
@@ -750,7 +751,7 @@ impl Gone {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Act {
     Start(u8),
     /// The call, its outcome, the resource, whether the reply was lost.
@@ -1377,93 +1378,42 @@ fn catch_step(d: &Design, m: &Model, s: &St, out: &mut Vec<(Act, St)>) {
 // ---------------------------------------------------------------------------
 // Checking
 
-/// A multiply-rotate hasher (the one rustc uses) for the state index: the states are small
-/// and hashed once each, where the default hasher's resistance to collisions is not needed.
-#[derive(Default, Clone, Copy)]
-struct Fx(u64);
+/// The saga model as a system for the explorer. Every step is fair: a run ends only
+/// where nothing is left to do.
+struct Saga<'a> {
+    d: &'a Design,
+    m: &'a Model,
+}
 
-impl Fx {
-    fn add(&mut self, w: u64) {
-        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+impl System for Saga<'_> {
+    type State = St;
+    type Label = Act;
+
+    fn initial(&self) -> St {
+        self.m.initial()
+    }
+
+    fn successors(&self, s: &St, out: &mut Vec<explore::Step<St, Act>>) {
+        let mut buf = Vec::new();
+        successors(self.d, self.m, s, &mut buf);
+        out.extend(buf.into_iter().map(|(a, t)| explore::Step {
+            label: a,
+            fair: true,
+            next: t,
+        }));
     }
 }
 
-impl Hasher for Fx {
-    fn finish(&self) -> u64 {
-        self.0
-    }
+type Graph = explore::Graph<St, Act>;
 
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut w = [0u8; 8];
-            w[..chunk.len()].copy_from_slice(chunk);
-            self.add(u64::from_le_bytes(w));
-        }
-    }
-
-    fn write_u8(&mut self, i: u8) {
-        self.add(i as u64);
-    }
-
-    fn write_u32(&mut self, i: u32) {
-        self.add(i as u64);
-    }
-
-    fn write_u64(&mut self, i: u64) {
-        self.add(i);
-    }
-
-    fn write_usize(&mut self, i: usize) {
-        self.add(i as u64);
-    }
+/// The targets of the steps out of state `i`.
+fn out(g: &Graph, i: usize) -> impl Iterator<Item = usize> + '_ {
+    g.edges[i].iter().map(|&(_, j)| j as usize)
 }
 
-struct Graph {
-    states: Vec<St>,
-    parent: Vec<Option<(u32, Act)>>,
-    /// The successors of state `i` are `targets[start[i]..start[i + 1]]`.
-    start: Vec<u32>,
-    targets: Vec<u32>,
-}
-
-impl Graph {
-    fn out(&self, i: usize) -> &[u32] {
-        &self.targets[self.start[i] as usize..self.start[i + 1] as usize]
-    }
-}
-
+/// The whole graph: the saga model is small, so it has no state budget.
 fn explore(d: &Design, m: &Model) -> Graph {
-    let init = m.initial();
-    let mut index: HashMap<St, u32, BuildHasherDefault<Fx>> = HashMap::default();
-    index.insert(init.clone(), 0);
-    let mut g = Graph {
-        states: vec![init],
-        parent: vec![None],
-        start: vec![0],
-        targets: Vec::new(),
-    };
-    let mut buf = Vec::new();
-    let mut i = 0;
-    while i < g.states.len() {
-        buf.clear();
-        successors(d, m, &g.states[i], &mut buf);
-        for (a, t) in buf.drain(..) {
-            let j = match index.get(&t) {
-                Some(&j) => j,
-                None => {
-                    let j = g.states.len() as u32;
-                    index.insert(t.clone(), j);
-                    g.states.push(t);
-                    g.parent.push(Some((i as u32, a)));
-                    j
-                }
-            };
-            g.targets.push(j);
-        }
-        g.start.push(g.targets.len() as u32);
-        i += 1;
-    }
-    g
+    explore::explore_system(&Saga { d, m }, usize::MAX, &|_| false)
 }
 
 /// Whether the only cycles are self-loops with no other way out (Kahn's algorithm on
@@ -1472,14 +1422,13 @@ fn settles(g: &Graph) -> bool {
     let n = g.states.len();
     let mut indeg = vec![0u32; n];
     for i in 0..n {
-        let es = g.out(i);
-        let looping = es.iter().any(|&j| j as usize == i);
-        if looping && es.iter().any(|&j| j as usize != i) {
+        let looping = out(g, i).any(|j| j == i);
+        if looping && out(g, i).any(|j| j != i) {
             return false;
         }
-        for &j in es {
-            if j as usize != i {
-                indeg[j as usize] += 1;
+        for j in out(g, i) {
+            if j != i {
+                indeg[j] += 1;
             }
         }
     }
@@ -1487,11 +1436,11 @@ fn settles(g: &Graph) -> bool {
     let mut seen = 0;
     while let Some(i) = ready.pop() {
         seen += 1;
-        for &j in g.out(i) {
-            if j as usize != i {
-                indeg[j as usize] -= 1;
-                if indeg[j as usize] == 0 {
-                    ready.push(j as usize);
+        for j in out(g, i) {
+            if j != i {
+                indeg[j] -= 1;
+                if indeg[j] == 0 {
+                    ready.push(j);
                 }
             }
         }
@@ -1499,14 +1448,11 @@ fn settles(g: &Graph) -> bool {
     seen == n
 }
 
-fn trace_to(g: &Graph, d: &Design, m: &Model, mut i: u32) -> Vec<String> {
-    let mut out = Vec::new();
-    while let Some((p, a)) = g.parent[i as usize] {
-        out.push(a.describe(d, m));
-        i = p;
-    }
-    out.reverse();
-    out
+fn trace_to(g: &Graph, d: &Design, m: &Model, i: u32) -> Vec<String> {
+    g.path_to(i)
+        .into_iter()
+        .map(|(l, _)| g.labels[l as usize].describe(d, m))
+        .collect()
 }
 
 fn held_by_contract(s: &St, x: usize, r: u8) -> bool {
@@ -1698,10 +1644,13 @@ pub fn check(d: &Design, cfg: &Config) -> CheckReport {
         "the saga model has a cycle other than a final self-loop for {}: checking liveness where runs end would not do",
         d.code()
     );
+    // The graph settles, so its bottom components are its ends: states whose only step,
+    // if any, loops on itself.
+    let bottoms = bottom_components(&g);
     let ends: Vec<usize> = (0..g.states.len())
-        .filter(|&i| g.out(i).iter().all(|&j| j as usize == i))
+        .filter(|&i| bottoms.ends_in(i as u32))
         .collect();
-    let loops = |i: usize| !g.out(i).is_empty();
+    let loops = |i: usize| !g.edges[i].is_empty();
     let example = |i: usize| Example {
         trace: trace_to(&g, d, &m, i as u32),
         end: end_text(&g.states[i], loops(i)),
@@ -1755,7 +1704,7 @@ pub fn check(d: &Design, cfg: &Config) -> CheckReport {
         design: d.code(),
         size: d.size(),
         states: g.states.len(),
-        transitions: g.targets.len(),
+        transitions: g.transitions,
         verdicts,
         silent,
         debt,

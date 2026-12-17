@@ -1141,8 +1141,10 @@ crash that turns this gap into a lost event.
 src/spec.rs            Problem Q: requirements, capabilities (yes/no/unknown), domain, failures, limits
 src/protocol.rs        Primitive vocabulary, protocol composition, capability requirements
 src/model.rs           Durable/volatile state and transition semantics
-src/explore.rs         BFS explorer, canonical hashing, shortest traces
-src/liveness.rs        Fair-SCC liveness search (+ unit tests on hand-built graphs)
+src/explore.rs         BFS explorer over any transition system (`System`: the catalogue, each sketch),
+                       canonical hashing, state budget, shortest traces
+src/liveness.rs        Fair-SCC liveness (fairness classes) and where runs end (bottom components),
+                       for any system (+ unit tests on hand-built graphs)
 src/verify.rs          Properties, verdicts, admissibility, assumptions
 src/catalog.rs         Reference protocols, negative controls, scenarios
 src/reconstruction.rs  Reconstruction ambiguity check

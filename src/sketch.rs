@@ -26,8 +26,10 @@
 //! other design is model checked, and the valid ones are the minimal solutions.
 //! Recognition (outbox, inbox, other) runs only afterwards, on the result.
 
+use crate::explore::{self, System};
+use crate::liveness::{covering_cycle, fair_component_among};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// Handler writes.
@@ -716,7 +718,7 @@ impl St {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Act {
     /// Request, op index, note: 1 when the business write deletes the shared row.
     Handler(u8, u8, u8),
@@ -1327,92 +1329,51 @@ fn consumer_steps(d: &Design, md: &Model, s: &St, c: usize, out: &mut Vec<(Act, 
     }
 }
 
-struct Graph {
-    states: Vec<St>,
-    parent: Vec<Option<(u32, Act)>>,
-    edges: Vec<Vec<(Act, u32)>>,
+/// The outbox model as a system for the explorer. A step is fair when it has a
+/// strong-fairness class; faults have none and are never forced.
+struct Outbox<'a> {
+    d: &'a Design,
+    md: &'a Model,
 }
 
-impl Graph {
-    fn transitions(&self) -> usize {
-        self.edges.iter().map(Vec::len).sum()
+impl System for Outbox<'_> {
+    type State = St;
+    type Label = Act;
+
+    fn initial(&self) -> St {
+        let mut init = St::initial(self.md.n);
+        if self.md.db_errors {
+            init.dberr = 1;
+        }
+        init
     }
 
-    fn acts_to(&self, mut i: u32) -> Vec<Act> {
-        let mut out = Vec::new();
-        while let Some((p, a)) = self.parent[i as usize] {
-            out.push(a);
-            i = p;
-        }
-        out.reverse();
-        out
+    fn successors(&self, s: &St, out: &mut Vec<explore::Step<St, Act>>) {
+        let mut buf = Vec::new();
+        successors(self.d, self.md, s, &mut buf);
+        out.extend(buf.into_iter().map(|(a, t)| explore::Step {
+            label: a,
+            fair: a.class().is_some(),
+            next: t,
+        }));
     }
 
-    /// A way back from `s` to itself inside `comp` that takes every fairness class
-    /// the component takes inside, so that repeating it is a fair run.
-    fn cycle(&self, s: u32, comp: &HashSet<u32>) -> Vec<Act> {
-        let mut need = 0u16;
-        for &u in comp {
-            for (a, w) in &self.edges[u as usize] {
-                if let (true, Some(c)) = (comp.contains(w), a.class()) {
-                    need |= 1 << c;
-                }
-            }
-        }
-        let mut path: Vec<Act> = Vec::new();
-        let (mut cur, mut done) = (s, 0u16);
-        loop {
-            let missing = need & !done;
-            let hit = |a: &Act, w: u32| {
-                if missing != 0 {
-                    a.class().is_some_and(|c| missing & (1 << c) != 0)
-                } else {
-                    w == s
-                }
-            };
-            let mut prev: HashMap<u32, (u32, Act)> = HashMap::new();
-            let mut queue = std::collections::VecDeque::from([cur]);
-            let mut seen = HashSet::from([cur]);
-            let mut step: Option<(u32, Act, u32)> = None;
-            'bfs: while let Some(u) = queue.pop_front() {
-                for &(a, w) in &self.edges[u as usize] {
-                    if !comp.contains(&w) {
-                        continue;
-                    }
-                    if hit(&a, w) {
-                        step = Some((u, a, w));
-                        break 'bfs;
-                    }
-                    if seen.insert(w) {
-                        prev.insert(w, (u, a));
-                        queue.push_back(w);
-                    }
-                }
-            }
-            let Some((u, a, w)) = step else {
-                break;
-            };
-            let mut seg = vec![a];
-            let mut x = u;
-            while x != cur {
-                let (p, pa) = prev[&x];
-                seg.push(pa);
-                x = p;
-            }
-            seg.reverse();
-            for e in &seg {
-                if let Some(c) = e.class() {
-                    done |= 1 << c;
-                }
-            }
-            path.extend(seg);
-            cur = w;
-            if missing == 0 {
-                break;
-            }
-        }
-        path
+    fn class(&self, a: &Act) -> Option<u32> {
+        a.class().map(u32::from)
     }
+}
+
+type Graph = explore::Graph<St, Act>;
+
+fn acts(g: &Graph, steps: Vec<(u32, u32)>) -> Vec<Act> {
+    steps
+        .into_iter()
+        .map(|(l, _)| g.labels[l as usize])
+        .collect()
+}
+
+fn acts_to(g: &Graph, i: u32) -> Vec<Act> {
+    acts(g, g.path_to(i))
 }
 
 fn explore(d: &Design, md: &Model) -> Graph {
@@ -1422,205 +1383,9 @@ fn explore(d: &Design, md: &Model) -> Graph {
 /// Breadth-first exploration that stops at the first state where `stop` holds, and
 /// returns its index: the shortest run to it is then in `parent`.
 fn explore_until(d: &Design, md: &Model, stop: &dyn Fn(&St) -> bool) -> (Graph, Option<u32>) {
-    let mut init = St::initial(md.n);
-    if md.db_errors {
-        init.dberr = 1;
-    }
-    let mut index: HashMap<St, u32> = HashMap::new();
-    index.insert(init.clone(), 0);
-    let mut g = Graph {
-        states: vec![init],
-        parent: vec![None],
-        edges: Vec::new(),
-    };
-    let mut buf = Vec::new();
-    let mut i = 0;
-    while i < g.states.len() {
-        buf.clear();
-        successors(d, md, &g.states[i], &mut buf);
-        let mut out = Vec::with_capacity(buf.len());
-        for (a, t) in buf.drain(..) {
-            let j = match index.get(&t) {
-                Some(&j) => j,
-                None => {
-                    let j = g.states.len() as u32;
-                    let bad = stop(&t);
-                    index.insert(t.clone(), j);
-                    g.states.push(t);
-                    g.parent.push(Some((i as u32, a)));
-                    if bad {
-                        return (g, Some(j));
-                    }
-                    j
-                }
-            };
-            out.push((a, j));
-        }
-        g.edges.push(out);
-        i += 1;
-    }
-    (g, None)
-}
-
-/// Strongly connected components of the subgraph induced by `inside`.
-fn sccs(g: &Graph, inside: &[bool]) -> Vec<Vec<u32>> {
-    let n = g.states.len();
-    let mut index = vec![u32::MAX; n];
-    let mut low = vec![0u32; n];
-    let mut on = vec![false; n];
-    let mut stack: Vec<u32> = Vec::new();
-    let mut call: Vec<(u32, usize)> = Vec::new();
-    let mut out = Vec::new();
-    let mut next = 0u32;
-    for root in 0..n {
-        if !inside[root] || index[root] != u32::MAX {
-            continue;
-        }
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root as u32);
-        on[root] = true;
-        call.push((root as u32, 0));
-        while let Some(&(v, ei)) = call.last() {
-            let vu = v as usize;
-            if ei < g.edges[vu].len() {
-                call.last_mut().expect("non-empty").1 += 1;
-                let w = g.edges[vu][ei].1;
-                let wu = w as usize;
-                if !inside[wu] {
-                    continue;
-                }
-                if index[wu] == u32::MAX {
-                    index[wu] = next;
-                    low[wu] = next;
-                    next += 1;
-                    stack.push(w);
-                    on[wu] = true;
-                    call.push((w, 0));
-                } else if on[wu] {
-                    low[vu] = low[vu].min(index[wu]);
-                }
-            } else {
-                call.pop();
-                if let Some(&(u, _)) = call.last() {
-                    low[u as usize] = low[u as usize].min(low[vu]);
-                }
-                if low[vu] == index[vu] {
-                    let mut comp = Vec::new();
-                    loop {
-                        let w = stack.pop().expect("tarjan stack");
-                        on[w as usize] = false;
-                        comp.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    out.push(comp);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Bit set of the fairness classes enabled in each state.
-fn enabled(g: &Graph) -> Vec<u16> {
-    g.edges
-        .iter()
-        .map(|es| {
-            es.iter()
-                .filter_map(|(a, _)| a.class())
-                .fold(0u16, |m, c| m | (1 << c))
-        })
-        .collect()
-}
-
-enum Stuck {
-    /// A state where nothing fair can happen.
-    Dead(u32),
-    /// A strongly fair cycle, as a set of states.
-    Cycle(Vec<u32>),
-}
-
-/// A fair run that stays forever among `pending` states, if any: the one reached by
-/// the shortest run.
-fn fair_stuck(g: &Graph, en: &[u16], pending: &[bool]) -> Option<Stuck> {
-    let n = g.states.len();
-    let dead = (0..n).find(|&s| pending[s] && en[s] == 0).map(|s| s as u32);
-    let cycle = fair_cycle(g, en, pending);
-    match (dead, cycle) {
-        (Some(d), Some(c)) if c.iter().min().is_some_and(|&m| m < d) => Some(Stuck::Cycle(c)),
-        (Some(d), _) => Some(Stuck::Dead(d)),
-        (None, Some(c)) => Some(Stuck::Cycle(c)),
-        (None, None) => None,
-    }
-}
-
-/// The strongly fair cycles among `pending` states; the one whose first state is
-/// reached by the shortest run.
-fn fair_cycle(g: &Graph, en: &[u16], pending: &[bool]) -> Option<Vec<u32>> {
-    let n = g.states.len();
-    let mut best: Option<Vec<u32>> = None;
-    let mut work: Vec<Vec<u32>> = vec![(0..n as u32).filter(|&s| pending[s as usize]).collect()];
-    let mut inside = vec![false; n];
-    let mut comp_of = vec![u32::MAX; n];
-    while let Some(set) = work.pop() {
-        for &s in &set {
-            inside[s as usize] = true;
-        }
-        let comps = sccs(g, &inside);
-        for &s in &set {
-            inside[s as usize] = false;
-        }
-        for (k, comp) in comps.into_iter().enumerate() {
-            for &s in &comp {
-                comp_of[s as usize] = k as u32;
-            }
-            let k = k as u32;
-            let co = &comp_of;
-            let internal = |u: u32| {
-                g.edges[u as usize]
-                    .iter()
-                    .filter(move |(_, w)| co[*w as usize] == k)
-            };
-            let cyclic = comp.len() > 1 || internal(comp[0]).next().is_some();
-            if cyclic {
-                let (mut taken, mut on) = (0u16, 0u16);
-                for &u in &comp {
-                    on |= en[u as usize];
-                    for (a, _) in internal(u) {
-                        if let Some(c) = a.class() {
-                            taken |= 1 << c;
-                        }
-                    }
-                }
-                let bad = on & !taken;
-                if bad == 0 {
-                    let first = |c: &Vec<u32>| *c.iter().min().expect("non-empty");
-                    if best.as_ref().is_none_or(|b| first(&comp) < first(b)) {
-                        best = Some(comp.clone());
-                    }
-                    for &s in &comp {
-                        comp_of[s as usize] = u32::MAX;
-                    }
-                    continue;
-                }
-                let sub: Vec<u32> = comp
-                    .iter()
-                    .copied()
-                    .filter(|&u| en[u as usize] & bad == 0)
-                    .collect();
-                if !sub.is_empty() {
-                    work.push(sub);
-                }
-            }
-            for &s in &comp {
-                comp_of[s as usize] = u32::MAX;
-            }
-        }
-    }
-    best
+    let g = explore::explore_system(&Outbox { d, md }, usize::MAX, stop);
+    let bad = g.stopped_at_violation.then(|| g.states.len() as u32 - 1);
+    (g, bad)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1804,12 +1569,12 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
                 .iter()
                 .find(|&&p| violates(p, &g.states[i as usize], n))
                 .expect("the state that stopped the exploration");
-            let acts = g.acts_to(i);
+            let acts = acts_to(&g, i);
             let report = CheckReport {
                 design: d.code(),
                 size: d.size(),
                 states: g.states.len(),
-                transitions: g.transitions(),
+                transitions: g.transitions,
                 bound_reached: g.states.iter().any(|s| s.qlen as usize >= QL),
                 verdicts: vec![Verdict::fails(p, d, &acts, &[])],
             };
@@ -1818,15 +1583,13 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
     }
     let g = explore(d, &md);
     let mut verdicts = Vec::new();
-    let mut en: Option<Vec<u16>> = None;
     for &p in &cfg.props {
         let v = if safety(p) {
             match g.states.iter().position(|s| violates(p, s, n)) {
                 None => Verdict::holds(p),
-                Some(i) => Verdict::fails(p, d, &g.acts_to(i as u32), &[]),
+                Some(i) => Verdict::fails(p, d, &acts_to(&g, i as u32), &[]),
             }
         } else {
-            let en = en.get_or_insert_with(|| enabled(&g));
             let reads_business = d.scan.as_ref().is_some_and(|s| s.table == Table::Business);
             let pendings: Vec<Vec<bool>> = if p == Prop::RowsSettle && md.updates {
                 vec![
@@ -1867,13 +1630,32 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
                     .chain((0..n).map(|r| g.states.iter().map(|s| s.rec[r] == 1).collect()))
                     .collect()
             };
-            match pendings.iter().find_map(|pend| fair_stuck(&g, en, pend)) {
+            let stuck = pendings.iter().find_map(|pend| {
+                let nodes: Vec<u32> = (0..g.states.len() as u32)
+                    .filter(|&s| pend[s as usize])
+                    .collect();
+                fair_component_among(&g, &nodes)
+            });
+            match stuck {
                 None => Verdict::holds(p),
-                Some(Stuck::Dead(s)) => Verdict::fails(p, d, &g.acts_to(s), &[]),
-                Some(Stuck::Cycle(comp)) => {
-                    let s = *comp.iter().min().expect("non-empty");
+                Some(comp) => {
+                    // The component is sorted: its first state is reached first. Where
+                    // nothing fair can happen, the run stops there: no cycle to show.
+                    let s = comp[0];
                     let set: HashSet<u32> = comp.into_iter().collect();
-                    Verdict::fails(p, d, &g.acts_to(s), &g.cycle(s, &set))
+                    let dead = !g.edges[s as usize]
+                        .iter()
+                        .any(|&(l, _)| g.class[l as usize].is_some());
+                    if dead {
+                        Verdict::fails(p, d, &acts_to(&g, s), &[])
+                    } else {
+                        Verdict::fails(
+                            p,
+                            d,
+                            &acts_to(&g, s),
+                            &acts(&g, covering_cycle(&g, s, &set)),
+                        )
+                    }
                 }
             }
         };
@@ -1887,7 +1669,7 @@ fn check_with_pattern(d: &Design, cfg: &Config, stop: bool) -> (CheckReport, Opt
         design: d.code(),
         size: d.size(),
         states: g.states.len(),
-        transitions: g.transitions(),
+        transitions: g.transitions,
         bound_reached: g.states.iter().any(|s| s.qlen as usize >= QL),
         verdicts,
     };
