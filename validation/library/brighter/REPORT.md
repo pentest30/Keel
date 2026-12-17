@@ -421,6 +421,12 @@ The withdrawn runs that decide the verdict are all complete (the largest, withou
 `commit_errors_propagate` and `batch_process_isolated`, is 64,230 states). The worst case of the two
 variants reaches its budget; it is shown for information and decides nothing.
 
+After the branch's final review, a collision records which operation's row took the id, and a
+dispatch whose row was dropped reads by id and sends that operation's message (as `GetAsync`
+does, `PostgreSqlQueries.cs:26`: no filter on the dispatched state). The verdicts and every
+premise above are unchanged; the runs without `message_ids_unique` grow (the worst case of the
+rewritten model is now 356,108 states), and no deciding run is larger than the one above.
+
 ### Limits of the re-run
 
 - The dispatch is the handler's last step, before it answers, as the bench calls

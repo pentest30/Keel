@@ -338,7 +338,9 @@ States, every hypothesis asserted / every hypothesis withdrawn (information) / a
 
 Every run is complete; the largest with pairs, without `commit_errors_propagate` and
 `batch_process_isolated`, is 8,222 states. A citation changes the support of a premise, not the
-graph, so the rewrite leaves the counts as they were.
+graph, so the rewrite leaves the counts as they were. After the branch's final review, a
+collision records which operation's row took the id, so the runs without `message_ids_unique`
+grow (the worst case is now 72,488 states); the verdicts and every premise are unchanged.
 
 ### Limits of the re-run
 
