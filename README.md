@@ -872,6 +872,14 @@ relay's results do not depend on the aggregate count.
   Each loses work only through a failure the model already has: a rollback for the
   commit and the consumer, a broker outage for the relays. With that failure turned off,
   it behaves like the primitive it weakens, and the report says so.
+- **A relay that skips aged rows** (`skips_aged`), also never synthesized: its read leaves
+  out rows older than an age (a `MaxAge`). Aging needs no failure: time is not modeled, so
+  a pending row may age out at any moment, and eventually does if it stays pending. The
+  aged row stays in the outbox (INV-03 holds) and is never sent (LIV-01 fails); an
+  archiver that deletes it is `outbox_cleanup` with `require_sent: false`. A record that
+  stops or stalls the relay's batch ages out too, which ends the stop (once per run). The
+  loss is the documented behavior `relay_skips_aged`: excepted on a property, Keel checks
+  it without aging, and a stopped batch's counterexample names the age-out in `until`.
 
 Catalog entries carry a pattern name only as a label; the verifier never reads it.
 
@@ -1074,13 +1082,14 @@ behavior, as if the code did not have it; the behavior stays for every other pro
 | `relay_unconfirmed` | an outbox relay with `unconfirmed` counts a dropped message as sent |
 | `expiry_before_done` | an expiry worker without its condition deletes a record not yet sent, projected or published |
 | `consumer_acks_failures` | the consumer acknowledges a delivery whose handler failed |
+| `relay_skips_aged` | an outbox relay with `skips_aged` leaves a row older than an age out of its read, and never sends it |
 
 The verdict lists the exceptions applied to each property (`exceptions`, and
 `exception.<behavior>` in `depends_on`); one without a source is a premise without a
 source, so the property is at best `CONDITIONAL`. An exception for a behavior the design
 does not have is not applied.
 
-Only a behavior that loses work can be excepted: the four above. Validation refuses any
+Only a behavior that loses work can be excepted: the five above. Validation refuses any
 other name, a hypothesis, a component, a retry or a redelivery: setting aside a recovery
 mechanism would hide the traces it leaves undone, which is changing the system, not
 accepting a documented loss.

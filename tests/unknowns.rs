@@ -57,6 +57,7 @@ fn job_runner(dedup: Dedup) -> Protocol {
             positional: false,
             unconfirmed: false,
             gives_up: false,
+            skips_aged: false,
         }],
         dedup,
         acks_failures: false,

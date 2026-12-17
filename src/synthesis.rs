@@ -64,6 +64,7 @@ fn worker_kinds() -> Vec<(Input, Vec<Worker>)> {
                     positional,
                     unconfirmed: false,
                     gives_up: false,
+                    skips_aged: false,
                 })
                 .collect(),
         ),
@@ -189,17 +190,19 @@ pub fn step_code(s: &Step) -> String {
 }
 
 /// Short code of a worker; `#` marks an ordered (head-of-line) variant. The weaker relays,
-/// never synthesized, add `!u` (unconfirmed) and `!g` (gives up).
+/// never synthesized, add `!u` (unconfirmed), `!g` (gives up) and `!a` (skips aged rows).
 pub fn worker_code(w: &Worker) -> String {
     let weaker = match *w {
         Worker::OutboxRelay {
             unconfirmed,
             gives_up,
+            skips_aged,
             ..
         } => format!(
-            "{}{}",
+            "{}{}{}",
             if unconfirmed { "!u" } else { "" },
-            if gives_up { "!g" } else { "" }
+            if gives_up { "!g" } else { "" },
+            if skips_aged { "!a" } else { "" }
         ),
         _ => String::new(),
     };
@@ -878,14 +881,16 @@ fn worker_le(a: &Worker, b: &Worker) -> bool {
             Worker::OutboxRelay {
                 unconfirmed: u1,
                 gives_up: g1,
+                skips_aged: s1,
                 ..
             },
             Worker::OutboxRelay {
                 unconfirmed: u2,
                 gives_up: g2,
+                skips_aged: s2,
                 ..
             },
-        ) => u1 == u2 && g1 == g2 && relay_rank(a) <= relay_rank(b),
+        ) => u1 == u2 && g1 == g2 && s1 == s2 && relay_rank(a) <= relay_rank(b),
         (Worker::HistoryRelay { .. }, Worker::HistoryRelay { .. }) => {
             relay_rank(a) <= relay_rank(b)
         }

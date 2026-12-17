@@ -39,14 +39,18 @@ pub enum Behavior {
     ExpiryBeforeDone,
     /// The consumer acknowledges a delivery whose handler failed, so the effect is lost.
     ConsumerAcksFailures,
+    /// An outbox relay with `skips_aged` leaves out of its read a row older than an age,
+    /// which is then never sent.
+    RelaySkipsAged,
 }
 
 impl Behavior {
-    pub const ALL: [Behavior; 4] = [
+    pub const ALL: [Behavior; 5] = [
         Behavior::RelayGivesUp,
         Behavior::RelayUnconfirmed,
         Behavior::ExpiryBeforeDone,
         Behavior::ConsumerAcksFailures,
+        Behavior::RelaySkipsAged,
     ];
 
     pub fn key(self) -> &'static str {
@@ -55,6 +59,7 @@ impl Behavior {
             Behavior::RelayUnconfirmed => "relay_unconfirmed",
             Behavior::ExpiryBeforeDone => "expiry_before_done",
             Behavior::ConsumerAcksFailures => "consumer_acks_failures",
+            Behavior::RelaySkipsAged => "relay_skips_aged",
         }
     }
 
@@ -72,6 +77,9 @@ impl Behavior {
             }
             Behavior::ConsumerAcksFailures => {
                 "the consumer acknowledges a delivery whose handler failed, so the effect is never applied"
+            }
+            Behavior::RelaySkipsAged => {
+                "the outbox relay leaves out of its read a row older than an age, and never sends it"
             }
         }
     }
@@ -109,6 +117,15 @@ impl Behavior {
             // The consumer may acknowledge failures without the hypothesis that it does
             // not, so the behavior exists wherever there is a consumer.
             Behavior::ConsumerAcksFailures => Component::Consumer.in_design(d),
+            Behavior::RelaySkipsAged => has(&|w| {
+                matches!(
+                    w,
+                    Worker::OutboxRelay {
+                        skips_aged: true,
+                        ..
+                    }
+                )
+            }),
         }
     }
 }

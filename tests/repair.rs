@@ -40,6 +40,7 @@ const RELAY: Worker = Worker::OutboxRelay {
     positional: false,
     unconfirmed: false,
     gives_up: false,
+    skips_aged: false,
 };
 
 /// Scheduled jobs: the job row is committed in the database, a worker runs an external

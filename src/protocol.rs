@@ -114,6 +114,8 @@ pub enum Worker {
     /// `unconfirmed` marks a row sent without waiting for the broker's confirmation, so a
     /// message the broker drops counts as sent; `gives_up` stops retrying a row once its
     /// retries fail and marks it failed, so it is never sent again.
+    /// `skips_aged`: the relay's read leaves out rows older than an age (a `MaxAge`): a row
+    /// that ages out stays in the outbox and is never sent. Never synthesized either.
     OutboxRelay {
         #[serde(default)]
         ordered: bool,
@@ -123,6 +125,8 @@ pub enum Worker {
         unconfirmed: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         gives_up: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skips_aged: bool,
     },
     /// EXPIRE outbox records; `require_sent` = only after a confirmed send.
     OutboxCleanup { require_sent: bool },
@@ -211,11 +215,13 @@ impl Worker {
                 positional,
                 unconfirmed,
                 gives_up,
+                skips_aged,
             } => format!(
-                "RELAY(outbox{}{}{})",
+                "RELAY(outbox{}{}{}{})",
                 relay_mode(ordered, positional),
                 if unconfirmed { ", unconfirmed" } else { "" },
-                if gives_up { ", gives up" } else { "" }
+                if gives_up { ", gives up" } else { "" },
+                if skips_aged { ", skips aged rows" } else { "" }
             ),
             Worker::OutboxCleanup { require_sent } => {
                 format!(

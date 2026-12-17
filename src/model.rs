@@ -40,8 +40,9 @@ pub enum Row {
     Absent,
     Pending,
     Sent,
-    /// A relay that gives up marked the row failed: the row still holds the event, but
-    /// nothing sends it again.
+    /// A relay that gives up marked the row failed, or the row aged out of the read of a
+    /// relay that skips aged rows: the row still holds the event, but nothing sends it
+    /// again.
     Failed,
 }
 
@@ -170,6 +171,12 @@ pub struct State {
     /// bit per `Component::ALL` index). The records the pass reaches after it are
     /// `Durable::behind`; the others still advance.
     pub stalled: u16,
+    /// Components whose read-failing record (the one in `blocked`) aged out of a relay's
+    /// read (`skips_aged`): the stop ended, and no other record stops the pass in this run.
+    pub block_aged: u16,
+    /// Components whose processing-failing record (the one in `stalled`) aged out of a
+    /// relay's read: the stall ended, and no other record stalls the pass in this run.
+    pub stall_aged: u16,
 }
 
 fn bit(c: Component) -> u16 {
@@ -185,6 +192,8 @@ impl State {
             crashes: 0,
             blocked: 0,
             stalled: 0,
+            block_aged: 0,
+            stall_aged: 0,
         }
     }
 
@@ -247,6 +256,16 @@ impl State {
     /// Whether a record that fails at every processing has entered the batch of `c`.
     pub fn is_stalled(&self, c: Component) -> bool {
         self.stalled & bit(c) != 0
+    }
+
+    /// Whether the record that stopped the pass of `c` aged out of its read.
+    pub fn block_aged_out(&self, c: Component) -> bool {
+        self.block_aged & bit(c) != 0
+    }
+
+    /// Whether the record that stalled the batch of `c` aged out of its read.
+    pub fn stall_aged_out(&self, c: Component) -> bool {
+        self.stall_aged & bit(c) != 0
     }
 
     /// Whether the pass of `c` reaches operation `e`'s record after the failing one.
@@ -352,6 +371,18 @@ impl State {
         }
         for c in Component::ALL.into_iter().filter(|&c| self.is_stalled(c)) {
             s.push_str(&format!("  {}:BATCH-ITEM-FAILING", c.key()));
+        }
+        for c in Component::ALL
+            .into_iter()
+            .filter(|&c| self.block_aged_out(c))
+        {
+            s.push_str(&format!("  {}:BATCH-STOP-AGED-OUT", c.key()));
+        }
+        for c in Component::ALL
+            .into_iter()
+            .filter(|&c| self.stall_aged_out(c))
+        {
+            s.push_str(&format!("  {}:BATCH-ITEM-AGED-OUT", c.key()));
         }
         s
     }
@@ -544,7 +575,7 @@ pub fn successors_of(
     // stops at it each time, so no record of the batch advances again.
     if !p.assumes(H::BatchReadIsolated) {
         for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
-            if s.is_blocked(c) {
+            if s.is_blocked(c) || s.block_aged_out(c) {
                 continue;
             }
             let mut t = s.clone();
@@ -566,6 +597,9 @@ pub fn successors_of(
     // after it, including one committed after the failing record entered.
     if !p.assumes(H::BatchProcessIsolated) {
         for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
+            if s.stall_aged_out(c) {
+                continue;
+            }
             if !s.is_stalled(c) {
                 let mut t = s.clone();
                 t.stalled |= bit(c);
@@ -596,6 +630,18 @@ pub fn successors_of(
                 });
             }
         }
+    }
+    if proto.has_worker(|w| {
+        matches!(
+            w,
+            Worker::OutboxRelay {
+                skips_aged: true,
+                ..
+            }
+        )
+    }) && !p.excepts(Behavior::RelaySkipsAged)
+    {
+        aging(s, &on, &mut out);
     }
     for w in &proto.workers {
         let c = Component::of(w);
@@ -643,6 +689,62 @@ pub fn successors_of(
         mark_stale_deliveries(p, proto.dedup, s, &mut t.next);
     }
     out
+}
+
+/// A relay with `skips_aged` leaves out of its read the rows older than an age. Keel does
+/// not model time, so any pending row may reach its age at any moment (a relay slower than
+/// the age, an age at or below the relay's minimum message age), including while the relay
+/// is stopped, stalled or held at head-of-line. Aging is fair: a row that stays pending
+/// eventually ages. An aged row stays in the outbox, marked so the relay never reads it
+/// again (`Row::Failed`, as for a row the relay gave up on).
+///
+/// The record that stopped or stalled the relay's batch ages too, and then the stop or the
+/// stall ends. That record is not one of the operations, so the model records only that it
+/// aged out, and no other record stops (or stalls) the relay's pass in the same run: one
+/// failing record of each kind per component per run. Without that bound, a record could
+/// stop the pass again after each age-out, a cycle in which nothing is ever published and
+/// the age-out never really ends the stop.
+fn aging(s: &State, on: &impl Fn(usize) -> bool, out: &mut Vec<Transition>) {
+    for e in (0..s.durable.len()).filter(|&e| on(e) && s.durable[e].outbox == Row::Pending) {
+        let mut t = s.clone();
+        t.durable[e].outbox = Row::Failed;
+        out.push(Transition {
+            label: format!(
+                "{}: its outbox row ages out: the relay leaves it out of its read (row kept, never sent)",
+                op_name(e)
+            ),
+            fair: true,
+            next: t,
+        });
+    }
+    let c = Component::OutboxRelay;
+    let label = format!(
+        "BATCH: the failing record in the {}'s batch ages out; the pass reads past it",
+        c.label()
+    );
+    if s.is_blocked(c) {
+        let mut t = s.clone();
+        t.blocked &= !bit(c);
+        t.block_aged |= bit(c);
+        out.push(Transition {
+            label: label.clone(),
+            fair: true,
+            next: t,
+        });
+    }
+    if s.is_stalled(c) {
+        let mut t = s.clone();
+        t.stalled &= !bit(c);
+        t.stall_aged |= bit(c);
+        for d in &mut t.durable {
+            d.behind &= !bit(c);
+        }
+        out.push(Transition {
+            label,
+            fair: true,
+            next: t,
+        });
+    }
 }
 
 /// Whether component `c` has work to do on operation `e`'s record: one of its steps is

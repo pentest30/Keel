@@ -180,6 +180,7 @@ Code to design (check the exact fields in `keel_schema`):
 | ... and calls a partner's API itself, with no broker | the same worker: the partner is the consumer, its response both confirms the send and acknowledges the effect, and the job's next pass is the redelivery |
 | ... and marks a row sent without waiting for the broker's confirmation | ... and `unconfirmed: true` |
 | ... and stops retrying a row after a few failures, marking it failed | ... and `gives_up: true` |
+| ... and its query leaves out rows older than an age (a `MaxAge`, a `WHERE created > now() - ...`) | ... and `skips_aged: true`; if the age is documented as long enough not to matter, except `relay_skips_aged` on LIV-01 with that source |
 | A job deletes outbox rows | worker `outbox_cleanup`, `require_sent: true` only if it deletes sent rows only |
 | A failure inside the transaction is caught and the handler returns normally, so the transaction commits what was written before it | `db_commit` with `swallows_errors: true` |
 | The consumer records the event's id, or finds its earlier record by a business key every copy carries, and applies the effect in the same transaction (a unique index on the key counts) | `dedup: "atomic"`; name the key in the note |
@@ -190,7 +191,9 @@ Code to design (check the exact fields in `keel_schema`):
 than the primitive it imitates. Keel never proposes them; each loses work through a
 failure the problem already models (a broker outage for the relay, a rollback for the
 commit and the consumer), and the report's assumptions say how. Cite the lines that show
-the weakness, such as the catch-all or the missing confirmation.
+the weakness, such as the catch-all or the missing confirmation. `skips_aged` is never
+proposed either, but it needs no failure: a pending row may age out at any moment, so it
+loses work by itself (`relay_skips_aged`), and the age-out also ends a stopped batch.
 
 **Several consumers.** A design has one `dedup`. When the flow's events reach several
 consumers, model the weakest deduplication among those whose effect matters, and say in
