@@ -438,7 +438,7 @@ impl Hypothesis {
                 "a retry that arrives after the deduplication window is appended again"
             }
             H::MessageIdsUnique => {
-                "an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row; a copy may get the id of another operation's dedup record: it is taken for a duplicate and acknowledged without its effect"
+                "an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row, and a dispatch that reads its row by id gets the other operation's row and sends its message (again, if it was sent); a copy may get the id of another operation's dedup record: it is taken for a duplicate and acknowledged without its effect"
             }
             H::RelayMarksOnlySentRows => {
                 "when the relay marks a row sent, it may mark another pending row sent too without sending it"
@@ -562,9 +562,11 @@ impl Hypothesis {
             H::StableOperationIds => &[Inv04, Inv08, Inv10, Inv11, Inv13],
             H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13],
             H::AppendDedupUnbounded => &[Inv04, Inv10, Inv11, Inv12],
-            // A dropped row leaves nothing to publish from (INV-03, LIV-01); a copy taken
-            // for a duplicate never has its effect (LIV-03).
-            H::MessageIdsUnique => &[Inv03, Liv01, Liv03],
+            // A dropped row leaves nothing to publish from (INV-03, LIV-01) and its copy
+            // never comes while the other operation's does (LIV-04); a dispatch that reads
+            // its row by id then sends the other operation's message again (INV-04); a copy
+            // taken for a duplicate never has its effect (LIV-03).
+            H::MessageIdsUnique => &[Inv03, Inv04, Liv01, Liv03, Liv04],
             H::BrokerKeepsAccepted => &[Inv04, Inv10, Inv14, Liv03, Liv04],
             H::ReleaseExactlyOnce => &[Inv04, Inv10, Liv04],
             H::RelayMarksOnlySentRows => &[Inv03, Inv09, Liv01, Liv03, Liv04],

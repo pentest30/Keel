@@ -9,7 +9,7 @@
 //!   (LIV-03).
 //! - With one operation there is nothing to collide with: the hypothesis does not apply.
 
-use keel::ablation::ablate;
+use keel::ablation::{Need, ablate};
 use keel::catalog::{self, db_first_problem};
 use keel::explore::explore;
 use keel::hypotheses::Hypothesis;
@@ -92,7 +92,16 @@ fn the_hypothesis_is_named_and_modeled() {
     assert!(Hypothesis::ALL.contains(&H));
     assert_eq!(Hypothesis::ALL.len(), 34);
     assert!(H.modeled());
-    assert_eq!(H.affects(), &[PropId::Inv03, PropId::Liv01, PropId::Liv03]);
+    assert_eq!(
+        H.affects(),
+        &[
+            PropId::Inv03,
+            PropId::Inv04,
+            PropId::Liv01,
+            PropId::Liv03,
+            PropId::Liv04
+        ]
+    );
     let back: Hypothesis = serde_json::from_value(serde_json::to_value(H).unwrap()).unwrap();
     assert_eq!(back, H);
     // Two operations and an outbox commit, or an atomic dedup consumer.
@@ -288,4 +297,149 @@ fn a_collision_crosses_aggregates() {
     let mut q = both_fit();
     q.domain.keys = vec![0, 1];
     assert_eq!(verify(&q, &proto("outbox")).verdict, Verdict::Verified);
+}
+
+/// The properties the ablation finds `message_ids_unique` needed for.
+fn needed_for(p: &Problem, d: &Protocol) -> Vec<PropId> {
+    let a = ablate(p, d, false);
+    assert!(a.hypotheses.contains(&H), "{:?}", a.not_applicable);
+    a.rows
+        .iter()
+        .filter(|r| {
+            r.cells
+                .iter()
+                .any(|c| c.hypothesis == H && c.need == Need::Needed)
+        })
+        .map(|r| r.property)
+        .collect()
+}
+
+/// `affects` lists every property whose verdict can depend on the hypothesis: each one the
+/// ablation finds it needed for. An ordered relay with an atomic dedup consumer: op1's
+/// commit writes no row because op2's id is there, op2 is published and consumed, and op1's
+/// copy never comes (LIV-04).
+#[test]
+fn every_property_it_is_needed_for_is_one_it_affects() {
+    let mut p = db_first_problem();
+    p.requirements.per_key_order = true;
+    p.requirements.per_key_convergence = true;
+    p.domain.quantities = vec![10, 10];
+    let needed = needed_for(&p, &proto("outbox-ordered"));
+    assert!(needed.contains(&PropId::Liv04), "{needed:?}");
+    for id in &needed {
+        assert!(H.affects().contains(id), "{} {:?}", id.code(), H.affects());
+    }
+    // The same with a dispatch after the commit, ordered or not.
+    for (q, id) in [(&p, "outbox-ordered"), (&both_fit(), "outbox")] {
+        let mut d = proto(id);
+        d.steps.push(keel::protocol::Step::Dispatch);
+        for x in needed_for(q, &d) {
+            assert!(
+                H.affects().contains(&x),
+                "{id}: {} {:?}",
+                x.code(),
+                H.affects()
+            );
+        }
+    }
+}
+
+/// What a dispatch whose own row was dropped by a collision sends, when it reads its row by
+/// id and gets the other operation's (Brighter's `ClearOutboxAsync`, which reads by id
+/// whatever the row's state).
+fn sends_the_others_again(label: &str) -> bool {
+    label.contains("DISPATCH reads its row by id and gets op")
+        && label.contains("already sent")
+        && label.contains("again")
+}
+
+/// Every hypothesis asserted but the one ablated, a commit with an outbox row then a
+/// dispatch, no relay, no dedup; no crash, no client retry and no lost ACK, so nothing else
+/// sends or applies a copy twice. Without `message_ids_unique`, op2's row is dropped because op1's id is
+/// there, and op2's dispatch reads op1's row by id and sends op1's message again: the
+/// consumer applies it twice (INV-04).
+#[test]
+fn a_dispatch_without_its_row_sends_the_colliding_row() {
+    let mut p = both_fit();
+    p.failures.client_retries = false;
+    p.failures.lost_acks = false;
+    p.failures.max_crashes = 0;
+    let mut d = proto("outbox-no-dedup");
+    d.workers.clear();
+    d.steps.push(keel::protocol::Step::Dispatch);
+    d.id = "outbox-dispatch-no-relay".into();
+    assert_eq!(d.dedup, Dedup::None);
+    assert!(d.validate().is_ok(), "{:?}", d.validate());
+    let base = verify(&p, &d);
+    let inv04 = prop(&base, PropId::Inv04);
+    assert_eq!(inv04.verdict, Verdict::Verified, "{:#?}", actions(inv04));
+
+    let a = ablate(&p, &d, false);
+    let row = a.rows.iter().find(|r| r.property == PropId::Inv04).unwrap();
+    let cell = row.cells.iter().find(|c| c.hypothesis == H).unwrap();
+    assert_eq!(cell.need, Need::Needed, "{:?}", cell.verdict);
+    let trace: Vec<String> = match &cell.counterexample {
+        Some(Counterexample::Safety { trace, .. }) => {
+            trace.iter().map(|s| s.action.clone()).collect()
+        }
+        other => panic!("{other:?}"),
+    };
+    assert!(trace.iter().any(|a| is_producer(a)), "{trace:#?}");
+    assert!(
+        trace.iter().any(|a| sends_the_others_again(a)),
+        "{trace:#?}"
+    );
+    for id in needed_for(&p, &d) {
+        assert!(H.affects().contains(&id), "{} {:?}", id.code(), H.affects());
+    }
+
+    // With the hypothesis, no dispatch ever gets another operation's row.
+    let g = explore(&p, &d, p.limits.max_states);
+    assert!(
+        g.labels
+            .iter()
+            .all(|l| !l.contains("reads its row by id and gets"))
+    );
+
+    // On the whole graph, every failure on: a dispatch, or a crash after its send, that
+    // gets the other operation's row publishes that operation's message, never its own,
+    // and only after a collision left its own row absent.
+    let q = without_it(both_fit());
+    let g = explore(&q, &d, q.limits.max_states);
+    assert!(g.complete);
+    let mut kinds = std::collections::BTreeSet::new();
+    for (a, es) in g.states.iter().zip(&g.edges) {
+        for &(l, t) in es {
+            let label = g.labels[l as usize].as_str();
+            let gets = label.contains("reads its row by id and gets");
+            let crash = label.contains("'s DISPATCH sent op");
+            if !gets && !crash {
+                continue;
+            }
+            assert!(!g.fair[l as usize], "{label}");
+            let (e, f) = if label.contains("op1's row") {
+                (1, 0)
+            } else {
+                (0, 1)
+            };
+            let b = &g.states[t as usize];
+            assert_eq!(a.durable[e].outbox, Row::Absent, "{label}");
+            assert_eq!(b.durable[e].published, a.durable[e].published, "{label}");
+            assert_eq!(
+                b.durable[f].published,
+                (a.durable[f].published + 1).min(keel::model::SATURATION),
+                "{label}"
+            );
+            kinds.insert(if crash {
+                "crash"
+            } else if label.contains("already sent") {
+                "again"
+            } else if label.contains("ACK lost") {
+                "ack lost"
+            } else {
+                "ack"
+            });
+        }
+    }
+    assert_eq!(kinds.len(), 4, "{kinds:?}");
 }

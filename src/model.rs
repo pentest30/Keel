@@ -118,6 +118,10 @@ pub struct Durable {
     /// fails at every processing (one bit per `Component::ALL` index): it does not advance
     /// there.
     pub behind: u16,
+    /// Without `message_ids_unique`: the operation whose outbox row has this operation's id,
+    /// plus one (0: none). This operation's commit wrote no row because that row was there,
+    /// so a read of its row by id gets the other operation's row.
+    pub collided: u8,
 }
 
 impl Durable {
@@ -561,11 +565,11 @@ pub fn successors_of(
         // the client has no answer. The crash is the same application crash as above.
         for e in (0..s.durable.len()).filter(|&e| on(e)) {
             let v = s.volatile[e];
+            if v.status != HandlerStatus::Running || proto.steps[v.pc as usize] != Step::Dispatch {
+                continue;
+            }
             let row = s.durable[e].outbox;
-            if v.status == HandlerStatus::Running
-                && proto.steps[v.pc as usize] == Step::Dispatch
-                && row.dispatchable()
-            {
+            if row.dispatchable() {
                 let mut sent = t.clone();
                 sent.durable[e].publish();
                 out.push(Transition {
@@ -577,6 +581,24 @@ pub fn successors_of(
                     fair: false,
                     next: sent,
                 });
+            } else if let Some(f) = s.durable[e].collided.checked_sub(1).map(usize::from) {
+                // Its row was dropped by a collision: the read by id got the other
+                // operation's row, and that message is out (again, if it was sent).
+                let other = s.durable[f].outbox;
+                if other.dispatchable() || other == Row::Sent {
+                    let mut sent = t.clone();
+                    sent.durable[f].publish();
+                    out.push(Transition {
+                        label: format!(
+                            "CRASH after {}'s DISPATCH sent {}'s row (same id), before marking (that row stays {})",
+                            op_name(e),
+                            op_name(f),
+                            if other == Row::Sent { "sent" } else { stays(other) }
+                        ),
+                        fair: false,
+                        next: sent,
+                    });
+                }
             }
         }
         out.push(Transition {
@@ -731,7 +753,7 @@ fn aging(s: &State, on: &impl Fn(usize) -> bool, out: &mut Vec<Transition>) {
         t.durable[e].outbox = Row::Aged;
         out.push(Transition {
             label: format!(
-                "{}: its outbox row ages out: the relay leaves it out of its read (row kept, never sent)",
+                "{}: its outbox row ages out: the relay leaves it out of its read (row kept, the relay never sends it)",
                 op_name(e)
             ),
             fair: true,
@@ -924,7 +946,10 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 } else {
                     let writes: [Write; 3] = [
                         (effect, "D", |d| d.db_effect = true),
-                        (outbox, "outbox row", |d| d.outbox = Row::Pending),
+                        (outbox, "outbox row", |d| {
+                            d.outbox = Row::Pending;
+                            d.collided = 0;
+                        }),
                         (history, "change history", |d| d.history = true),
                     ];
                     let writes: Vec<_> = writes.iter().filter(|w| w.0).collect();
@@ -963,7 +988,8 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                             if s.durable[f].outbox == Row::Absent {
                                 continue;
                             }
-                            let (t, done, _) = commit(all & !(1 << i));
+                            let (mut t, done, _) = commit(all & !(1 << i));
+                            t.durable[e].collided = f as u8 + 1;
                             emit(
                                 format!(
                                     "{replay}DB_COMMIT commits [{done}]; its outbox row has {}'s id: the insert does nothing, no row",
@@ -1248,6 +1274,54 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                         false,
                         t,
                     );
+                }
+                // Without `message_ids_unique`, the commit wrote no row because another
+                // operation's row has this operation's id. The dispatch reads its row by id
+                // and gets that one, whatever its state (Brighter's `GetAsync` does not
+                // filter on it), and sends that operation's message: again, if it was sent.
+                // A broker outage leaves the state as the skip above does.
+                if let Some(f) = d.collided.checked_sub(1).map(usize::from) {
+                    let row = s.durable[f].outbox;
+                    let other = op_name(f);
+                    let gets =
+                        format!("DISPATCH reads its row by id and gets {other}'s row (same id)");
+                    if row.dispatchable() {
+                        let mut t = s.clone();
+                        t.durable[f].publish();
+                        t.durable[f].outbox = Row::Sent;
+                        advance(&mut t, e, len);
+                        emit(
+                            format!(
+                                "{gets}: {other}'s message -> broker, ACK received, that row marked sent [P of {other}]"
+                            ),
+                            false,
+                            t,
+                        );
+                        if p.failures.lost_acks {
+                            let mut t = s.clone();
+                            t.durable[f].publish();
+                            advance(&mut t, e, len);
+                            emit(
+                                format!(
+                                    "{gets}: {other}'s message -> broker, ACK lost (that row stays {}) [P of {other}]",
+                                    stays(row)
+                                ),
+                                false,
+                                t,
+                            );
+                        }
+                    } else if row == Row::Sent {
+                        let mut t = s.clone();
+                        t.durable[f].publish();
+                        advance(&mut t, e, len);
+                        emit(
+                            format!(
+                                "{gets}, already sent: {other}'s message -> broker again [P of {other}]"
+                            ),
+                            false,
+                            t,
+                        );
+                    }
                 }
             }
         }

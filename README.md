@@ -454,6 +454,12 @@ operation id with its effect, atomically (conditional on that capability). For a
 dual write, the closest repairs keep the direct publish and add a recovery path (outbox and
 relay, CDC, or staging) rather than removing it: the migration path teams actually take.
 
+A current design's `dispatch` step and its relay's `skips_aged` flag, which synthesis never
+proposes, are carried over: each candidate with an outbox commit is also checked with the
+dispatch right after that commit, and each with an outbox relay with the flag, beside the
+candidate without them. Keeping them costs nothing, so a repair whose defect lies elsewhere
+leaves them alone, and removing either is one scored change.
+
 Limits: the search is the synthesis space (request paths of up to `max_steps`, extended to
 the current design's length up to 4 steps); all changes weigh the same, so a change of
 authority counts as much as a flag; costs come from `keel simulate`, not from repair.
@@ -844,7 +850,8 @@ relay's results do not depend on the aggregate count.
     the client without an answer, so a retry replays the commit; a stopped batch of the
     relay does not stop it; the relay may send the row the dispatch is sending, and the
     message goes out twice. Verified but never synthesized: it trades latency, it fixes
-    nothing. Repair may remove it, never adds it.
+    nothing. Repair keeps the current design's dispatch in its candidates (right after their
+    outbox commit) and may remove it as one change; it never adds one to a design without it.
 - **Background workers:**
   - `RELAY`
   - `PROJECT`
@@ -990,7 +997,7 @@ takes the worst case, in one of two ways:
 | `append_dedup_unbounded` | yes | a late retry is appended again (as `failures.append_dedup_window`) |
 | `relay_marks_only_sent_rows` | yes | marking a row sent can mark another pending row, never sent |
 | `relay_loses_only_in_outage` | yes | a relay that gives up or skips confirmation loses rows without an outage |
-| `message_ids_unique` | yes | with two operations or more, an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row (INV-03, LIV-01); a copy may get the id of another operation's dedup record: it is acknowledged as a duplicate without its effect (LIV-03) |
+| `message_ids_unique` | yes | with two operations or more, an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row, so its event is never published (INV-03, LIV-01) while the other operation's is (LIV-04), and a `dispatch` that reads its row by id gets the other operation's row and sends its message, again if it was sent (INV-04); a copy may get the id of another operation's dedup record: it is acknowledged as a duplicate without its effect (LIV-03) |
 | `consumer_dedup_kept` | yes | dedup records can expire (as `failures.dedup_expiry`) |
 | `consumer_redelivers_failures` | yes | a consumer can acknowledge a failed delivery (as `acks_failures`) |
 | `batch_read_isolated` | yes | in a component the design declares `batched`, one record that cannot be read, at every pass, stops the pass: no record of the batch advances |
@@ -1011,6 +1018,12 @@ first says the read of the batch survives a record it cannot read, the second th
 item whose processing fails does not stop the items after it. They replace
 `batch_items_isolated`, which named the whole pass; a problem that still uses that name
 is refused with a message naming the two.
+
+`message_ids_unique` is new too. An existing problem file that lists `assumes` explicitly
+does not name it, so it now gets the collision traces and loses the per-aggregate grouping
+of the exploration unless it adds the hypothesis: a VERIFIED model with two operations or
+more and an outbox commit can become CONDITIONAL on it, which is the correct reading until
+a source says how ids are kept distinct.
 
 `keel_schema` part `problem` gives each hypothesis's statement and the properties it
 affects. The reference scenarios assert every hypothesis, which keeps their verdicts;

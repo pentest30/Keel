@@ -24,8 +24,7 @@ use keel::synthesis::{enumerate, worker_code};
 use keel::verify::{CandidateReport, Counterexample, PropId, PropertyResult, Verdict, verify};
 use serde_json::json;
 
-const AGED_ROW: &str =
-    "its outbox row ages out: the relay leaves it out of its read (row kept, never sent)";
+const AGED_ROW: &str = "its outbox row ages out: the relay leaves it out of its read (row kept, the relay never sends it)";
 const AGED_STOP: &str =
     "BATCH: the failing record in the outbox relay's batch ages out; the pass reads past it";
 const AGED_STALL: &str =

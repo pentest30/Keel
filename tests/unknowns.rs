@@ -104,6 +104,22 @@ fn facts_are_named_as_in_the_problem_json() {
     }
 }
 
+/// A retired hypothesis is refused with the message that names what replaced it, as in a
+/// problem's `assumes` or `evidence`.
+#[test]
+fn a_retired_hypothesis_names_its_replacements() {
+    let e = Fact::parse("assumes.batch_items_isolated").unwrap_err();
+    assert_eq!(
+        Some(e.as_str()),
+        keel::hypotheses::retired("batch_items_isolated")
+    );
+    assert!(e.contains("batch_read_isolated") && e.contains("batch_process_isolated"));
+    assert_eq!(
+        Fact::parse("assumes.batch_read_isolated").unwrap(),
+        Fact::Assumes(keel::hypotheses::Hypothesis::BatchReadIsolated)
+    );
+}
+
 #[test]
 fn scheduled_jobs_hinge_on_consumer_dedup_then_on_what_runs_a_job_twice() {
     let asked = [
