@@ -222,12 +222,15 @@ fn a_transient_default_leaves_the_held_message_unknown_on_a_contradicted_premise
 }
 
 /// PR #4725 (open, BrighterCommand/Brighter@908de745) adds a MaxAge per publication: a sweep
-/// leaves out, in SQL, an undispatched message older than it, and the archiver removes it.
-/// Modeled as an expiry that does not wait for the send, and declared as a LIV-01 exception:
-/// LIV-01 stays REJECTED on the stopped batch, but the counterexample now says what ends it
-/// in the real system. The price shows on INV-03: the expired messages are lost.
+/// leaves out, in SQL, an undispatched message older than it, and the archiver moves it to its
+/// archive provider and notifies it. Modeled as an expiry that does not wait for the send (the
+/// worst of its ends: NullOutboxArchiveProvider only deletes), and declared as an exception
+/// on both properties it touches, LIV-01 and INV-03, since it is one documented, optional and
+/// notified behavior. LIV-01 stays REJECTED on the stopped batch, and the counterexample now
+/// says what ends it in the real system; INV-03 is what it is without the expiry, UNKNOWN on
+/// several senders.
 #[test]
-fn a_max_age_would_bound_the_stopped_batch_and_lose_what_it_expires() {
+fn a_max_age_would_bound_the_stopped_batch_as_a_documented_loss() {
     let (p, d) = brighter();
     let mut p = serde_json::to_value(p).unwrap();
     let mut d = serde_json::to_value(d).unwrap();
@@ -235,16 +238,19 @@ fn a_max_age_would_bound_the_stopped_batch_and_lose_what_it_expires() {
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({"worker": "outbox_cleanup", "require_sent": false}));
-    p["exceptions"] = serde_json::json!([{
-        "property": "LIV-01",
-        "behavior": "expiry_before_done",
-        "description": "with PR #4725, a sweep leaves out an undispatched message older than its publication's MaxAge, and the archiver removes it",
-        "sources": [{
-            "source": "BrighterCommand/Brighter@908de745:src/Paramore.Brighter/Publication.cs",
-            "line": 115, "end_line": 128,
-            "quote": "The age after which a sweep leaves an undispatched message on this publication's"
-        }]
-    }]);
+    let expiry = |property: &str| {
+        serde_json::json!({
+            "property": property,
+            "behavior": "expiry_before_done",
+            "description": "with PR #4725, a sweep leaves out an undispatched message older than its publication's MaxAge, and the archiver removes it",
+            "sources": [{
+                "source": "BrighterCommand/Brighter@908de745:src/Paramore.Brighter/Publication.cs",
+                "line": 115, "end_line": 128,
+                "quote": "The age after which a sweep leaves an undispatched message on this publication's"
+            }]
+        })
+    };
+    p["exceptions"] = serde_json::json!([expiry("LIV-01"), expiry("INV-03")]);
     let p: Problem = serde_json::from_value(p).unwrap();
     let d: Protocol = serde_json::from_value(d).unwrap();
     assert!(p.validate().is_ok(), "{:?}", p.validate());
@@ -258,5 +264,21 @@ fn a_max_age_would_bound_the_stopped_batch_and_lose_what_it_expires() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(property(&j, PropId::Inv03).verdict, Verdict::Rejected);
+    let inv03 = property(&j, PropId::Inv03);
+    assert_eq!(inv03.verdict, Verdict::Unknown, "{}", inv03.detail);
+    assert_eq!(inv03.cause, Cause::ContradictedPremise);
+    assert!(
+        inv03
+            .exceptions
+            .iter()
+            .any(|x| x.behavior == "expiry_before_done")
+    );
+
+    // Excepted on LIV-01 alone, the same behavior would reject INV-03: the loss it accepts.
+    let mut p = p;
+    p.exceptions.retain(|x| x.property == PropId::Liv01);
+    assert_eq!(
+        property(&judge(&p, &d), PropId::Inv03).verdict,
+        Verdict::Rejected
+    );
 }

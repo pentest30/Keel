@@ -114,12 +114,24 @@ MaxAge (`ExpiredMessageFragment`, `PostgreSqlQueries.cs:41` there). So once the 
 is older than its topic's MaxAge, the sweeper no longer reads it, and the block ends. What it
 would change, read and not run:
 
-- **To Keel's verdict.** Declared as a LIV-01 exception (`expiry_before_done`, sourced to the PR),
-  with an expiry that does not wait for the send: LIV-01 stays REJECTED on the stopped batch, but
-  the counterexample gains its `until` ("… in the real system, only until an excepted behavior
-  ends it: expiry_before_done: … MaxAge …"). INV-03 becomes REJECTED: the messages that expire
-  are never sent. The test `a_max_age_would_bound_the_stopped_batch_and_lose_what_it_expires`
-  keeps this.
+- **To Keel's verdict.** The expiry is documented, optional and notified, so it is declared as
+  an exception (`expiry_before_done`, sourced to the PR) on both properties it touches: LIV-01 and
+  INV-03. LIV-01 stays REJECTED on the stopped batch, but the counterexample gains its `until`
+  ("… in the real system, only until an excepted behavior ends it: expiry_before_done: … MaxAge
+  …"). INV-03 is then what it is without the expiry: UNKNOWN on several senders. Excepted on
+  LIV-01 alone, the same behavior would make INV-03 REJECTED, which would count a documented loss
+  against one property and not the other. The test
+  `a_max_age_would_bound_the_stopped_batch_as_a_documented_loss` keeps both.
+- **Why an expiry, and not a row kept as recoverable.** What becomes of an expired message
+  depends on the archiver: without one, its row stays in the outbox and the sweeper leaves it
+  out; with a provider that stores, it moves to the archive; with `NullOutboxArchiveProvider`,
+  "messages just being deleted from the outbox and not stored". In the first two cases a copy
+  survives, but nothing in Brighter sends it again. Keel has two ways to say it: a relay that
+  gives up (the row stays, counted as recoverable) or an expiry (the row goes). The give-up
+  does not fit: Keel's relay gives up after a failed send, inside the pass the bad row stops, so
+  it cannot end the block (checked: no `until` appears), while the MaxAge filter acts before the
+  read. So the model takes the expiry, the worst of the three ends, and the exception names the
+  loss on both properties.
 - **Its reach.** Only if the poison row's topic has a MaxAge; the default is no limit. And the
   block is bounded by losing data: every undispatched message of that topic older than MaxAge
   is left out with it.
@@ -179,10 +191,13 @@ So there are two defects, and either is enough to be worth reporting:
 Both reproduce on master `6b9ae028`, after #4836, built from source
 (`bench/master-results.txt`): same counts, same exception.
 
-**Upstream, read only.** Nothing in BrighterCommand/Brighter's issues on the read loop or on the
-number types. The closest are #4823 (above: the send loop, fixed) and #4151 (closed: the naming
-policy changed header-bag *keys* on a round trip, a different symptom of the same JSON
-options).
+**Upstream.** Before this study, nothing in BrighterCommand/Brighter's issues on the read loop or
+on the number types; the closest were #4823 (above: the send loop, fixed) and #4151 (closed: the
+naming policy changed header-bag *keys* on a round trip). The user has since reported both:
+[#4877](https://github.com/BrighterCommand/Brighter/issues/4877) (the header bag does not
+round-trip numbers) and [#4878](https://github.com/BrighterCommand/Brighter/issues/4878) (one
+unreadable row stops the sweeper). Copies, and a draft review comment for PR #4725, are in
+`upstream/`.
 
 ## What Keel found, what it could not express, what only the bench found
 
