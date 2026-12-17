@@ -283,10 +283,14 @@ Cases the vocabulary does not express (rule 7):
   fails its transaction. Without it, an outbox row whose id another row still holds is
   not written while the commit keeps its effect (an `ON CONFLICT DO NOTHING`, a store that
   drops a duplicate in silence), and a copy whose id another message already recorded is
-  acknowledged as a duplicate without its effect. Source it where the id is made: a
-  generator in the library (a Snowflake id, a sequential GUID) is the source; an id the
-  application passes in (a request's own `Id`) has no source in the library, so assert it
-  without one and the properties it affects stay conditional on it. A test that shows
+  acknowledged as a duplicate without its effect. The id that matters is the key of the
+  row the relay or the consumer reads; an id that keys no such row does not count. Source
+  it where that key is made: a generator in the library (a Snowflake id, a sequential
+  GUID) or a key the database assigns is the source. An id the application can pass in (a
+  request's own `Id`, a message id it may set) is a source only through the second half:
+  a primary or unique key on it, written by a plain insert in the caller's transaction
+  whose failure reaches the caller. Otherwise assert it without a source, and the
+  properties it affects stay conditional on it. A test that shows
   what a collision does is not evidence that one happens: cite it in a note, not in
   `contradicted_by`.
 - A relay whose pass waits behind other work in the same job: leave
