@@ -35,7 +35,8 @@
   "assumes": [
     "commit_errors_propagate",
     "workers_keep_no_volatile_state",
-    "expiry_reads_current_state"
+    "expiry_reads_current_state",
+    "message_ids_unique"
   ],
   "evidence": {
     "capability.atomic_local_transaction": [
@@ -54,6 +55,36 @@
         "end_line": 186,
         "quote": "throw;",
         "note": "a failing insert of the published row is rethrown to the caller; CAP commits nothing itself unless AutoCommit, and then only after the insert succeeded (line 178)"
+      }
+    ],
+    "assumes.message_ids_unique": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IStorageInitializer.PostgreSql.cs",
+        "line": 82,
+        "end_line": 83,
+        "quote": "\"\"Id\"\" BIGINT PRIMARY KEY NOT NULL,",
+        "note": "the cap.published row is keyed on its Id, a primary key"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
+        "line": 116,
+        "end_line": 139,
+        "quote": "new NpgsqlParameter(\"@Id\", long.Parse(message.DbId)),",
+        "note": "the Id is the message id (DbId = content.GetId(), line 122), inserted with a plain INSERT, no ON CONFLICT: a second row with the same id fails with a key violation, in the caller's transaction (line 154)"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 119,
+        "end_line": 123,
+        "quote": "if (!headers.ContainsKey(Headers.MessageId))",
+        "note": "the id is a Snowflake id (ISnowflakeId.Default.cs:53-59; its worker id comes from a MAC address or at random, 139-149) unless the application passes its own cap-msg-id header: CAP does not guarantee two messages distinct ids. What the hypothesis rests on is its other half: a write whose id is already there fails its transaction"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",
+        "line": 181,
+        "end_line": 186,
+        "quote": "throw;",
+        "note": "the failed insert is rethrown to the caller before the message is buffered (AddToSent, line 176) and before CAP commits anything: the publish fails, and with it the caller's PostgreSQL transaction, so no commit keeps its decision and effect without its row"
       }
     ],
     "assumes.workers_keep_no_volatile_state": [
@@ -134,6 +165,36 @@
         "end_line": 286,
         "quote": "DEFECT REPRODUCED: after the rollback, the one row version 1 cannot read stops the retry of version 1's own message",
         "note": "bench test serializer-rollback: the unreadable row comes from a rollback across a change of ISerializer (a documented extension point). Both tests also reproduce on CAP built from master, which is 601a52ac (master-results.txt)"
+      }
+    ],
+    "batch_process_isolated": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IProcessor.NeedRetry.cs",
+        "line": 79,
+        "end_line": 84,
+        "quote": "await _dispatcher.EnqueueToPublish(message).ConfigureAwait(false);",
+        "note": "the retry pass sends the messages it read one after the other, with no catch around each: an exception from one ends the pass, and the messages after it are not sent at this pass"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IDispatcher.Default.cs",
+        "line": 89,
+        "end_line": 112,
+        "quote": "catch (OperationCanceledException)",
+        "note": "EnqueueToPublish catches only cancellation; with EnablePublishParallelSend false (CAP.Options.cs:29) it calls SendMessageDirectlyAsync (370-377), which catches nothing. SendMessageAsync, which catches every exception (354-368), is the parallel path, not taken by default"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
+        "line": 57,
+        "end_line": 79,
+        "quote": "var transportMsg = await _serializer.SerializeAsync(message.Origin).ConfigureAwait(false);",
+        "note": "the send itself is isolated: the transport catches its own failure and returns it (ITransport.RabbitMQ.cs:51-71), the row is marked Failed and the pass goes on. What runs outside that catch is not: the serialization (line 59), the tracing (61), the status UPDATE (67, 76), which serializes again (IDataStorage.PostgreSql.cs:318)"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Serialization/ISerializer.JsonUtf8.cs",
+        "line": 21,
+        "end_line": 23,
+        "quote": "if (message == null) throw new ArgumentNullException(nameof(message));",
+        "note": "one record that throws at every pass: a row whose Content is the JSON null is read without error (Deserialize<Message>, line 47-50, returns null, and the ! at IDataStorage.PostgreSql.cs:372 checks nothing), then throws here. Its Retries moves only in SetFailedState (IMessageSender.Default.cs:87-97), which it does not reach, so the next pass reads it again. A custom ISerializer (a documented extension point) that throws on one message does the same. Read, not run: no bench test, no issue"
       }
     ]
   },

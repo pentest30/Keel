@@ -1,7 +1,7 @@
 {
   "id": "cap-10.1.0-publish",
   "name": "CAP v10.1.0 publish path",
-  "description": "PublishAsync inside a CAP transaction (PostgreSQL storage), sent after commit on the caller's thread, retried by MessageNeedToRetryProcessor, sent with BasicPublishAsync (RabbitMQ, PublishConfirms default false). Default CapOptions.",
+  "description": "PublishAsync inside a CAP transaction (PostgreSQL storage); on commit, the caller's thread sends the message (the dispatch step); MessageNeedToRetryProcessor retries what is still Scheduled or Failed, sent with BasicPublishAsync (RabbitMQ, PublishConfirms default false). Default CapOptions.",
   "authority": "database",
   "steps": [
     {
@@ -10,6 +10,9 @@
       "effect": true,
       "outbox": true,
       "history": false
+    },
+    {
+      "primitive": "dispatch"
     }
   ],
   "workers": [
@@ -54,20 +57,43 @@
         "note": "the row starts as Scheduled; nothing in CAP refuses the decision (check false)"
       }
     ],
-    "design.workers[0]": [
+    "design.steps[1]": [
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/ICapTransaction.PostgreSql.cs",
+        "line": 41,
+        "end_line": 56,
+        "quote": "await FlushAsync();",
+        "note": "CommitAsync commits the caller's transaction, then flushes the messages buffered by PublishAsync, on the caller's thread, before it returns"
+      },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/ICapTransaction.Base.cs",
+        "line": 116,
+        "end_line": 133,
+        "quote": "await _dispatcher.EnqueueToPublish(message).ConfigureAwait(false);",
+        "note": "the flush hands each buffered message, by itself, to the dispatcher: outside the retry pass and its batch read"
+      },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IDispatcher.Default.cs",
         "line": 89,
         "end_line": 106,
         "quote": "await SendMessageDirectlyAsync(message).ConfigureAwait(false);",
-        "note": "first send: inline on the committing thread (EnablePublishParallelSend defaults to false, CAP.Options.cs:29)"
+        "note": "first send: inline on the committing thread (EnablePublishParallelSend defaults to false, CAP.Options.cs:29). It is unconfirmed like the retry pass's (ITransport.RabbitMQ.cs:45-49); Keel's dispatch is confirmed or fails, so the broker's drop of an unconfirmed message is in the model through the relay only"
       },
+      {
+        "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Processor/IDispatcher.Default.cs",
+        "line": 370,
+        "end_line": 377,
+        "quote": "_logger.MessagePublishException(message.Origin.GetId(), result.ToString(), result.Exception);",
+        "note": "a failed send is logged, not thrown: CommitAsync returns, and the row, marked Failed (IMessageSender.Default.cs:87-97), is left to the retry pass"
+      }
+    ],
+    "design.workers[0]": [
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
         "line": 57,
         "end_line": 79,
         "quote": "var result = await _transport.SendAsync(transportMsg).ConfigureAwait(false);",
-        "note": "send, then mark Succeeded or Failed in a separate UPDATE (not atomic with the send)"
+        "note": "each send, the first and the retry pass's: send, then mark Succeeded or Failed in a separate UPDATE (not atomic with the send)"
       },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.RabbitMQ/ITransport.RabbitMQ.cs",
@@ -81,7 +107,7 @@
         "line": 70,
         "end_line": 84,
         "quote": "var messages = await GetSafelyAsync(connection.GetPublishedMessagesOfNeedRetry, _lookbackSeconds).ConfigureAwait(false);",
-        "note": "retry pass every FailedRetryInterval (60 s) over Scheduled and Failed rows older than 240 s"
+        "note": "the relay is the retry pass: every FailedRetryInterval (60 s), over Scheduled and Failed rows older than 240 s"
       },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/IMessageSender.Default.cs",
@@ -115,7 +141,7 @@
         "line": 348,
         "end_line": 382,
         "quote": "AND \"Added\"<@Added AND \"StatusName\" IN ('{StatusName.Failed}','{StatusName.Scheduled}') LIMIT 200;",
-        "note": "the retry pass of MessageNeedToRetryProcessor reads up to 200 waiting rows in one query and hands them to the dispatcher together. First sends are not batched: they run on the caller's thread after the commit. Keel's outbox relay stands for both, so a stopped batch stops its first sends too, which CAP does not do; the real trace needs the first send to fail (a crash after the commit, a broker outage), which the model has"
+        "note": "the retry pass of MessageNeedToRetryProcessor reads up to 200 waiting rows in one query and hands them to the dispatcher one after the other. First sends are not batched: they are the dispatch step, on the caller's thread after the commit, so a stopped or stalled retry pass does not hold them"
       }
     ]
   }
