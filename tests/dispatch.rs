@@ -26,8 +26,14 @@ use std::collections::VecDeque;
 const SENT: &str = "DISPATCH own outbox row -> broker, ACK received [P]";
 const FAILS: &str = "DISPATCH fails: broker unavailable (row stays pending)";
 const ACK_LOST: &str = "DISPATCH own outbox row -> broker, ACK lost (row stays pending)";
-const CRASH_SENT: &str =
-    "DISPATCH own outbox row -> broker, then crash before marking (row stays pending)";
+
+/// The label of the crash after operation `e`'s dispatch sent its row.
+fn crash_sent(e: usize) -> String {
+    format!(
+        "CRASH after op{}'s DISPATCH sent its own outbox row, before marking (row stays pending)",
+        e + 1
+    )
+}
 const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
 
 /// A catalog design with `dispatch` appended after its commit.
@@ -86,18 +92,34 @@ fn all_published(s: &State) -> bool {
         && s.durable.iter().all(|d| !d.authorized || d.published > 0)
 }
 
-/// An edge labelled `opN: <prefix>...` that publishes operation N's second copy.
-fn second_copy_by(g: &Graph, prefix: &str) -> bool {
-    g.states.iter().zip(&g.edges).any(|(a, es)| {
-        es.iter().any(|&(l, t)| {
+/// Whether some operation's first copy comes from an edge without `first` in its label,
+/// and its second copy from an `opN: <second>` edge. The first copy is published while
+/// the row stays pending (a lost ACK, a crash before the mark) or, for the race, after it
+/// was marked.
+fn second_copy_after(g: &Graph, first: &str, second: &str) -> bool {
+    let mut seen = vec![false; g.states.len()];
+    let mut queue = VecDeque::from([0u32]);
+    seen[0] = true;
+    while let Some(i) = queue.pop_front() {
+        let a = &g.states[i as usize];
+        for &(l, t) in &g.edges[i as usize] {
+            let label = &g.labels[l as usize];
             let b = &g.states[t as usize];
-            (0..a.durable.len()).any(|e| {
-                g.labels[l as usize].starts_with(&format!("op{}: {prefix}", e + 1))
+            let second_copy = (0..a.durable.len()).any(|e| {
+                label.starts_with(&format!("op{}: {second}", e + 1))
                     && a.durable[e].published == 1
                     && b.durable[e].published == 2
-            })
-        })
-    })
+            });
+            if second_copy {
+                return true;
+            }
+            if !seen[t as usize] && !label.contains(first) {
+                seen[t as usize] = true;
+                queue.push_back(t);
+            }
+        }
+    }
+    false
 }
 
 #[test]
@@ -149,15 +171,20 @@ fn a_stopped_read_does_not_stop_dispatch() {
     let mut d = with_dispatch("outbox");
     d.batched = vec![Component::OutboxRelay];
 
-    // In a run where the relay's pass is stopped and the relay never sends, every
-    // authorized operation is still published.
+    // Once the relay's pass is stopped, a dispatch still publishes its row.
     let g = explore(&p, &d, p.limits.max_states);
     assert!(g.complete);
-    assert!(reachable(
-        &g,
-        |l| !l.contains("RELAY"),
-        |s| s.is_blocked(Component::OutboxRelay) && all_published(s)
-    ));
+    let found = g.states.iter().zip(&g.edges).any(|(a, es)| {
+        es.iter().any(|&(l, t)| {
+            let b = &g.states[t as usize];
+            (0..a.durable.len()).any(|e| {
+                a.is_blocked(Component::OutboxRelay)
+                    && g.labels[l as usize] == format!("op{}: {SENT}", e + 1)
+                    && b.durable[e].published > a.durable[e].published
+            })
+        })
+    });
+    assert!(found, "no dispatch while the relay's pass is stopped");
 
     // What stays unpublished is a row whose dispatch did not get through: the broker was
     // unavailable, or the application crashed at the dispatch. The relay, stopped, never
@@ -217,7 +244,8 @@ fn a_stalled_batch_does_not_stop_dispatch() {
 }
 
 /// With every failure on, the shortest INV-04 counterexample is a consumer redelivery,
-/// which says nothing about dispatch; the graph shows both orders of the double send.
+/// which says nothing about dispatch; the graph shows both orders of the double send,
+/// each with its first copy from the other sender.
 #[test]
 fn dispatch_and_the_relay_can_both_send() {
     let p = db_first_problem();
@@ -228,10 +256,12 @@ fn dispatch_and_the_relay_can_both_send() {
 
     let g = explore(&p, &d, p.limits.max_states);
     assert!(g.complete);
-    // The dispatch sends a row the relay already sent (an ACK lost, or the relay's send in
-    // flight), and the relay sends a row the dispatch already sent (its ACK lost).
-    assert!(second_copy_by(&g, "DISPATCH"));
-    assert!(second_copy_by(&g, "RELAY"));
+    // The relay sends again a row the dispatch sent and left pending (its ACK lost, or a
+    // crash before its mark): the first copy is reached without any relay step.
+    assert!(second_copy_after(&g, "RELAY", "RELAY"));
+    // The dispatch sends a row the relay already sent (its ACK lost, or its send in
+    // flight): the first copy is reached without any dispatch step.
+    assert!(second_copy_after(&g, "DISPATCH", "DISPATCH"));
 }
 
 /// No lost ACK, no crash: the relay picks the row while `dispatch` is still sending it,
@@ -272,7 +302,7 @@ fn a_crash_in_dispatch_lets_the_client_retry() {
     // or after the dispatch's send.
     let crash = trace
         .iter()
-        .position(|s| s.action.starts_with("CRASH") || s.action.ends_with(CRASH_SENT))
+        .position(|s| s.action.starts_with("CRASH"))
         .unwrap_or_else(|| panic!("{trace:#?}"));
     assert!(
         crash > 0 && trace[crash - 1].state.contains("running@2"),
@@ -309,7 +339,7 @@ fn a_crash_after_the_dispatch_send_leaves_the_row_pending() {
         es.iter().any(|&(l, t)| {
             let b = &g.states[t as usize];
             (0..a.durable.len()).any(|e| {
-                g.labels[l as usize] == format!("op{}: {CRASH_SENT}", e + 1)
+                g.labels[l as usize] == crash_sent(e)
                     && a.volatile[e].status == HandlerStatus::Running
                     && a.durable[e].published == 0
                     && b.durable[e].published == 1
@@ -325,6 +355,38 @@ fn a_crash_after_the_dispatch_send_leaves_the_row_pending() {
         })
     });
     assert!(found, "no crash between the dispatch's send and its mark");
+}
+
+/// A dispatch that fails, or whose ACK is lost, still answers success: the handler
+/// completes and the row stays pending for the relay.
+#[test]
+fn a_failed_dispatch_still_answers_success() {
+    let p = db_first_problem();
+    let d = with_dispatch("outbox");
+    let g = explore(&p, &d, p.limits.max_states);
+    assert!(g.complete);
+    for (what, sends) in [(FAILS, 0), (ACK_LOST, 1)] {
+        let mut edges = 0;
+        for (a, es) in g.states.iter().zip(&g.edges) {
+            for &(l, t) in es {
+                let b = &g.states[t as usize];
+                for e in 0..a.durable.len() {
+                    if g.labels[l as usize] != format!("op{}: {what}", e + 1) {
+                        continue;
+                    }
+                    edges += 1;
+                    assert_eq!(b.volatile[e].status, HandlerStatus::Completed, "{what}");
+                    assert_eq!(b.durable[e].outbox, Row::Pending, "{what}");
+                    assert_eq!(
+                        b.durable[e].published,
+                        (a.durable[e].published + sends).min(2),
+                        "{what}"
+                    );
+                }
+            }
+        }
+        assert!(edges > 0, "no edge labelled {what}");
+    }
 }
 
 #[test]

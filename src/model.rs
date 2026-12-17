@@ -524,7 +524,7 @@ pub fn successors_of(
                 sent.durable[e].publish();
                 out.push(Transition {
                     label: format!(
-                        "{}: DISPATCH own outbox row -> broker, then crash before marking (row stays pending)",
+                        "CRASH after {}'s DISPATCH sent its own outbox row, before marking (row stays pending)",
                         op_name(e)
                     ),
                     fair: false,
