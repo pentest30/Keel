@@ -15,8 +15,9 @@
 //! it the model takes the worst case: a replayed commit commits again, a commit or a send
 //! can succeed while the handler sees a failure, a relay can mark a row it did not send,
 //! a weaker relay can lose a row without an outage, a consumer can drop a failed
-//! delivery, dedup records and append windows can lapse, and a record that fails at every
-//! pass can stop the whole pass of a batched component.
+//! delivery, dedup records and append windows can lapse, a record that fails at every
+//! read can stop the whole pass of a batched component, and one that fails at every
+//! processing can hold the records the pass reaches after it.
 
 use crate::exceptions::Behavior;
 use crate::hypotheses::{Component, Hypothesis as H};
@@ -100,6 +101,10 @@ pub struct Durable {
     /// Cleaning resolver's progress on the staged event: 0 = to check, 1 = published,
     /// 2 = marker deleted, acknowledgement pending.
     pub stage_phase: u8,
+    /// Batched components whose pass reaches this operation's record after a record that
+    /// fails at every processing (one bit per `Component::ALL` index): it does not advance
+    /// there.
+    pub behind: u16,
 }
 
 impl Durable {
@@ -161,6 +166,10 @@ pub struct State {
     /// pass (one bit per `Component::ALL` index). Durable: the record stays, and a
     /// restarted component reads the same batch.
     pub blocked: u16,
+    /// Batched components whose batch holds a record that fails at every processing (one
+    /// bit per `Component::ALL` index). The records the pass reaches after it are
+    /// `Durable::behind`; the others still advance.
+    pub stalled: u16,
 }
 
 fn bit(c: Component) -> u16 {
@@ -175,6 +184,7 @@ impl State {
             volatile: vec![Volatile::default(); n],
             crashes: 0,
             blocked: 0,
+            stalled: 0,
         }
     }
 
@@ -232,6 +242,16 @@ impl State {
     /// Whether a failing record has stopped the batched pass of `c`.
     pub fn is_blocked(&self, c: Component) -> bool {
         self.blocked & bit(c) != 0
+    }
+
+    /// Whether a record that fails at every processing has entered the batch of `c`.
+    pub fn is_stalled(&self, c: Component) -> bool {
+        self.stalled & bit(c) != 0
+    }
+
+    /// Whether the pass of `c` reaches operation `e`'s record after the failing one.
+    pub fn is_behind(&self, c: Component, e: usize) -> bool {
+        self.durable[e].behind & bit(c) != 0
     }
 
     pub fn describe(&self) -> String {
@@ -308,6 +328,9 @@ impl State {
                 2 => f.push("resolver:ack-pending".into()),
                 _ => {}
             }
+            for c in Component::ALL.into_iter().filter(|&c| self.is_behind(c, e)) {
+                f.push(format!("{}:BEHIND", c.key()));
+            }
             if f.is_empty() {
                 f.push("-".into());
             }
@@ -326,6 +349,9 @@ impl State {
         }
         for c in Component::ALL.into_iter().filter(|&c| self.is_blocked(c)) {
             s.push_str(&format!("  {}:BATCH-STOPPED", c.key()));
+        }
+        for c in Component::ALL.into_iter().filter(|&c| self.is_stalled(c)) {
+            s.push_str(&format!("  {}:BATCH-ITEM-FAILING", c.key()));
         }
         s
     }
@@ -491,12 +517,11 @@ pub fn successors_of(
             next: t,
         });
     }
-    // Without `batch_items_isolated`, a record that fails at every pass (one the code
-    // cannot read, one the broker refuses for good) can enter the batch of a batched
-    // component. It is not one of the operations: the model does not follow it, only what
-    // it does to the others. The pass stops at it each time, so no record of the batch
-    // advances again.
-    if !p.assumes(H::BatchItemsIsolated) {
+    // Without `batch_read_isolated`, a record that fails at every pass (one the code
+    // cannot read) can enter the batch of a batched component. It is not one of the
+    // operations: the model does not follow it, only what it does to the others. The pass
+    // stops at it each time, so no record of the batch advances again.
+    if !p.assumes(H::BatchReadIsolated) {
         for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
             if s.is_blocked(c) {
                 continue;
@@ -513,17 +538,56 @@ pub fn successors_of(
             });
         }
     }
+    // Without `batch_process_isolated`, a record that fails at every processing (one the
+    // broker refuses for good, one whose apply always throws) can enter the batch. The
+    // records the pass reaches after it do not advance; those before it still do. The read
+    // order is not modeled, so any operation with work pending for the component may sort
+    // after it, including one committed after the failing record entered.
+    if !p.assumes(H::BatchProcessIsolated) {
+        for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
+            if !s.is_stalled(c) {
+                let mut t = s.clone();
+                t.stalled |= bit(c);
+                out.push(Transition {
+                    label: format!(
+                        "BATCH: a record that fails at every processing enters the {}'s batch; the records the pass reaches after it do not advance",
+                        c.label()
+                    ),
+                    fair: false,
+                    next: t,
+                });
+                continue;
+            }
+            for e in (0..s.durable.len()).filter(|&e| on(e) && !s.is_behind(c, e)) {
+                if !pending(p, proto, s, c, e) {
+                    continue;
+                }
+                let mut t = s.clone();
+                t.durable[e].behind |= bit(c);
+                out.push(Transition {
+                    label: format!(
+                        "{}: its record sorts after the failing record in the {}'s batch",
+                        op_name(e),
+                        c.label()
+                    ),
+                    fair: false,
+                    next: t,
+                });
+            }
+        }
+    }
     for w in &proto.workers {
-        if s.is_blocked(Component::of(w)) {
+        let c = Component::of(w);
+        if s.is_blocked(c) {
             continue;
         }
-        for e in (0..s.durable.len()).filter(|&e| on(e)) {
+        for e in (0..s.durable.len()).filter(|&e| on(e) && !s.is_behind(c, e)) {
             worker(p, *w, s, e, &mut out);
         }
     }
     let consumer_stopped = s.is_blocked(Component::Consumer);
     for e in (0..s.durable.len()).filter(|&e| on(e)) {
-        if !consumer_stopped {
+        if !consumer_stopped && !s.is_behind(Component::Consumer, e) {
             consumer(p, proto, s, e, &mut out);
         }
         let d = s.durable[e];
@@ -558,6 +622,20 @@ pub fn successors_of(
         mark_stale_deliveries(p, proto.dedup, s, &mut t.next);
     }
     out
+}
+
+/// Whether component `c` has work to do on operation `e`'s record: one of its steps is
+/// enabled for it.
+fn pending(p: &Problem, proto: &Protocol, s: &State, c: Component, e: usize) -> bool {
+    let mut steps = Vec::new();
+    if c == Component::Consumer {
+        consumer(p, proto, s, e, &mut steps);
+    } else {
+        for w in proto.workers.iter().filter(|w| Component::of(w) == c) {
+            worker(p, *w, s, e, &mut steps);
+        }
+    }
+    !steps.is_empty()
 }
 
 /// Per-aggregate convergence (LIV-04). A consumer reads one aggregate's log in order, so

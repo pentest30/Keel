@@ -95,7 +95,7 @@
     ]
   },
   "contradicted_by": {
-    "batch_items_isolated": [
+    "batch_read_isolated": [
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/RelationDatabaseOutbox.cs",
         "line": 1697,

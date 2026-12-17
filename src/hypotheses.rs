@@ -168,9 +168,12 @@ pub enum Hypothesis {
     ResolverReadsConsistently,
     /// An expiry worker that waits for a condition reads the record's current state.
     ExpiryReadsCurrentState,
-    /// In a pass that processes a batch of records, the failure of one record does not
-    /// stop the processing of the others.
-    BatchItemsIsolated,
+    /// In a pass that reads a batch of records, a record that cannot be read does not fail
+    /// the read of its batch.
+    BatchReadIsolated,
+    /// In a pass that processes a batch of records, an item whose processing fails does
+    /// not stop the processing of the items after it.
+    BatchProcessIsolated,
     // Consumer.
     /// Consumer dedup records outlast every possible redelivery.
     ConsumerDedupKept,
@@ -197,6 +200,9 @@ impl Serialize for Hypothesis {
 impl<'de> Deserialize<'de> for Hypothesis {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let name = String::deserialize(d)?;
+        if let Some(why) = retired(&name) {
+            return Err(serde::de::Error::custom(why));
+        }
         Hypothesis::parse(&name).ok_or_else(|| {
             serde::de::Error::custom(format!(
                 "unknown hypothesis '{name}'; expected one of {}",
@@ -214,8 +220,15 @@ impl<'de> Deserialize<'de> for Hypothesis {
 
 use Hypothesis as H;
 
+/// Why a hypothesis name that Keel no longer knows was retired, and what replaces it.
+pub fn retired(name: &str) -> Option<&'static str> {
+    (name.trim() == "batch_items_isolated").then_some(
+        "'batch_items_isolated' was split: batch_read_isolated (a record that cannot be read does not fail the read of its batch) and batch_process_isolated (an item whose processing fails does not stop the items after it)",
+    )
+}
+
 impl Hypothesis {
-    pub const ALL: [Hypothesis; 32] = [
+    pub const ALL: [Hypothesis; 33] = [
         H::CommitReplayIsNoop,
         H::CommitOutcomeKnown,
         H::CommitErrorsPropagate,
@@ -231,7 +244,8 @@ impl Hypothesis {
         H::ProjectorCheckpointAtomic,
         H::ResolverReadsConsistently,
         H::ExpiryReadsCurrentState,
-        H::BatchItemsIsolated,
+        H::BatchReadIsolated,
+        H::BatchProcessIsolated,
         H::ConsumerDedupKept,
         H::ConsumerRedeliversFailures,
         H::FifoPerKeyConsumer,
@@ -269,7 +283,8 @@ impl Hypothesis {
             H::ProjectorCheckpointAtomic => "projector_checkpoint_atomic",
             H::ResolverReadsConsistently => "resolver_reads_consistently",
             H::ExpiryReadsCurrentState => "expiry_reads_current_state",
-            H::BatchItemsIsolated => "batch_items_isolated",
+            H::BatchReadIsolated => "batch_read_isolated",
+            H::BatchProcessIsolated => "batch_process_isolated",
             H::ConsumerDedupKept => "consumer_dedup_kept",
             H::ConsumerRedeliversFailures => "consumer_redelivers_failures",
             H::FifoPerKeyConsumer => "fifo_per_key_consumer",
@@ -354,8 +369,11 @@ impl Hypothesis {
             H::ExpiryReadsCurrentState => {
                 "An expiry worker that waits for a condition (sent, projected, published) reads the record's current state: no race with the worker that sets it."
             }
-            H::BatchItemsIsolated => {
-                "In a pass that processes a batch of records (design.batched), the failure of one record does not stop the processing of the others: the record is set aside, and the pass goes on."
+            H::BatchReadIsolated => {
+                "In a pass that reads a batch of records (design.batched), a record that cannot be read does not fail the read of its batch: the record is set aside, and the other records of the batch are read."
+            }
+            H::BatchProcessIsolated => {
+                "In a pass that processes a batch of records (design.batched), an item whose processing fails (its send, its apply) does not stop the processing of the items after it: the item is set aside, and the pass goes on."
             }
             H::ConsumerDedupKept => {
                 "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
@@ -367,7 +385,7 @@ impl Hypothesis {
                 "A consumer reads one aggregate's copies in log order and redelivers an unacknowledged copy before the next one."
             }
             H::FairProgress => {
-                "Every progress step that stays enabled eventually runs and succeeds: nothing waits forever behind other work. (A batched pass that stops at a failing record is batch_items_isolated.)"
+                "Every progress step that stays enabled eventually runs and succeeds: nothing waits forever behind other work. (A batched pass that stops at a failing record is batch_read_isolated or batch_process_isolated.)"
             }
         };
         text.into()
@@ -385,7 +403,8 @@ impl Hypothesis {
                 | H::AppendDedupUnbounded
                 | H::RelayMarksOnlySentRows
                 | H::RelayLosesOnlyInOutage
-                | H::BatchItemsIsolated
+                | H::BatchReadIsolated
+                | H::BatchProcessIsolated
                 | H::ConsumerDedupKept
                 | H::ConsumerRedeliversFailures
         )
@@ -415,8 +434,11 @@ impl Hypothesis {
             H::RelayLosesOnlyInOutage => {
                 "a relay that gives up, or does not await confirmation, may lose a row without a broker outage"
             }
-            H::BatchItemsIsolated => {
-                "a record that fails at every pass may enter the batch of a batched component: its pass stops there, and no record of the batch advances"
+            H::BatchReadIsolated => {
+                "a record that cannot be read, at every pass, may enter the batch of a batched component: its pass stops there, and no record of the batch advances"
+            }
+            H::BatchProcessIsolated => {
+                "a record that fails at every processing may enter the batch of a batched component: the records the pass reaches after it do not advance (any pending record, or one committed later, may sort after it); those before it still do"
             }
             H::ConsumerDedupKept => {
                 "a consumer dedup record may expire while copies of its event can still arrive"
@@ -500,7 +522,9 @@ impl Hypothesis {
                         | Worker::JournalExpiry { require_done: true }
                 )
             }),
-            H::BatchItemsIsolated => d.batched.iter().any(|c| c.in_design(d)),
+            H::BatchReadIsolated | H::BatchProcessIsolated => {
+                d.batched.iter().any(|c| c.in_design(d))
+            }
             H::ConsumerDedupKept => d.dedup == crate::protocol::Dedup::Atomic,
             H::FifoPerKeyConsumer => p.requirements.tracks_order() && publishes,
             H::FairProgress => true,
@@ -530,7 +554,7 @@ impl Hypothesis {
             // A stopped pass delays forever what its component makes happen: publication
             // (relays, resolver), materialization (projectors), resolution (resolver),
             // the consumer's effect.
-            H::BatchItemsIsolated => &[Liv01, Liv02, Liv03, Liv04, Liv05],
+            H::BatchReadIsolated | H::BatchProcessIsolated => &[Liv01, Liv02, Liv03, Liv04, Liv05],
             H::ConsumerDedupKept => &[Inv04, Inv10, Liv04],
             H::ConsumerRedeliversFailures => &[Liv03],
             H::FifoPerKeyConsumer => &[Inv10, Liv04],

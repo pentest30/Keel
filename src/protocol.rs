@@ -321,8 +321,10 @@ pub struct Protocol {
     pub acks_failures: bool,
     /// The components whose pass reads a batch of records and processes it in one go
     /// (a relay that fetches its pending rows, a consumer that takes a batch of messages).
-    /// Without `assumes.batch_items_isolated`, one record that fails at every pass stops
-    /// the whole pass, so no record of the batch advances.
+    /// Without `assumes.batch_read_isolated`, one record that cannot be read stops the
+    /// whole pass, so no record of the batch advances. Without
+    /// `assumes.batch_process_isolated`, one record whose processing always fails holds
+    /// the records the pass reaches after it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batched: Vec<crate::hypotheses::Component>,
     /// Mechanisms of the system that no primitive expresses. Keel never approximates

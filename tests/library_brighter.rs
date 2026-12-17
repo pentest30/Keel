@@ -2,7 +2,7 @@
 //! PostgreSQL outbox, RabbitMQ async transport and TimedOutboxSweeper, modeled from the code in
 //! `validation/library/brighter/` with Keel's vocabulary frozen: nothing in `src/` was changed
 //! for the model. Each asserted hypothesis cites the library or a bench test;
-//! batch_items_isolated and single_instance(outbox_relay) are contradicted by the code and by
+//! batch_read_isolated and single_instance(outbox_relay) are contradicted by the code and by
 //! bench tests (`validation/library/brighter/bench`); fair_progress has no source. No
 //! documented loss on this path, so no exception.
 //!
@@ -81,7 +81,7 @@ fn the_model_is_valid_pinned_and_every_asserted_hypothesis_has_a_source() {
     }
 }
 
-/// Keel's own finding, with the vocabulary frozen: without batch_items_isolated a record that
+/// Keel's own finding, with the vocabulary frozen: without batch_read_isolated a record that
 /// fails at every pass stops the batch. The citations of the read loop contradict it, so
 /// LIV-01 is REJECTED with that trace. Nothing documented ends it: no `until`.
 #[test]
@@ -122,13 +122,13 @@ fn keel_rejects_eventual_publication_on_the_unisolated_batch_read() {
 #[test]
 fn without_the_citations_the_stopped_batch_is_an_unsourced_premise() {
     let (mut p, d) = brighter();
-    p.contradicted_by.remove(&Hypothesis::BatchItemsIsolated);
+    p.contradicted_by.remove(&Hypothesis::BatchReadIsolated);
     let j = judge(&p, &d);
     let liv01 = property(&j, PropId::Liv01);
     let premise = liv01
         .premises
         .iter()
-        .find(|x| x.hypotheses == [Hypothesis::BatchItemsIsolated])
+        .find(|x| x.hypotheses == [Hypothesis::BatchReadIsolated])
         .unwrap_or_else(|| panic!("{:?}", liv01.premises));
     assert_eq!(premise.need, Need::Needed);
     assert_eq!(premise.support, Support::Unsourced);

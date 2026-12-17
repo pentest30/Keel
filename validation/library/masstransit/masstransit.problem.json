@@ -128,7 +128,7 @@
     ]
   },
   "contradicted_by": {
-    "batch_items_isolated": [
+    "batch_process_isolated": [
       {
         "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
         "line": 29,

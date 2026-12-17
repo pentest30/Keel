@@ -101,7 +101,7 @@ fn contradicted_premises_leave_materialization_unknown() {
             .contains_key(&Hypothesis::SingleInstance(Component::OutboxCleanup))
     );
     // fair_progress has neither a source nor a contradiction: what the bench found is
-    // batch_items_isolated (below).
+    // batch_read_isolated (below).
     assert!(!p.contradicted_by.contains_key(&Hypothesis::FairProgress));
     let liv05 = property(&j, PropId::Liv05);
     assert_eq!(liv05.verdict, Verdict::Conditional, "{}", liv05.detail);
@@ -115,7 +115,7 @@ fn the_design_declares_its_batched_retry_pass_and_the_bench_contradicts_isolatio
     let (p, d) = cap();
     assert_eq!(d.batched, vec![Component::OutboxRelay]);
     assert!(d.evidence.contains_key("design.batched"));
-    let cited: Vec<String> = p.contradicted_by[&Hypothesis::BatchItemsIsolated]
+    let cited: Vec<String> = p.contradicted_by[&Hypothesis::BatchReadIsolated]
         .iter()
         .map(|e| {
             format!(
@@ -172,19 +172,19 @@ fn liv01_is_checked_without_its_documented_exceptions() {
 }
 
 /// The defect of dotnetcore/CAP#1827, found by Keel itself on the real model: once the
-/// documented losses are exceptions, LIV-01 needs batch_items_isolated. Without a source,
+/// documented losses are exceptions, LIV-01 needs batch_read_isolated. Without a source,
 /// it is a needed premise with the trace it excludes: the rows are committed, a record that
 /// fails enters the batch, and no row is sent again.
 #[test]
 fn keel_finds_the_stopped_batch_as_a_needed_premise() {
     let (mut p, d) = cap();
-    p.contradicted_by.remove(&Hypothesis::BatchItemsIsolated);
+    p.contradicted_by.remove(&Hypothesis::BatchReadIsolated);
     let j = judge(&p, &d);
     let liv01 = property(&j, PropId::Liv01);
     let premise = liv01
         .premises
         .iter()
-        .find(|x| x.hypotheses == [Hypothesis::BatchItemsIsolated])
+        .find(|x| x.hypotheses == [Hypothesis::BatchReadIsolated])
         .unwrap_or_else(|| panic!("{:?}", liv01.premises));
     assert_eq!(premise.need, Need::Needed);
     assert_eq!(premise.support, Support::Unsourced);
@@ -244,7 +244,7 @@ fn keel_rejects_the_stopped_batch_once_the_code_contradicts_isolation() {
 }
 
 /// Without the exceptions, the documented losses hide the stopped batch: LIV-01 fails with
-/// every hypothesis asserted, and the contradiction of batch_items_isolated changes nothing.
+/// every hypothesis asserted, and the contradiction of batch_read_isolated changes nothing.
 #[test]
 fn without_the_exceptions_the_documented_losses_hide_the_stopped_batch() {
     let (mut p, d) = cap();

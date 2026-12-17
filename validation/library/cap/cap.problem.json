@@ -106,7 +106,7 @@
         "note": "CAP is documented for several instances sharing one database"
       }
     ],
-    "batch_items_isolated": [
+    "batch_read_isolated": [
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP.PostgreSql/IDataStorage.PostgreSql.cs",
         "line": 367,

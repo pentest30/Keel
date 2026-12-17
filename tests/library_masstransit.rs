@@ -1,7 +1,7 @@
 //! MassTransit v8.5.13's bus outbox (MassTransit/MassTransit tag v8.5.13, commit 42e28676),
 //! EF Core with PostgreSQL and RabbitMQ, modeled from the code in
 //! `validation/library/masstransit/`. Each asserted hypothesis cites the library or its
-//! documentation; batch_items_isolated is contradicted by the code and a bench test
+//! documentation; batch_process_isolated is contradicted by the code and a bench test
 //! (`validation/library/masstransit/bench`); fair_progress has no source. No documented loss,
 //! so no exception. This keeps the verdict that `validation/library/masstransit/REPORT.md`
 //! reports.
@@ -14,7 +14,7 @@ use keel::verify::{Counterexample, PropId, Verdict};
 use serde_json::Value;
 
 const PIN: &str = "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:";
-const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
+const STOP: &str = "BATCH: a record that fails at every processing enters the outbox relay's batch; the records the pass reaches after it do not advance";
 
 fn masstransit() -> (Problem, Protocol) {
     let p: Problem = serde_json::from_str(include_str!(
@@ -124,7 +124,7 @@ fn without_the_citations_the_stopped_batch_is_an_unsourced_premise() {
     let premise = liv01
         .premises
         .iter()
-        .find(|x| x.hypotheses == [Hypothesis::BatchItemsIsolated])
+        .find(|x| x.hypotheses == [Hypothesis::BatchProcessIsolated])
         .unwrap_or_else(|| panic!("{:?}", liv01.premises));
     assert_eq!(premise.need, Need::Needed);
     assert_eq!(premise.support, Support::Unsourced);

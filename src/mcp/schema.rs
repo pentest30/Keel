@@ -475,7 +475,7 @@ fn protocol() -> Value {
             "workers": "Array of background workers, possibly empty. Each is {\"worker\": ..., fields}.",
             "dedup": "\"none\" | \"atomic\": the consumer's deduplication.",
             "acks_failures": "Optional boolean, default false. Weaker than a consumer should be, never synthesized: the consumer acknowledges a delivery even when its handler fails, so the failed effect is never applied.",
-            "batched": "Optional array of component names (outbox_relay, outbox_cleanup, projector, log_expiry, history_relay, history_expiry, resolver, journal_projector, journal_relay, journal_expiry, consumer), each one the design has: the components whose pass reads a batch of records and processes it in one go (a retry job that fetches its waiting rows, a consumer that takes a batch of messages). Without assumes.batch_items_isolated, one record that fails at every pass stops the whole pass: no record of the batch advances.",
+            "batched": "Optional array of component names (outbox_relay, outbox_cleanup, projector, log_expiry, history_relay, history_expiry, resolver, journal_projector, journal_relay, journal_expiry, consumer), each one the design has: the components whose pass reads a batch of records and processes it in one go (a retry job that fetches its waiting rows, a consumer that takes a batch of messages). Without assumes.batch_read_isolated, one record that cannot be read stops the whole pass: no record of the batch advances. Without assumes.batch_process_isolated, one record whose processing (its send, its apply) always fails holds the records the pass reaches after it.",
             "outside_model": "Optional array of {\"mechanism\": text, \"affects\": [property ids, optional]}: what the system does that no primitive expresses (a lease that can expire mid-send, a compensation, several targets per send). Never approximate such a mechanism with a primitive whose traces do not include all of its traces: declare it here. Every property it affects (all of them when affects is empty) is UNKNOWN unless a counterexample rejects it.",
             "evidence": "Optional; what supports each fact of the design (keel_schema part=evidence). Never changes a verdict.",
         },
@@ -747,6 +747,17 @@ mod unit {
                 .iter()
                 .all(|p| !p["checked_when"].as_array().unwrap().is_empty())
         );
+        let hypotheses: Vec<&str> = v["problem"]["hypotheses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(hypotheses.len(), crate::hypotheses::Hypothesis::ALL.len());
+        for h in ["batch_read_isolated", "batch_process_isolated"] {
+            assert!(hypotheses.contains(&h), "{h} not described");
+        }
+        assert!(!hypotheses.contains(&"batch_items_isolated"));
         let caps = v["problem"]["capabilities"].as_array().unwrap();
         assert_eq!(caps.len(), Capability::ALL.len());
         assert!(describe("nope").is_err());
