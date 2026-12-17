@@ -1340,7 +1340,7 @@ fn weaker_assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
         }
         // Aging needs no failure: time passes whatever the model turns on.
         if skips_aged {
-            a.push("The relay leaves out of its read the rows older than an age: time is not modeled, so a pending row may age out at any moment, and eventually does if it stays pending; it stays in the outbox and is never sent. A record that stops or stalls the relay's batch ages out too, which ends the stop (once per run).".into());
+            a.push("The relay leaves out of its read the rows older than an age: time is not modeled, so a pending row may age out at any moment, and eventually does if it stays pending; it stays in the outbox and the relay never sends it (a DISPATCH of the operation's own row, which reads it by id, still does). A record that stops or stalls the relay's batch ages out too, which ends the stop (once per run).".into());
         }
     }
     if proto.acks_failures {

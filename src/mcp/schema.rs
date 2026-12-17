@@ -389,7 +389,7 @@ fn protocol() -> Value {
         "Weaker than a relay should be, never synthesized: stops retrying a row once its retries fail and marks it failed, so it is never sent again.",
     );
     outbox_relay_fields["skips_aged"] = opt(
-        "Never synthesized: the relay's read leaves out rows older than an age (a MaxAge). Time is not modeled, so a pending row may age out at any moment, and eventually does if it stays pending: it stays in the outbox and is never sent (behavior relay_skips_aged). A record that stops or stalls the relay's batch ages out too, which ends the stop.",
+        "Never synthesized: the relay's read leaves out rows older than an age (a MaxAge). Time is not modeled, so a pending row may age out at any moment, and eventually does if it stays pending: it stays in the outbox and the relay never sends it (behavior relay_skips_aged); a dispatch of the operation's own row, which reads it by id, still sends it. A record that stops or stalls the relay's batch ages out too, which ends the stop.",
     );
     let workers = vec![
         worker_entry(

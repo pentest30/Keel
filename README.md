@@ -875,7 +875,8 @@ relay's results do not depend on the aggregate count.
 - **A relay that skips aged rows** (`skips_aged`), also never synthesized: its read leaves
   out rows older than an age (a `MaxAge`). Aging needs no failure: time is not modeled, so
   a pending row may age out at any moment, and eventually does if it stays pending. The
-  aged row stays in the outbox (INV-03 holds) and is never sent (LIV-01 fails); an
+  aged row stays in the outbox (INV-03 holds) and the relay never sends it (LIV-01 fails;
+  a `dispatch` of the operation's own row reads it by id and still sends it); an
   archiver that deletes it is `outbox_cleanup` with `require_sent: false`. A record that
   stops or stalls the relay's batch ages out too, which ends the stop (once per run). The
   loss is the documented behavior `relay_skips_aged`: excepted on a property, Keel checks

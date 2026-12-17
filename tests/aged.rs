@@ -17,7 +17,7 @@ use keel::explore::explore;
 use keel::hypotheses::{Component, Hypothesis};
 use keel::liveness::find_fair_lasso;
 use keel::model::Row;
-use keel::protocol::{Protocol, Worker};
+use keel::protocol::{Protocol, Step, Worker};
 use keel::repair::{RepairOutcome, repair};
 use keel::spec::{Authority, Problem};
 use keel::synthesis::{enumerate, worker_code};
@@ -26,8 +26,11 @@ use serde_json::json;
 
 const AGED_ROW: &str =
     "its outbox row ages out: the relay leaves it out of its read (row kept, never sent)";
-const AGED_BATCH: &str =
+const AGED_STOP: &str =
     "BATCH: the failing record in the outbox relay's batch ages out; the pass reads past it";
+const AGED_STALL: &str =
+    "BATCH: the failing record in the outbox relay's batch ages out; the pass goes on past it";
+const DISPATCH_ACK: &str = "DISPATCH own outbox row -> broker, ACK received [P]";
 const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
 const STALL: &str = "BATCH: a record that fails at every processing enters the outbox relay's batch; the records the pass reaches after it do not advance";
 
@@ -123,7 +126,7 @@ fn skips_aged_is_a_flag_of_the_outbox_relay() {
 }
 
 /// Every hypothesis asserted, no failing record: the row still ages out, stays in the
-/// outbox, and is never sent.
+/// outbox, and the relay never sends it (the design has no `dispatch`).
 #[test]
 fn an_aged_row_is_kept_but_never_sent() {
     let p = db_first_problem();
@@ -154,17 +157,17 @@ fn an_aged_row_is_kept_but_never_sent() {
         for &(l, t) in es {
             let b = &g.states[t as usize];
             for e in 0..a.durable.len() {
-                if a.durable[e].outbox == Row::Failed {
+                if a.durable[e].outbox == Row::Aged {
                     assert_eq!(
                         b.durable[e].published, a.durable[e].published,
                         "{}",
                         g.labels[l as usize]
                     );
-                    assert_eq!(b.durable[e].outbox, Row::Failed);
+                    assert_eq!(b.durable[e].outbox, Row::Aged);
                 }
                 if g.labels[l as usize] == format!("op{}: {AGED_ROW}", e + 1) {
                     assert_eq!(a.durable[e].outbox, Row::Pending);
-                    assert_eq!(b.durable[e].outbox, Row::Failed);
+                    assert_eq!(b.durable[e].outbox, Row::Aged);
                     ages += 1;
                 }
             }
@@ -202,7 +205,9 @@ fn aging_ends_a_stopped_read() {
     assert_eq!(liv01.verdict, Verdict::Rejected, "{}", liv01.detail);
     let trace = actions(liv01);
     assert!(
-        trace.iter().any(|a| is_row_age_out(a) || a == AGED_BATCH),
+        trace
+            .iter()
+            .any(|a| is_row_age_out(a) || a == AGED_STOP || a == AGED_STALL),
         "{trace:#?}"
     );
 
@@ -215,7 +220,9 @@ fn aging_ends_a_stopped_read() {
     let trace = actions(liv01);
     assert!(trace.iter().any(|a| a == STOP), "{trace:#?}");
     assert!(
-        !trace.iter().any(|a| is_row_age_out(a) || a == AGED_BATCH),
+        !trace
+            .iter()
+            .any(|a| is_row_age_out(a) || a == AGED_STOP || a == AGED_STALL),
         "{trace:#?}"
     );
     let Some(Counterexample::Liveness { until, .. }) = &liv01.counterexample else {
@@ -249,25 +256,23 @@ fn an_aged_failing_record_ends_its_block_for_the_run() {
         for &(l, t) in es {
             let label = g.labels[l as usize].as_str();
             let b = &g.states[t as usize];
-            if label == AGED_BATCH {
+            // Each age-out ends its own record's block, with its own label.
+            if label == AGED_STOP {
+                assert!(a.is_blocked(relay), "{}", a.describe());
+                assert!(!b.is_blocked(relay) && b.block_aged_out(relay));
+                assert_eq!(a.is_stalled(relay), b.is_stalled(relay));
+                unblocked = true;
+            }
+            if label == AGED_STALL {
+                assert!(a.is_stalled(relay), "{}", a.describe());
+                assert!(!b.is_stalled(relay) && b.stall_aged_out(relay));
+                assert_eq!(a.is_blocked(relay), b.is_blocked(relay));
                 assert!(
-                    a.is_blocked(relay) || a.is_stalled(relay),
+                    (0..b.durable.len()).all(|e| !b.is_behind(relay, e)),
                     "{}",
-                    a.describe()
+                    b.describe()
                 );
-                if a.is_blocked(relay) && !b.is_blocked(relay) {
-                    assert!(b.block_aged_out(relay));
-                    unblocked = true;
-                }
-                if a.is_stalled(relay) && !b.is_stalled(relay) {
-                    assert!(b.stall_aged_out(relay));
-                    assert!(
-                        (0..b.durable.len()).all(|e| !b.is_behind(relay, e)),
-                        "{}",
-                        b.describe()
-                    );
-                    unstalled = true;
-                }
+                unstalled = true;
             }
             if label == STOP {
                 assert!(!a.block_aged_out(relay), "{}", a.describe());
@@ -304,7 +309,7 @@ fn aging_is_fair() {
     assert!(g.complete);
     let mut seen = 0;
     for (l, label) in g.labels.iter().enumerate() {
-        if is_row_age_out(label) || label == AGED_BATCH {
+        if is_row_age_out(label) || label == AGED_STOP || label == AGED_STALL {
             assert!(g.fair[l], "{label}");
             seen += 1;
         }
@@ -312,6 +317,40 @@ fn aging_is_fair() {
     assert!(seen > 0);
     assert!(find_fair_lasso(&g, |s| s.is_blocked(relay)).is_none());
     assert!(find_fair_lasso(&g, |s| s.is_stalled(relay)).is_none());
+}
+
+/// The relay's read leaves an aged row out, but the handler's DISPATCH reads its own row
+/// by id and still sends it; a failed send, a lost ACK or a crash after the send leaves it
+/// aged.
+#[test]
+fn dispatch_still_sends_an_aged_row() {
+    let p = db_first_problem();
+    let mut d = aging("outbox");
+    d.steps.push(Step::Dispatch);
+    let g = explore(&p, &d, p.limits.max_states);
+    assert!(g.complete);
+    let mut acked = false;
+    for (a, es) in g.states.iter().zip(&g.edges) {
+        for &(l, t) in es {
+            let label = g.labels[l as usize].as_str();
+            let b = &g.states[t as usize];
+            for e in (0..a.durable.len()).filter(|&e| a.durable[e].outbox == Row::Aged) {
+                let op = format!("op{}", e + 1);
+                if label == format!("{op}: {DISPATCH_ACK}") {
+                    assert_eq!(b.durable[e].outbox, Row::Sent);
+                    // One more copy (counters saturate at 2).
+                    assert_eq!(b.durable[e].published, (a.durable[e].published + 1).min(2));
+                    acked = true;
+                } else if label.starts_with(&format!("{op}: DISPATCH"))
+                    || label.starts_with(&format!("CRASH after {op}'s DISPATCH"))
+                {
+                    assert_eq!(b.durable[e].outbox, Row::Aged, "{label}");
+                    assert!(label.ends_with("(row stays aged)"), "{label}");
+                }
+            }
+        }
+    }
+    assert!(acked, "no DISPATCH ACK edge from an aged row to a sent one");
 }
 
 /// Review Focus 3: on an ordered relay, an aged earlier row of the aggregate does not hold
@@ -328,7 +367,7 @@ fn an_aged_row_does_not_hold_its_aggregate() {
             (0..2).any(|e| {
                 let f = 1 - e;
                 let (de, df) = (a.durable[e], a.durable[f]);
-                de.outbox == Row::Failed
+                de.outbox == Row::Aged
                     && !de.p()
                     && de.seq > 0
                     && df.seq > de.seq

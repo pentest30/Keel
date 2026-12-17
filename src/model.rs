@@ -40,10 +40,21 @@ pub enum Row {
     Absent,
     Pending,
     Sent,
-    /// A relay that gives up marked the row failed, or the row aged out of the read of a
-    /// relay that skips aged rows: the row still holds the event, but nothing sends it
-    /// again.
+    /// A relay that gives up marked the row failed: the row still holds the event, but
+    /// nothing sends it again.
     Failed,
+    /// The row aged out of the read of a relay that skips aged rows (`skips_aged`): the
+    /// row still holds the event and the relay never reads it again, but the handler's own
+    /// DISPATCH, which reads its row by id, still sends it.
+    Aged,
+}
+
+impl Row {
+    /// A row the handler's DISPATCH sends: a pending one, or one only the relay's read
+    /// leaves out because it aged.
+    pub fn dispatchable(self) -> bool {
+        matches!(self, Row::Pending | Row::Aged)
+    }
 }
 
 /// Durable facts for one operation identity e. A, D and P are historical (never revoked).
@@ -124,10 +135,11 @@ impl Durable {
     pub fn p(&self) -> bool {
         self.published > 0
     }
-    /// R(e): durable information sufficient to publish the event later. A failed outbox
-    /// row still holds it, even though no worker sends it again (LIV-01 reports that).
+    /// R(e): durable information sufficient to publish the event later. A failed or aged
+    /// outbox row still holds it, even though no worker sends it again (LIV-01 reports
+    /// that).
     pub fn recoverable_publication(&self) -> bool {
-        matches!(self.outbox, Row::Pending | Row::Failed)
+        matches!(self.outbox, Row::Pending | Row::Failed | Row::Aged)
             || self.staged
             || self.history
             || self.log
@@ -214,8 +226,8 @@ impl State {
     }
 
     /// An operation of the same aggregate, authorized before `e`, is not yet visible.
-    /// Ordered workers wait on it (head-of-line), unless a relay gave up on its row and
-    /// moved on.
+    /// Ordered workers wait on it (head-of-line), unless a relay gave up on its row, or
+    /// its row aged out of the relay's read, and the relay moved on.
     pub fn earlier_unpublished(&self, p: &Problem, e: usize) -> bool {
         let se = self.durable[e].seq;
         se > 0
@@ -225,7 +237,7 @@ impl State {
                     && d.seq > 0
                     && d.seq < se
                     && !d.p()
-                    && d.outbox != Row::Failed
+                    && !matches!(d.outbox, Row::Failed | Row::Aged)
             })
     }
 
@@ -294,6 +306,7 @@ impl State {
                 Row::Pending => f.push("outbox:pending".into()),
                 Row::Sent => f.push("outbox:sent".into()),
                 Row::Failed => f.push("outbox:failed".into()),
+                Row::Aged => f.push("outbox:aged".into()),
             }
             if d.staged {
                 f.push("staged".into());
@@ -543,20 +556,22 @@ pub fn successors_of(
             }
         }
         // A handler at its DISPATCH may have sent its row when the process crashes, before
-        // marking it: the message is out, the row stays pending, and the client has no
-        // answer. The crash is the same application crash as above.
+        // marking it: the message is out, the row stays as it was (pending, or aged), and
+        // the client has no answer. The crash is the same application crash as above.
         for e in (0..s.durable.len()).filter(|&e| on(e)) {
             let v = s.volatile[e];
+            let row = s.durable[e].outbox;
             if v.status == HandlerStatus::Running
                 && proto.steps[v.pc as usize] == Step::Dispatch
-                && s.durable[e].outbox == Row::Pending
+                && row.dispatchable()
             {
                 let mut sent = t.clone();
                 sent.durable[e].publish();
                 out.push(Transition {
                     label: format!(
-                        "CRASH after {}'s DISPATCH sent its own outbox row, before marking (row stays pending)",
-                        op_name(e)
+                        "CRASH after {}'s DISPATCH sent its own outbox row, before marking (row stays {})",
+                        op_name(e),
+                        stays(row)
                     ),
                     fair: false,
                     next: sent,
@@ -691,12 +706,17 @@ pub fn successors_of(
     out
 }
 
+/// How a row a DISPATCH did not mark is left, in labels.
+fn stays(row: Row) -> &'static str {
+    if row == Row::Aged { "aged" } else { "pending" }
+}
+
 /// A relay with `skips_aged` leaves out of its read the rows older than an age. Keel does
 /// not model time, so any pending row may reach its age at any moment (a relay slower than
 /// the age, an age at or below the relay's minimum message age), including while the relay
 /// is stopped, stalled or held at head-of-line. Aging is fair: a row that stays pending
 /// eventually ages. An aged row stays in the outbox, marked so the relay never reads it
-/// again (`Row::Failed`, as for a row the relay gave up on).
+/// again (`Row::Aged`); the handler's DISPATCH, which reads its row by id, still sends it.
 ///
 /// The record that stopped or stalled the relay's batch ages too, and then the stop or the
 /// stall ends. That record is not one of the operations, so the model records only that it
@@ -707,7 +727,7 @@ pub fn successors_of(
 fn aging(s: &State, on: &impl Fn(usize) -> bool, out: &mut Vec<Transition>) {
     for e in (0..s.durable.len()).filter(|&e| on(e) && s.durable[e].outbox == Row::Pending) {
         let mut t = s.clone();
-        t.durable[e].outbox = Row::Failed;
+        t.durable[e].outbox = Row::Aged;
         out.push(Transition {
             label: format!(
                 "{}: its outbox row ages out: the relay leaves it out of its read (row kept, never sent)",
@@ -718,16 +738,15 @@ fn aging(s: &State, on: &impl Fn(usize) -> bool, out: &mut Vec<Transition>) {
         });
     }
     let c = Component::OutboxRelay;
-    let label = format!(
-        "BATCH: the failing record in the {}'s batch ages out; the pass reads past it",
-        c.label()
-    );
     if s.is_blocked(c) {
         let mut t = s.clone();
         t.blocked &= !bit(c);
         t.block_aged |= bit(c);
         out.push(Transition {
-            label: label.clone(),
+            label: format!(
+                "BATCH: the failing record in the {}'s batch ages out; the pass reads past it",
+                c.label()
+            ),
             fair: true,
             next: t,
         });
@@ -740,7 +759,10 @@ fn aging(s: &State, on: &impl Fn(usize) -> bool, out: &mut Vec<Transition>) {
             d.behind &= !bit(c);
         }
         out.push(Transition {
-            label,
+            label: format!(
+                "BATCH: the failing record in the {}'s batch ages out; the pass goes on past it",
+                c.label()
+            ),
             fair: true,
             next: t,
         });
@@ -1154,7 +1176,9 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
         // transition; a crash after it, before the mark, is in `successors_of`.
         Step::Dispatch => {
             let relay = proto.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
-            if d.outbox == Row::Pending {
+            // An aged row is sent as a pending one: only the relay's read leaves it out.
+            if d.outbox.dispatchable() {
+                let left = stays(d.outbox);
                 let mut t = s.clone();
                 t.durable[e].publish();
                 t.durable[e].outbox = Row::Sent;
@@ -1168,7 +1192,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     let mut t = s.clone();
                     advance(&mut t, e, len);
                     emit(
-                        "DISPATCH fails: broker unavailable (row stays pending)".into(),
+                        format!("DISPATCH fails: broker unavailable (row stays {left})"),
                         false,
                         t,
                     );
@@ -1178,7 +1202,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     t.durable[e].publish();
                     advance(&mut t, e, len);
                     emit(
-                        "DISPATCH own outbox row -> broker, ACK lost (row stays pending)".into(),
+                        format!("DISPATCH own outbox row -> broker, ACK lost (row stays {left})"),
                         false,
                         t,
                     );
@@ -1309,7 +1333,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
         }
         Worker::OutboxCleanup { require_sent } => {
             if d.outbox == Row::Sent
-                || (matches!(d.outbox, Row::Pending | Row::Failed)
+                || (matches!(d.outbox, Row::Pending | Row::Failed | Row::Aged)
                     && !require_sent
                     && !p.excepts(Behavior::ExpiryBeforeDone))
             {
