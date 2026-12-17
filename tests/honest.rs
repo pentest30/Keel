@@ -437,3 +437,27 @@ fn a_contradicted_unmodeled_premise_is_unknown_with_its_citation() {
     assert_eq!(inv04.verdict, Verdict::Unknown);
     assert_eq!(inv04.cause, Cause::EveryHypothesis);
 }
+
+/// INV-14 (added after Brighter): a confirmed message stays held by the broker until a
+/// consumer takes it. Checked only when required. Keel has no trace of a broker dropping a
+/// confirmed message, so the property is decided by broker_keeps_accepted alone: VERIFIED
+/// with it, UNKNOWN without it, never VERIFIED by default.
+#[test]
+fn a_held_message_rests_on_the_broker_premise_alone() {
+    let mut p = db_first_problem();
+    assert!(
+        !verify(&p, &proto("outbox"))
+            .properties
+            .iter()
+            .any(|x| x.id == PropId::Inv14)
+    );
+    p.requirements.broker_holds_confirmed = true;
+    assert_eq!(
+        prop(&verify(&p, &proto("outbox")), PropId::Inv14),
+        Verdict::Verified
+    );
+    p.assumes.remove(&Hypothesis::BrokerKeepsAccepted);
+    let r = verify(&p, &proto("outbox"));
+    assert_eq!(prop(&r, PropId::Inv14), Verdict::Unknown);
+    assert_eq!(prop(&r, PropId::Inv01), Verdict::Verified);
+}

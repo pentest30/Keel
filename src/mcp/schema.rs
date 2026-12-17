@@ -104,6 +104,9 @@ fn requirement_meaning(name: &str) -> &'static str {
         "per_key_convergence" => {
             "The newest event of each aggregate is eventually the last one applied (an order-sensitive consumer converges)."
         }
+        "broker_holds_confirmed" => {
+            "A message the broker confirmed stays held by the broker until a consumer takes it (no broker restart drops it). Decided by the premise broker_keeps_accepted, which Keel does not model."
+        }
         _ => "",
     }
 }
@@ -119,9 +122,10 @@ fn enabled_by() -> (Vec<PropId>, Vec<(String, Vec<PropId>)>) {
     r.eventual_consumer_effect = false;
     r.per_key_order = false;
     r.per_key_convergence = false;
+    r.broker_holds_confirmed = false;
     base.failures.append_dedup_window = false;
     let always = properties_for(&base);
-    let toggles: [Toggle; 8] = [
+    let toggles: [Toggle; 9] = [
         ("requirements.db_first_visibility", |p| {
             p.requirements.db_first_visibility = true
         }),
@@ -142,6 +146,9 @@ fn enabled_by() -> (Vec<PropId>, Vec<(String, Vec<PropId>)>) {
         }),
         ("requirements.per_key_convergence", |p| {
             p.requirements.per_key_convergence = true
+        }),
+        ("requirements.broker_holds_confirmed", |p| {
+            p.requirements.broker_holds_confirmed = true
         }),
         ("failures.append_dedup_window", |p| {
             p.failures.append_dedup_window = true
@@ -183,6 +190,7 @@ fn problem() -> Value {
         ("eventual_consumer_effect", true),
         ("per_key_order", false),
         ("per_key_convergence", false),
+        ("broker_holds_confirmed", false),
     ]
     .iter()
     .map(|(name, required)| {

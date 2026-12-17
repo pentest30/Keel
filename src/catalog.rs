@@ -466,6 +466,7 @@ pub fn db_first_problem() -> Problem {
             eventual_consumer_effect: true,
             per_key_order: false,
             per_key_convergence: false,
+            broker_holds_confirmed: false,
         },
         domain: Domain {
             stock: 100,
