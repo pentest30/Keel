@@ -1,0 +1,148 @@
+{
+  "schema": "keel.problem/0.1",
+  "name": "Brighter 10.8.2 outbox: PostgreSQL, RabbitMQ async transport, default options",
+  "allowed_authorities": [
+    "database"
+  ],
+  "capabilities": {
+    "atomic_local_transaction": "yes"
+  },
+  "requirements": {
+    "db_first_visibility": true,
+    "at_most_once_effect": false,
+    "eventual_publication": true,
+    "eventual_materialization": true,
+    "eventual_consumer_effect": false
+  },
+  "domain": {
+    "stock": 2,
+    "quantities": [
+      1,
+      1
+    ]
+  },
+  "failures": {
+    "max_crashes": 1,
+    "client_retries": false,
+    "lost_acks": true,
+    "db_rollback": true,
+    "broker_unavailable": true
+  },
+  "limits": {
+    "max_states": 500000,
+    "max_steps": 1
+  },
+  "assumes": [
+    "commit_errors_propagate",
+    "relay_marks_only_sent_rows",
+    "workers_keep_no_volatile_state"
+  ],
+  "evidence": {
+    "capability.atomic_local_transaction": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/RelationDatabaseOutbox.cs",
+        "line": 1334,
+        "end_line": 1338,
+        "note": "PostgreSQL transaction of the caller, shared by the business write and the outbox insert"
+      }
+    ],
+    "assumes.commit_errors_propagate": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 295,
+        "end_line": 308,
+        "quote": "if (!written)\n                throw new ChannelFailureException",
+        "note": "a failed outbox write throws to the caller, who does not commit"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/RelationDatabaseOutbox.cs",
+        "line": 1344,
+        "end_line": 1349,
+        "quote": "if (!IsExceptionUniqueOrDuplicateIssue(exception))\n                {\n                    throw;",
+        "note": "only a duplicate key is swallowed (the same message id deposited twice); PostgreSQL then aborts the transaction, so the commit fails too"
+      }
+    ],
+    "assumes.relay_marks_only_sent_rows": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 915,
+        "end_line": 948,
+        "quote": "await _asyncOutbox.MarkDispatchedAsync(result.MessageId, dispatchedContext, dispatchedAt.Value,",
+        "note": "each message is marked by its own id, in the broker's ack callback"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Outbox.PostgreSql/PostgreSqlQueries.cs",
+        "line": 23,
+        "quote": "UPDATE {0} SET \\\"dispatched\\\" = @DispatchedAt WHERE \\\"messageid\\\" = @MessageId",
+        "note": "one row per update, no range or watermark"
+      }
+    ],
+    "assumes.workers_keep_no_volatile_state": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 762,
+        "end_line": 764,
+        "note": "every sweep reads the undispatched rows from the database; the dispatched mark is written only on the broker's ack, so a crash between the send and the ack leaves the row undispatched and the next sweep sends it again. In memory are only the circuit breaker (it delays a topic) and the metrics' pending confirmations"
+      },
+      {
+        "source": "validation/library/brighter/bench/Program.cs",
+        "note": "bench test kill-after-commit (results.txt): a process killed after its commit, before ClearOutbox, loses nothing; the sweeper of another process sends all 5 messages"
+      }
+    ]
+  },
+  "contradicted_by": {
+    "batch_items_isolated": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/RelationDatabaseOutbox.cs",
+        "line": 1697,
+        "end_line": 1712,
+        "quote": "messages.Add(MapAMessage(dr));",
+        "note": "a sweep reads its batch in one query and maps every row inside the read loop, with no catch per row: one row that fails to map fails the whole read (the sends after it are isolated, OutboxProducerMediator.cs:1314-1366, but the read is not)"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 787,
+        "end_line": 791,
+        "quote": "Log.ErrorWhileDispatchingFromOutbox(s_logger, e);",
+        "note": "the failed read is logged and the next sweep reads the same batch, newest first (PostgreSqlQueries.cs:8), and fails the same way; nothing sets the row aside"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/Serialization/DictionaryStringObjectJsonConverter.cs",
+        "line": 99,
+        "end_line": 103,
+        "quote": "return reader.GetDecimal();",
+        "note": "how such a row is written by Brighter alone: a number in the header bag that is not an Int32 is read back with GetDecimal, which fails past decimal's range; the writer (RelationDatabaseOutbox.cs:1633) writes a double such as 1e30 without complaint"
+      },
+      {
+        "source": "validation/library/brighter/bench/Program.cs",
+        "note": "bench tests unreadable-header and unreadable-row (results.txt): a message whose header bag holds 1e30, written through Brighter's own mapper and outbox, or one row whose MessageType is changed by hand, stops the sweeper for every message; deleting the row releases the others at once. Same code on master fc5d04ac (read, not run)"
+      }
+    ],
+    "single_instance(outbox_relay)": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Extensions.DependencyInjection/ServiceCollectionExtensions.cs",
+        "line": 538,
+        "end_line": 542,
+        "quote": "return busConfiguration.DistributedLock ?? new InMemoryLock();",
+        "note": "the sweeper's lock is in-memory by default"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/InMemoryLock.cs",
+        "line": 31,
+        "end_line": 33,
+        "quote": "please note this will only provide a lock localised to your process",
+        "note": "documented: each instance of the service runs its own sweeper"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 449,
+        "end_line": 514,
+        "note": "ClearOutboxAsync, called by the application after its commit, sends outside the sweeper's lock: even one process has two senders"
+      },
+      {
+        "source": "validation/library/brighter/bench/Program.cs",
+        "note": "bench test two-sweepers (results.txt): two processes sweep the same outbox; the 40 messages are all delivered, each of them twice"
+      }
+    ]
+  }
+}

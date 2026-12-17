@@ -1,0 +1,102 @@
+{
+  "id": "brighter-10.8.2-outbox",
+  "name": "Brighter 10.8.2 transactional outbox (PostgreSQL, RabbitMQ async)",
+  "description": "DepositPostAsync with the caller's transaction provider writes the message to the outbox in the caller's transaction; ClearOutboxAsync after the commit, and the TimedOutboxSweeper every 5 s, send undispatched messages; a message is marked dispatched when RabbitMQ confirms it. Default options.",
+  "authority": "database",
+  "steps": [
+    {
+      "primitive": "db_commit",
+      "check": false,
+      "effect": true,
+      "outbox": true,
+      "history": false
+    }
+  ],
+  "workers": [
+    {
+      "worker": "outbox_relay",
+      "ordered": false
+    }
+  ],
+  "batched": [
+    "outbox_relay"
+  ],
+  "dedup": "none",
+  "evidence": {
+    "design.authority": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/RelationDatabaseOutbox.cs",
+        "line": 1334,
+        "end_line": 1338,
+        "quote": "command.Transaction = await transactionProvider.GetTransactionAsync(cancellationToken)",
+        "note": "the outbox row is written with the caller's open transaction: the decision is the caller's commit"
+      }
+    ],
+    "design.steps[0]": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 295,
+        "end_line": 308,
+        "quote": "throw new ChannelFailureException($\"Could not write request {message.Id} to the outbox\");",
+        "note": "DepositPostAsync adds the message through the caller's transaction provider; nothing is sent before ClearOutbox, and Brighter refuses nothing (check false)"
+      }
+    ],
+    "design.workers[0]": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 449,
+        "end_line": 514,
+        "quote": "await DispatchAsync([message], requestContext, OutboxClearSource.Explicit, continueOnCapturedContext, cancellationToken);",
+        "note": "ClearOutboxAsync, called by the application after its commit, reads the deposited messages and sends them"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Outbox.Hosting/TimedOutboxSweeper.cs",
+        "line": 251,
+        "end_line": 284,
+        "quote": "await outBoxSweeper.SweepAsync();",
+        "note": "the TimedOutboxSweeper sends what is still undispatched, every TimerInterval (5 s), messages older than MinimumMessageAge (5 s), BatchSize 100 at a time"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.MessagingGateway.RMQ.Async/RmqMessageGateway.cs",
+        "line": 164,
+        "end_line": 167,
+        "quote": "publisherConfirmationsEnabled: true,",
+        "note": "the RabbitMQ producer always opens its channel with publisher confirms"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 915,
+        "end_line": 982,
+        "quote": "await _asyncOutbox.MarkDispatchedAsync(result.MessageId, dispatchedContext, dispatchedAt.Value,",
+        "note": "for a confirming producer the message is marked dispatched only in the confirmation callback, and only on success (unconfirmed false); a nack trips the topic and leaves the row undispatched"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/CircuitBreaker/OutboxCircuitBreakerOptions.cs",
+        "line": 34,
+        "end_line": 40,
+        "note": "gives_up false: no retry count is stored; a failed topic is only skipped for CooldownCount (10) sweeps or MaximumTripDuration (5 min), and the archiver removes only dispatched messages (OutboxArchiver.cs:159-174)"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Outbox.PostgreSql/PostgreSqlQueries.cs",
+        "line": 8,
+        "quote": "ORDER BY \\\"timestamp\\\" DESC LIMIT @Take OFFSET @Skip",
+        "note": "ordered false: the sweeper reads the newest undispatched messages first, and timestamp is set when the message is created, before the commit"
+      }
+    ],
+    "design.dedup": [
+      {
+        "source": "https://brightercommand.gitbook.io/paramore-brighter-documentation/",
+        "note": "publish path only: the consumer and its inbox are outside this model"
+      }
+    ],
+    "design.batched": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 762,
+        "end_line": 764,
+        "quote": "(await _asyncOutbox.OutstandingMessagesAsync(timeSinceSent, requestContext,",
+        "note": "a sweep reads up to BatchSize (100) undispatched messages in one query, then sends them one by one"
+      }
+    ]
+  }
+}

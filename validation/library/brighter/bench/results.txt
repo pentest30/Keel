@@ -1,0 +1,50 @@
+Brighter under test: 10.8.2+d79d5cd70fe830d061f382ad5c416056c055d304
+== kill-after-commit
+child exit code -1; undispatched after the kill: 5
+after the sweeper: 5 delivered, 5 distinct, 0 undispatched
+[kill-after-commit] RESULT: CONFIRMED: the sweeper delivered the 5 messages of the killed process.
+== poison-other-topic
+delivered 4 of the 4 ordinary messages; undispatched rows: 1; errors logged: 4
+first error: CommandProcessor: Exception whilst trying to publish message | AlreadyClosedException: Already closed: The AMQP operation was interrupted: AMQP close-reason, initiated by Peer, code=406, text='PRECONDITION_FAILED - message size 17825871 is larger than configured max size 16777216', classId=60, methodId=40
+[poison-other-topic] RESULT: CONFIRMED: the oversized message fails, the 4 others are delivered; it stays undispatched.
+== poison-same-topic
+delivered 4 of the 4 ordinary messages; undispatched rows: 1; errors logged: 4
+first error: CommandProcessor: Exception whilst trying to publish message | AlreadyClosedException: Already closed: The AMQP operation was interrupted: AMQP close-reason, initiated by Peer, code=406, text='PRECONDITION_FAILED - message size 17825880 is larger than configured max size 16777216', classId=60, methodId=40
+[poison-same-topic] RESULT: CONFIRMED: the oversized message fails on the same topic, the 4 others are delivered; it stays undispatched.
+== unreadable-row
+with the unreadable row, after 20 s: 0 of the 4 readable messages delivered; errors logged: 40
+first error: CommandProcessor: Error while dispatching from outbox | ArgumentException: Requested value 'MT_FUTURE' was not found.
+a sixth message, cleared explicitly: delivered
+after deleting the row: 5 distinct delivered in all
+[unreadable-row] RESULT: DEFECT REPRODUCED: one unreadable row stops the sweeper for every message; deleting it releases the 4 others at once.
+== unreadable-header
+Brighter's options write the bag as {"score":1E+30}; reading it back: JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Object]. Path: $ | LineNumber: 0 | BytePositionInLine: 14.
+the deposit succeeded; the row's header bag: {"score":1E+30}
+with the scored row, after 20 s: 0 of the 4 ordinary messages delivered; errors logged: 42
+first error: CommandProcessor: Error while dispatching from outbox | JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Object]. Path: $ | LineNumber: 0 | BytePositionInLine: 14.
+after deleting the row: 4 of 4 delivered
+[unreadable-header] RESULT: DEFECT REPRODUCED: a message whose header bag holds 1e30 is written, then stops the sweeper for every message until its row is deleted.
+== two-sweepers
+80 delivered, 40 distinct, 40 sent twice; 0 undispatched
+[two-sweepers] RESULT: CONFIRMED: two sweepers run at once; nothing lost, 40 of 40 messages sent twice.
+== backlog-after-outage
+250 commits with the broker down in 143.6 s
+before the stop: 1 delivered; after: 250 of the 250 delivered 40 s after the broker came back; 0 undispatched
+[backlog-after-outage] RESULT: CONFIRMED: the backlog of 250 drains, in 40 s.
+== broker-restart
+before the restart: 3 in the queue, 3 marked dispatched; after: 0 in the queue
+[broker-restart] RESULT: DOCUMENTED DEFAULT: the 3 messages, marked dispatched, are gone after the restart (transient by default).
+== broker-restart-durable
+before the restart: 3 in the queue, 3 marked dispatched; after: 3 in the queue
+[broker-restart-durable] RESULT: CONFIRMED: with PersistMessages and a durable exchange, the 3 messages survive the restart.
+== summary
+kill-after-commit        CONFIRMED: the sweeper delivered the 5 messages of the killed process.
+poison-other-topic       CONFIRMED: the oversized message fails, the 4 others are delivered; it stays undispatched.
+poison-same-topic        CONFIRMED: the oversized message fails on the same topic, the 4 others are delivered; it stays undispatched.
+unreadable-row           DEFECT REPRODUCED: one unreadable row stops the sweeper for every message; deleting it releases the 4 others at once.
+unreadable-header        DEFECT REPRODUCED: a message whose header bag holds 1e30 is written, then stops the sweeper for every message until its row is deleted.
+two-sweepers             CONFIRMED: two sweepers run at once; nothing lost, 40 of 40 messages sent twice.
+backlog-after-outage     CONFIRMED: the backlog of 250 drains, in 40 s.
+broker-restart           DOCUMENTED DEFAULT: the 3 messages, marked dispatched, are gone after the restart (transient by default).
+broker-restart-durable   CONFIRMED: with PersistMessages and a durable exchange, the 3 messages survive the restart.
+exit 0
