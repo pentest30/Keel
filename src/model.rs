@@ -511,6 +511,27 @@ pub fn successors_of(
                 };
             }
         }
+        // A handler at its DISPATCH may have sent its row when the process crashes, before
+        // marking it: the message is out, the row stays pending, and the client has no
+        // answer. The crash is the same application crash as above.
+        for e in (0..s.durable.len()).filter(|&e| on(e)) {
+            let v = s.volatile[e];
+            if v.status == HandlerStatus::Running
+                && proto.steps[v.pc as usize] == Step::Dispatch
+                && s.durable[e].outbox == Row::Pending
+            {
+                let mut sent = t.clone();
+                sent.durable[e].publish();
+                out.push(Transition {
+                    label: format!(
+                        "{}: DISPATCH own outbox row -> broker, then crash before marking (row stays pending)",
+                        op_name(e)
+                    ),
+                    fair: false,
+                    next: sent,
+                });
+            }
+        }
         out.push(Transition {
             label: "CRASH: application process (volatile state lost)".into(),
             fair: false,
@@ -1027,7 +1048,8 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
         }
         // The handler sends its own row by id, outside any batch: a stopped or stalled
         // batch of the relay does not hold it. Whatever happens to the send, the handler
-        // goes on and answers success; a crash during it is the ordinary crash transition.
+        // goes on and answers success. A crash before the send is the ordinary crash
+        // transition; a crash after it, before the mark, is in `successors_of`.
         Step::Dispatch => {
             let relay = proto.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
             if d.outbox == Row::Pending {

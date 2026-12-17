@@ -14,7 +14,7 @@
 use keel::catalog::{self, db_first_problem};
 use keel::explore::{Graph, explore};
 use keel::hypotheses::{Component, Hypothesis};
-use keel::model::State;
+use keel::model::{HandlerStatus, Row, State};
 use keel::protocol::{Protocol, Step};
 use keel::repair::{Edit, edits};
 use keel::spec::{Authority, Problem};
@@ -26,6 +26,8 @@ use std::collections::VecDeque;
 const SENT: &str = "DISPATCH own outbox row -> broker, ACK received [P]";
 const FAILS: &str = "DISPATCH fails: broker unavailable (row stays pending)";
 const ACK_LOST: &str = "DISPATCH own outbox row -> broker, ACK lost (row stays pending)";
+const CRASH_SENT: &str =
+    "DISPATCH own outbox row -> broker, then crash before marking (row stays pending)";
 const STOP: &str = "BATCH: a record that fails at every pass enters the outbox relay's batch; the pass stops at it, and no record of the batch advances";
 
 /// A catalog design with `dispatch` appended after its commit.
@@ -266,10 +268,11 @@ fn a_crash_in_dispatch_lets_the_client_retry() {
     let Some(Counterexample::Safety { trace, .. }) = &inv13.counterexample else {
         panic!("no safety counterexample: {}", inv13.detail);
     };
-    // The crash hits a handler that has committed and is at its dispatch (step 2).
+    // The crash hits a handler that has committed and is at its dispatch (step 2), before
+    // or after the dispatch's send.
     let crash = trace
         .iter()
-        .position(|s| s.action.starts_with("CRASH"))
+        .position(|s| s.action.starts_with("CRASH") || s.action.ends_with(CRASH_SENT))
         .unwrap_or_else(|| panic!("{trace:#?}"));
     assert!(
         crash > 0 && trace[crash - 1].state.contains("running@2"),
@@ -291,6 +294,37 @@ fn a_crash_in_dispatch_lets_the_client_retry() {
     // Without dispatch the commit is the last step: no crash leaves it unanswered.
     let without = verify(&p, &catalog::get("outbox").unwrap());
     assert_ne!(prop(&without, PropId::Inv13).verdict, Verdict::Rejected);
+}
+
+/// The application crashes after the dispatch's send, before its mark: the message is
+/// out, the row stays pending, and the handler is left crashed, so a client retry can
+/// replay the commit.
+#[test]
+fn a_crash_after_the_dispatch_send_leaves_the_row_pending() {
+    let p = db_first_problem();
+    let d = with_dispatch("outbox");
+    let g = explore(&p, &d, p.limits.max_states);
+    assert!(g.complete);
+    let found = g.states.iter().zip(&g.edges).any(|(a, es)| {
+        es.iter().any(|&(l, t)| {
+            let b = &g.states[t as usize];
+            (0..a.durable.len()).any(|e| {
+                g.labels[l as usize] == format!("op{}: {CRASH_SENT}", e + 1)
+                    && a.volatile[e].status == HandlerStatus::Running
+                    && a.durable[e].published == 0
+                    && b.durable[e].published == 1
+                    && b.durable[e].outbox == Row::Pending
+                    && b.volatile[e].status == HandlerStatus::Crashed
+                    && b.crashes == a.crashes + 1
+                    // A client retry follows from that state.
+                    && g.edges[t as usize].iter().any(|&(l2, _)| {
+                        g.labels[l2 as usize]
+                            == format!("op{}: client retries with the same operation id", e + 1)
+                    })
+            })
+        })
+    });
+    assert!(found, "no crash between the dispatch's send and its mark");
 }
 
 #[test]
