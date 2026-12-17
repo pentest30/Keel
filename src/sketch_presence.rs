@@ -63,6 +63,7 @@
 
 use crate::explore::{self, System};
 use crate::liveness::{Bottoms, bottom_components, fair_cycle_in};
+use crate::sourcing::{Export, ExportStep, Hypothesis, HypothesisUse, Sources, StepKind};
 use serde::Serialize;
 use std::fmt::Write as _;
 
@@ -392,6 +393,197 @@ impl Who {
             Who::Rec => None,
         }
     }
+}
+
+/// Who takes a step, named when a trace is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Actor {
+    Run(Who),
+    Client(usize),
+    Cache,
+    User,
+    Server(usize),
+}
+
+impl Actor {
+    fn name(self) -> String {
+        match self {
+            Actor::Run(w) => w.name(),
+            Actor::Client(i) => format!("{} client", conn_name(i)),
+            Actor::Cache => "cache".into(),
+            Actor::User => "user".into(),
+            Actor::Server(i) => format!("{} server", conn_name(i)),
+        }
+    }
+}
+
+/// The kinds of step, cited in a sources file as `step.<key>`: what each models in the
+/// code base. A kind that only a proposed design takes has no code yet.
+pub const STEPS: [StepKind; 33] = [
+    kind(
+        "open.entry",
+        "the open handler writes the connection's entry in the registry",
+    ),
+    kind(
+        "open.script",
+        "the open handler's script: writes the entry, deletes the expired ones, reads the registry, takes a version",
+    ),
+    kind("open.load", "the open handler loads the status row"),
+    kind(
+        "open.save",
+        "the open handler saves the status it decided, unless the value loaded is busy or unchanged",
+    ),
+    kind(
+        "open.write",
+        "the open handler updates the status row with a condition the update checks",
+    ),
+    kind(
+        "close.entry",
+        "the close handler removes the connection's entry",
+    ),
+    kind("close.read", "the close handler reads the registry"),
+    kind(
+        "close.purge",
+        "the close handler deletes the entries it read as expired",
+    ),
+    kind(
+        "close.script",
+        "the close handler's script: removes the entry, deletes the expired ones, reads the registry",
+    ),
+    kind("close.load", "the close handler loads the status row"),
+    kind(
+        "close.save",
+        "the close handler saves the status it decided, unless the value loaded is busy or unchanged",
+    ),
+    kind(
+        "close.write",
+        "the close handler updates the status row with a condition the update checks",
+    ),
+    kind(
+        "heartbeat.entry",
+        "the server handles a heartbeat: writes the connection's entry",
+    ),
+    kind("heartbeat.read", "the heartbeat reads the registry"),
+    kind(
+        "heartbeat.purge",
+        "the heartbeat deletes the entries it read as expired",
+    ),
+    kind(
+        "heartbeat.script",
+        "the heartbeat's script: writes the entry, deletes the expired ones, reads the registry",
+    ),
+    kind("heartbeat.load", "the heartbeat loads the status row"),
+    kind(
+        "heartbeat.save",
+        "the heartbeat saves the status it decided, unless the value loaded is busy or unchanged",
+    ),
+    kind(
+        "heartbeat.write",
+        "the heartbeat updates the status row with a condition the update checks",
+    ),
+    kind("reconciler.read", "the reconciler reads the registry"),
+    kind(
+        "reconciler.purge",
+        "the reconciler deletes the entries it read as expired",
+    ),
+    kind(
+        "reconciler.script",
+        "the reconciler's script: deletes the expired entries, reads the registry",
+    ),
+    kind("reconciler.load", "the reconciler loads the status row"),
+    kind(
+        "reconciler.save",
+        "the reconciler saves the status it decided, unless the value loaded is busy or unchanged",
+    ),
+    kind(
+        "reconciler.write",
+        "the reconciler updates the status row with a condition the update checks",
+    ),
+    kind(
+        "client.open",
+        "a client opens a connection; the server runs the open handler",
+    ),
+    kind(
+        "client.close",
+        "a client closes its connection; the server runs the close handler",
+    ),
+    kind("client.heartbeat", "a connected client sends a heartbeat"),
+    kind(
+        "cache.expiry",
+        "the entry of a connection no client refreshes expires",
+    ),
+    kind("user.load", "the user sets busy: the row is loaded"),
+    kind("user.save", "the user's busy status is saved"),
+    kind(
+        "fault.lapse",
+        "a live connection's heartbeats are missed and its entry expires",
+    ),
+    kind(
+        "fault.crash",
+        "a server stops: a handler, a heartbeat or a reconciler run stops between two steps, or a connection dies with no close handler",
+    ),
+];
+
+const fn kind(key: &'static str, text: &'static str) -> StepKind {
+    StepKind { key, text }
+}
+
+/// The hypotheses of the presence sketch, cited in a sources file as
+/// `assumes.<key>` or under `contradicted_by`.
+pub const HYPOTHESES: [Hypothesis; 1] = [Hypothesis {
+    key: "heartbeat_before_close",
+    statement: "a connection's heartbeat (a call on the connection) is done before its close handler starts",
+}];
+
+/// The kind of the next step of run `w`, at `pc`.
+fn run_kind(w: Who, pc: u8) -> &'static str {
+    const RUN: [[&str; 7]; 4] = [
+        [
+            "open.entry",
+            "",
+            "",
+            "open.script",
+            "open.load",
+            "open.save",
+            "open.write",
+        ],
+        [
+            "close.entry",
+            "close.read",
+            "close.purge",
+            "close.script",
+            "close.load",
+            "close.save",
+            "close.write",
+        ],
+        [
+            "heartbeat.entry",
+            "heartbeat.read",
+            "heartbeat.purge",
+            "heartbeat.script",
+            "heartbeat.load",
+            "heartbeat.save",
+            "heartbeat.write",
+        ],
+        [
+            "",
+            "reconciler.read",
+            "reconciler.purge",
+            "reconciler.script",
+            "reconciler.load",
+            "reconciler.save",
+            "reconciler.write",
+        ],
+    ];
+    let role = match w {
+        Who::Open(_) => 0,
+        Who::Close(_) => 1,
+        Who::Beat(_) => 2,
+        Who::Rec => 3,
+    };
+    let k = RUN[role][(pc - OWN) as usize];
+    debug_assert!(!k.is_empty(), "no kind for {w:?} at {pc}");
+    k
 }
 
 fn run_of(s: &State, w: Who) -> Run {
@@ -727,17 +919,23 @@ struct Succ {
     label: String,
     next: State,
     steady: bool,
+    kind: &'static str,
+    actor: Actor,
 }
 
 fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
     let mut out: Vec<Succ> = Vec::new();
-    let mut push = |(label, next): (String, State), steady: bool| {
-        out.push(Succ {
-            label,
-            next: renumbered(next),
-            steady,
-        });
-    };
+    let mut push =
+        |kind: &'static str, actor: Actor, (label, next): (String, State), steady: bool| {
+            out.push(Succ {
+                label,
+                next: renumbered(next),
+                steady,
+                kind,
+                actor,
+            });
+        };
+    let run = |w: Who, at: &State| (run_kind(w, run_of(at, w).pc), Actor::Run(w));
     let n = cfg.connections;
     // Runs in progress.
     for i in 0..n {
@@ -749,14 +947,17 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
                 Handler::Close => Who::Close(i),
                 h => unreachable!("a handler run in {h:?}"),
             };
-            push(advance(d, s, w), true);
+            let (k, a) = run(w, s);
+            push(k, a, advance(d, s, w), true);
         }
         if c.hb.pc != 0 {
-            push(advance(d, s, Who::Beat(i)), true);
+            let (k, a) = run(Who::Beat(i), s);
+            push(k, a, advance(d, s, Who::Beat(i)), true);
         }
     }
     if s.rec.pc != 0 {
-        push(advance(d, s, Who::Rec), true);
+        let (k, a) = run(Who::Rec, s);
+        push(k, a, advance(d, s, Who::Rec), true);
     }
     // Heartbeats of connected clients: the client sends one; the server handles it in the
     // steps of a heartbeat run.
@@ -766,6 +967,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
             let mut t = s.clone();
             t.conns[i].hb.pc = first_pc(d, Who::Beat(i));
             push(
+                "client.heartbeat",
+                Actor::Client(i),
                 (format!("{} client sends a heartbeat", conn_name(i)), t),
                 true,
             );
@@ -774,7 +977,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
     if d.reconciler && s.rec.pc == 0 {
         let mut t = s.clone();
         t.rec.pc = first_pc(d, Who::Rec);
-        push(advance(d, &t, Who::Rec), true);
+        let (k, a) = run(Who::Rec, &t);
+        push(k, a, advance(d, &t, Who::Rec), true);
     }
     // The entry of a connection no client refreshes expires.
     for i in 0..n {
@@ -782,6 +986,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
             let mut t = s.clone();
             t.entries[i] = Entry::Expired;
             push(
+                "cache.expiry",
+                Actor::Cache,
                 (format!("{}'s entry expires (no refresh)", conn_name(i)), t),
                 true,
             );
@@ -797,7 +1003,7 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
             t.status = Status::Busy;
             "the user saves busy".to_string()
         };
-        push((label, t), true);
+        push("user.save", Actor::User, (label, t), true);
     }
     // Clients.
     for i in 0..n {
@@ -808,7 +1014,12 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
             t.conns[i].live = true;
             t.conns[i].handler = Handler::Open;
             t.conns[i].run.pc = first_pc(d, Who::Open(i));
-            push((format!("{} opens", conn_name(i)), t), false);
+            push(
+                "client.open",
+                Actor::Client(i),
+                (format!("{} opens", conn_name(i)), t),
+                false,
+            );
         }
         if c.live {
             let mut t = s.clone();
@@ -817,7 +1028,12 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
                 t.conns[i].handler = Handler::Close;
                 t.conns[i].run.pc = first_pc(d, Who::Close(i));
             }
-            push((format!("{} closes", conn_name(i)), t), false);
+            push(
+                "client.close",
+                Actor::Client(i),
+                (format!("{} closes", conn_name(i)), t),
+                false,
+            );
         }
     }
     if cfg.manual && s.manual == 0 {
@@ -825,6 +1041,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
         t.manual = 1;
         t.manual_loaded = s.status;
         push(
+            "user.load",
+            Actor::User,
             (
                 format!("the user sets busy: loads the row ({})", s.status.name()),
                 t,
@@ -840,6 +1058,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
                 t.entries[i] = Entry::Expired;
                 t.lapses += 1;
                 push(
+                    "fault.lapse",
+                    Actor::Client(i),
                     (
                         format!(
                             "FAULT lapse: {}'s heartbeats are missed, its entry expires",
@@ -873,6 +1093,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
             }
             t.crashes += 1;
             push(
+                "fault.crash",
+                Actor::Server(i),
                 (
                     format!("FAULT crash: {}'s server stops, {what}", conn_name(i)),
                     t,
@@ -885,6 +1107,8 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
             t.rec = Run::default();
             t.crashes += 1;
             push(
+                "fault.crash",
+                Actor::Run(Who::Rec),
                 ("FAULT crash: the reconciler run stops".to_string(), t),
                 false,
             );
@@ -987,6 +1211,13 @@ pub enum Verdict {
 pub struct Step {
     pub action: String,
     pub state: String,
+    /// Who takes it.
+    pub actor: String,
+    /// Its kind (`STEPS`).
+    pub kind: &'static str,
+    /// The code its kind models, from the sources; empty without a source.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1025,6 +1256,9 @@ fn replay(g: &Graph, cfg: &Config, d: &Design, from: State, states: &[u32]) -> (
         steps.push(Step {
             action: x.label,
             state: describe(&x.next, cfg, d),
+            actor: x.actor.name(),
+            kind: x.kind,
+            sources: Vec::new(),
         });
         at = x.next;
     }
@@ -1191,6 +1425,7 @@ pub fn render_check(c: &Check) -> String {
     if let Some(cx) = &c.counterexample {
         for s in &cx.prefix {
             let _ = writeln!(out, "    - {}\n        [{}]", s.action, s.state);
+            cited(&mut out, s);
         }
         if c.prop == Prop::Converge {
             if cx.cycle.is_empty() {
@@ -1199,9 +1434,126 @@ pub fn render_check(c: &Check) -> String {
                 out.push_str("    then these steady steps repeat, and the row stays wrong:\n");
                 for s in &cx.cycle {
                     let _ = writeln!(out, "    ~ {}\n        [{}]", s.action, s.state);
+                    cited(&mut out, s);
                 }
             }
         }
+    }
+    out
+}
+
+fn cited(out: &mut String, s: &Step) {
+    if !s.sources.is_empty() {
+        let _ = writeln!(out, "        source: {}", s.sources.join(", "));
+    }
+}
+
+/// Fills each counterexample step's sources from its kind.
+pub fn cite(c: &mut Check, sources: &Sources) {
+    if let Some(cx) = &mut c.counterexample {
+        for s in cx.prefix.iter_mut().chain(cx.cycle.iter_mut()) {
+            s.sources = sources.step(s.kind);
+        }
+    }
+}
+
+/// A failing check's counterexample, structured, with the code each step models when
+/// sources are given; `None` when the check has no counterexample.
+pub fn export(c: &Check, sources: Option<&Sources>) -> Option<Export> {
+    let cx = c.counterexample.as_ref()?;
+    let step = |s: &Step| ExportStep {
+        actor: s.actor.clone(),
+        kind: s.kind.to_string(),
+        text: s.action.clone(),
+        state: s.state.clone(),
+        fault: s.kind.starts_with("fault."),
+        sources: sources.map(|x| x.step(s.kind)).unwrap_or_default(),
+    };
+    let key = HYPOTHESES[0].key.to_string();
+    let (assumed, withdrawn) = if c.heartbeat_before_close {
+        (vec![key], Vec::new())
+    } else {
+        (Vec::new(), vec![key])
+    };
+    Some(
+        Export {
+            sketch: "presence".into(),
+            design: c.design.clone(),
+            property: match c.prop {
+                Prop::Converge => "converge".into(),
+                Prop::Manual => "manual".into(),
+            },
+            faults: c.faults.iter().map(|f| f.name().to_string()).collect(),
+            verdict: verdict_name(c.verdict).into(),
+            assumed,
+            withdrawn,
+            sources_about: sources.map(|x| x.about.clone()).unwrap_or_default(),
+            actors: Vec::new(),
+            steps: cx.prefix.iter().map(step).collect(),
+            cycle: cx.cycle.iter().map(step).collect(),
+            unsourced: Vec::new(),
+        }
+        .complete(),
+    )
+}
+
+/// What a run rests on: how each hypothesis was used and, when sources were given, the
+/// kinds of step they do not cite.
+pub fn render_basis(uses: &[HypothesisUse], sources: Option<&Sources>) -> String {
+    let mut out = String::from("Hypotheses:\n");
+    for u in uses {
+        let _ = writeln!(out, "  {}", u.line());
+    }
+    if let Some(s) = sources {
+        if !s.about.is_empty() {
+            let _ = writeln!(out, "Sources: {}", s.about);
+        }
+        let missing = s.unsourced_steps(&STEPS);
+        if missing.is_empty() {
+            out.push_str("Every kind of step cites its code.\n");
+        } else {
+            let _ = writeln!(
+                out,
+                "Kinds of step with no source ({} of {}): {}",
+                missing.len(),
+                STEPS.len(),
+                missing.join(", ")
+            );
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// The verdicts that differ between a matrix without the hypothesis and one with it.
+pub fn render_dependence(without: &Matrix, with: &Matrix, key: &str) -> String {
+    let mut out = format!("Verdicts that depend on {key}:\n");
+    let mut any = false;
+    for a in &without.checks {
+        let Some(b) = with
+            .checks
+            .iter()
+            .find(|b| b.design == a.design && b.prop == a.prop && b.faults == a.faults)
+        else {
+            continue;
+        };
+        if a.verdict != b.verdict {
+            any = true;
+            let what = match a.prop {
+                Prop::Converge => format!("converge with faults {}", faults_name(&a.faults)),
+                Prop::Manual => "manual".to_string(),
+            };
+            let _ = writeln!(
+                out,
+                "  {} {what}: {} without it, {} with it",
+                a.design,
+                verdict_name(a.verdict),
+                verdict_name(b.verdict)
+            );
+        }
+    }
+    if !any {
+        out.push_str("  none: every verdict is the same both ways\n");
     }
     out
 }

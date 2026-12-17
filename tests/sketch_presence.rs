@@ -2,7 +2,10 @@
 //! reads a connection registry in a cache and writes a database row. Two connections,
 //! as in the matrix docs/presence-sketch.md reports.
 
-use keel::sketch_presence::{Check, Config, Design, Fault, Prop, Verdict, check};
+use keel::sketch_presence::{
+    Check, Config, Design, Fault, Prop, STEPS, Verdict, check, cite, export,
+};
+use keel::sourcing::Sources;
 
 fn cfg(faults: &[Fault]) -> Config {
     Config {
@@ -176,4 +179,74 @@ fn designs_are_named_by_their_changes() {
     assert!(!design("atomic+versioned").within(&design("atomic+guarded+rec")));
     assert!(design("separate+loaded").within(&design("atomic+versioned+rec")));
     assert!(!design("atomic+loaded+hb").within(&design("atomic+versioned+rec")));
+}
+
+fn sources(json: &str) -> Sources {
+    serde_json::from_str(json).expect("a sources file")
+}
+
+/// Every step of a counterexample has a kind the sketch declares, and the kinds a sources
+/// file cites are the ones its steps cite; the others are listed as unsourced.
+#[test]
+fn each_step_cites_the_code_of_its_kind() {
+    let src = sources(
+        r#"{"about": "a code base",
+            "evidence": {
+              "step.client.open": [{"source": "hub.cs", "line": 10}],
+              "step.close.read": [{"source": "registry.cs", "line": 20, "end_line": 31}]
+            }}"#,
+    );
+    assert!(
+        src.validate(&STEPS, &keel::sketch_presence::HYPOTHESES)
+            .is_empty()
+    );
+    let mut c = check(&Design::AS_BUILT, &cfg(&[]), Prop::Converge);
+    cite(&mut c, &src);
+    let cx = c.counterexample.as_ref().expect("a counterexample");
+    for s in cx.prefix.iter().chain(&cx.cycle) {
+        assert!(
+            STEPS.iter().any(|k| k.key == s.kind),
+            "undeclared kind {}",
+            s.kind
+        );
+        let want: Vec<String> = match s.kind {
+            "client.open" => vec!["hub.cs:10".into()],
+            "close.read" => vec!["registry.cs:20-31".into()],
+            _ => vec![],
+        };
+        assert_eq!(s.sources, want, "step {} ({})", s.action, s.kind);
+    }
+    let ex = export(&c, Some(&src)).expect("an export");
+    assert_eq!(ex.sources_about, "a code base");
+    assert_eq!(ex.withdrawn, vec!["heartbeat_before_close"]);
+    assert!(ex.actors.contains(&"c1 client".to_string()));
+    assert!(ex.unsourced.contains(&"open.entry".to_string()));
+    assert!(!ex.unsourced.contains(&"client.open".to_string()));
+    assert!(ex.steps.iter().all(|s| !s.fault));
+}
+
+/// A fault step is marked as one in the export: a tombstone keeps a versioned write
+/// right with no fault, not when an entry lapses.
+#[test]
+fn the_export_marks_the_faults() {
+    let c = check(
+        &design("atomic+versioned+tomb"),
+        &cfg(&[Fault::Lapse]),
+        Prop::Converge,
+    );
+    let ex = export(&c, None).expect("a counterexample");
+    let steps: Vec<_> = ex.steps.iter().chain(&ex.cycle).collect();
+    assert!(steps.iter().any(|s| s.fault), "no fault in {steps:#?}");
+    for s in steps {
+        assert_eq!(s.fault, s.kind.starts_with("fault."), "{}", s.text);
+        assert!(s.sources.is_empty());
+    }
+}
+
+/// A sources file that names a kind of step the sketch does not have is refused.
+#[test]
+fn a_source_for_an_unknown_step_is_an_error() {
+    let src = sources(r#"{"evidence": {"step.open.nothing": [{"source": "x.cs", "line": 1}]}}"#);
+    let errors = src.validate(&STEPS, &keel::sketch_presence::HYPOTHESES);
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }

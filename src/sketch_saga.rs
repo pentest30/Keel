@@ -49,6 +49,7 @@
 
 use crate::explore::{self, System};
 use crate::liveness::bottom_components;
+use crate::sourcing::{Sources, StepKind};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::time::Instant;
@@ -773,6 +774,60 @@ enum Act {
     Reconcile(Gone),
 }
 
+/// The kinds of step, cited in a sources file as `step.<key>`: what each models in the
+/// code base. A kind that only a proposed design takes has no code yet.
+pub const STEPS: [StepKind; 15] = [
+    kind(
+        "attempt.start",
+        "the job (or the handler) starts an attempt",
+    ),
+    kind(
+        "call.L",
+        "the attempt calls L: creates the resource, or finds or replaces it under the key",
+    ),
+    kind(
+        "call.P",
+        "the attempt calls P: creates the resource, or finds or replaces it under the key",
+    ),
+    kind("record.L", "tx(S) records the id L returned"),
+    kind("record.P", "tx(S) records the id P returned"),
+    kind(
+        "commit",
+        "tx(B) commits the contract with both ids; the transaction is Complete",
+    ),
+    kind("catch.delete.L", "the catch deletes L's resource"),
+    kind("catch.delete.P", "the catch deletes P's resource"),
+    kind(
+        "catch.owe",
+        "the catch records the compensations owed, tx(S:owe)",
+    ),
+    kind(
+        "catch.count",
+        "an attempt that failed is counted, after its catch",
+    ),
+    kind("job.owed", "the retry job runs the compensations owed"),
+    kind(
+        "job.give_up",
+        "the retry job uses the last attempt and gives up",
+    ),
+    kind(
+        "job.mark_failed",
+        "the retry job marks the transaction Failed",
+    ),
+    kind(
+        "reconcile",
+        "the reconciliation deletes what no active contract holds",
+    ),
+    kind(
+        "fault.crash",
+        "the service stops during an attempt: its catch does not run",
+    ),
+];
+
+const fn kind(key: &'static str, text: &'static str) -> StepKind {
+    StepKind { key, text }
+}
+
 fn rname(x: usize, r: u8) -> String {
     format!("{}#{}", SYS[x], r + 1)
 }
@@ -855,6 +910,24 @@ fn catch_head(d: &Design, x: usize) -> String {
 }
 
 impl Act {
+    /// Its kind (`STEPS`).
+    fn kind(self) -> &'static str {
+        match self {
+            Act::Start(_) => "attempt.start",
+            Act::Call(x, ..) => ["call.L", "call.P"][x],
+            Act::Record(x, _) => ["record.L", "record.P"][x],
+            Act::Commit(_) | Act::CommitFails | Act::CommitUnknown(_) => "commit",
+            Act::CatchComp(x, _) => ["catch.delete.L", "catch.delete.P"][x],
+            Act::Owe(_) => "catch.owe",
+            Act::Count(_) => "catch.count",
+            Act::Crash => "fault.crash",
+            Act::Owed(..) => "job.owed",
+            Act::GiveUp(..) => "job.give_up",
+            Act::MarkFailed => "job.mark_failed",
+            Act::Reconcile(_) => "reconcile",
+        }
+    }
+
     fn describe(self, d: &Design, m: &Model) -> String {
         match self {
             Act::Start(k) => {
@@ -1448,6 +1521,13 @@ fn settles(g: &Graph) -> bool {
     seen == n
 }
 
+fn kinds_to(g: &Graph, i: u32) -> Vec<&'static str> {
+    g.path_to(i)
+        .into_iter()
+        .map(|(l, _)| g.labels[l as usize].kind())
+        .collect()
+}
+
 fn trace_to(g: &Graph, d: &Design, m: &Model, i: u32) -> Vec<String> {
     g.path_to(i)
         .into_iter()
@@ -1587,6 +1667,9 @@ pub struct Verdict {
     /// that ends (or loops) there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<String>,
+    /// The kind of each step of the trace.
+    #[serde(skip)]
+    pub kinds: Vec<&'static str>,
     /// The state the run reaches.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub end: String,
@@ -1689,12 +1772,14 @@ pub fn check(d: &Design, cfg: &Config) -> CheckReport {
                     property: p,
                     holds: true,
                     trace: vec![],
+                    kinds: vec![],
                     end: String::new(),
                 },
                 Some(i) => Verdict {
                     property: p,
                     holds: false,
                     trace: trace_to(&g, d, &m, i as u32),
+                    kinds: kinds_to(&g, i as u32),
                     end: summary(&g.states[i], p, loops(i)),
                 },
             }
@@ -1851,6 +1936,12 @@ pub struct Cause {
     /// Every property it breaks under these faults; the trace is for the first.
     pub breaks: Vec<Prop>,
     pub trace: Vec<String>,
+    /// The kind of each step of the trace.
+    #[serde(skip)]
+    pub kinds: Vec<&'static str>,
+    /// The code each step of the trace models, when sources are given.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Vec<String>>,
     pub end: String,
 }
 
@@ -1908,6 +1999,8 @@ pub fn causes(d: &Design, cfg: &Config) -> Vec<Cause> {
                 faults: s,
                 breaks: r.broken(),
                 trace: f.trace.clone(),
+                kinds: f.kinds.clone(),
+                sources: vec![],
                 end: f.end.clone(),
             });
         }
@@ -2373,6 +2466,18 @@ pub struct RealReport {
     pub elapsed_ms: u128,
 }
 
+/// Fills the code each step of the causes' traces models, from the sources.
+pub fn cite(causes: &mut [Cause], sources: &Sources) {
+    for c in causes {
+        c.sources = c.kinds.iter().map(|k| sources.step(k)).collect();
+    }
+}
+
+/// Fills the code each step of the as-built design's traces models, from the sources.
+pub fn cite_real(r: &mut RealReport, sources: &Sources) {
+    cite(&mut r.real.causes, sources);
+}
+
 /// The design as built: its verdicts, the smallest sets of faults that break it, the
 /// fewest changes that make it hold, and how the runs of each design end.
 pub fn real_report(cfg: &Config) -> RealReport {
@@ -2501,8 +2606,11 @@ fn render_current(o: &mut String, cur: &Current, cfg: &Config) {
             },
             breaks_line(&cause.breaks)
         );
-        for t in &cause.trace {
+        for (i, t) in cause.trace.iter().enumerate() {
             let _ = writeln!(o, "        {t}");
+            if let Some(cited) = cause.sources.get(i).filter(|c| !c.is_empty()) {
+                let _ = writeln!(o, "            source: {}", cited.join(", "));
+            }
         }
         let _ = writeln!(o, "        {}", cause.end);
     }

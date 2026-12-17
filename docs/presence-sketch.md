@@ -109,6 +109,36 @@ separate+guarded+rec          holds  holds  holds  holds         holds
 The two designs that hold everything at 2 connections hold everything at 3, with every
 verdict reached (at most 8.6 million states).
 
+## Sources, hypotheses and export
+
+Each step of the sketch has a kind (`open.entry`, `close.read`, `heartbeat.entry`,
+`cache.expiry`, `fault.lapse`...; `STEPS` in `src/sketch_presence.rs` lists the 33). A
+sources file, kept with the code base it cites and not in this repository, says which
+code each kind models, and what supports or contradicts each hypothesis:
+
+```json
+{
+  "about": "the code base and its version",
+  "evidence": {
+    "step.close.read": [{ "source": "src/ConnectionRegistry.cs", "line": 20, "end_line": 31,
+                          "quote": "var entries = await cache.ReadAll(userKey);" }],
+    "assumes.heartbeat_before_close": [{ "source": "...", "note": "why it holds" }]
+  },
+  "contradicted_by": {}
+}
+```
+
+- `--sources <file>`: each step of a counterexample cites the code of its kind, and the
+  run lists the kinds that no source cites. A kind that only a proposed design takes has
+  no code yet.
+- A hypothesis that no source supports or contradicts is explored both ways: the run
+  computes both matrices, or both checks of one design, and says which verdicts depend
+  on it. `--assume <h>` or `--withdraw <h>` chooses; `--heartbeat-before-close` assumes it.
+- `--export` (with `--design`): each counterexample as JSON, to write a test from it or
+  to review it against the code. It lists the actors; each step with its actor, kind,
+  text, state, whether it is a fault, and the code it models. It also gives the steps
+  that repeat forever, the kinds no source cites, and the hypotheses assumed and withdrawn.
+
 ## What Keel's vocabulary lacks
 
 The catalogue cannot state this case. It would need:
