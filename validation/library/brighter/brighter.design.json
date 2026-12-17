@@ -1,7 +1,7 @@
 {
   "id": "brighter-10.8.2-outbox",
   "name": "Brighter 10.8.2 transactional outbox (PostgreSQL, RabbitMQ async)",
-  "description": "DepositPostAsync with the caller's transaction provider writes the message to the outbox in the caller's transaction; ClearOutboxAsync after the commit, and the TimedOutboxSweeper every 5 s, send undispatched messages; a message is marked dispatched when RabbitMQ confirms it. Default options.",
+  "description": "DepositPostAsync with the caller's transaction provider writes the message to the outbox in the caller's transaction; after the commit the application calls ClearOutboxAsync, which sends that message by id (the dispatch step); the TimedOutboxSweeper sends what is still undispatched every 5 s; a message is marked dispatched when RabbitMQ confirms it. Default options.",
   "authority": "database",
   "steps": [
     {
@@ -10,6 +10,9 @@
       "effect": true,
       "outbox": true,
       "history": false
+    },
+    {
+      "primitive": "dispatch"
     }
   ],
   "workers": [
@@ -41,20 +44,29 @@
         "note": "DepositPostAsync adds the message through the caller's transaction provider; nothing is sent before ClearOutbox, and Brighter refuses nothing (check false)"
       }
     ],
-    "design.workers[0]": [
+    "design.steps[1]": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/CommandProcessor.cs",
+        "line": 1427,
+        "end_line": 1450,
+        "quote": "await _mediator!.ClearOutboxAsync(posts, context, continueOnCapturedContext, args, cancellationToken);",
+        "note": "after its commit, the application calls ClearOutboxAsync with the ids it deposited (the bench does so right after CommitAsync, Program.cs)"
+      },
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
         "line": 449,
-        "end_line": 514,
+        "end_line": 502,
         "quote": "await DispatchAsync([message], requestContext, OutboxClearSource.Explicit, continueOnCapturedContext, cancellationToken);",
-        "note": "ClearOutboxAsync, called by the application after its commit, reads the deposited messages and sends them"
-      },
+        "note": "ClearOutboxAsync reads those messages by id (GetAsync, line 467), outside the sweeper's batch and lock, and sends each one; a failed send is caught and logged (1584-1589), so the request goes on; the row is marked dispatched only in the confirmation callback (915-974)"
+      }
+    ],
+    "design.workers[0]": [
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Outbox.Hosting/TimedOutboxSweeper.cs",
         "line": 251,
         "end_line": 284,
         "quote": "await outBoxSweeper.SweepAsync();",
-        "note": "the TimedOutboxSweeper sends what is still undispatched, every TimerInterval (5 s), messages older than MinimumMessageAge (5 s), BatchSize 100 at a time"
+        "note": "the TimedOutboxSweeper, the relay, sends what is still undispatched, every TimerInterval (5 s), messages older than MinimumMessageAge (5 s), BatchSize 100 at a time"
       },
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.MessagingGateway.RMQ.Async/RmqMessageGateway.cs",

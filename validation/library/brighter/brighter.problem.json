@@ -34,7 +34,9 @@
     "max_steps": 1
   },
   "assumes": [
+    "batch_process_isolated",
     "commit_errors_propagate",
+    "message_ids_unique",
     "relay_marks_only_sent_rows",
     "workers_keep_no_volatile_state"
   ],
@@ -45,6 +47,33 @@
         "line": 1334,
         "end_line": 1338,
         "note": "PostgreSQL transaction of the caller, shared by the business write and the outbox insert"
+      }
+    ],
+    "assumes.batch_process_isolated": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 1314,
+        "end_line": 1366,
+        "quote": "var sent = await ExecuteWithResiliencePipelineAsync(",
+        "note": "each message of the batch is sent through the resilience pipeline; a failed send is not thrown: the loop marks nothing, trips the topic and goes on to the next message"
+      },
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 1584,
+        "end_line": 1589,
+        "quote": "Log.ExceptionWhilstTryingToPublishMessage(s_logger, ex);",
+        "note": "the pipeline's catch: the send's exception is logged and returned as false"
+      },
+      {
+        "source": "validation/library/brighter/bench/Program.cs",
+        "note": "bench tests poison-other-topic and poison-same-topic (results.txt): a message over RabbitMQ's 16 MiB limit fails, and the 4 messages read in the same batch after it are delivered, on another topic or on the same one"
+      },
+      {
+        "source": "BrighterCommand/Brighter@6b9ae0281e13f8cae0246d25c53805fde675c12c:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 1132,
+        "end_line": 1149,
+        "quote": "catch (ConfigurationException ex) when (clearSource == OutboxClearSource.Sweeper && _producerRegistry.Producers.Any())",
+        "note": "master after #4836 (merged 2026-12-14): the sweeper's producer lookup (called at 1372-1375) logs a message with no matching producer, trips its topic and goes on. At the pinned 10.8.2 the lookup ran outside the pipeline (OutboxProducerMediator.cs:1321, BrighterCommand/Brighter#4823): such a message threw out of the send loop and the rest of the batch waited. The hypothesis is asserted for the send failures the code and the bench show isolated; the missing-producer case at 10.8.2 is the exception, recorded in REPORT.md"
       }
     ],
     "assumes.commit_errors_propagate": [
@@ -59,11 +88,11 @@
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Outbox.PostgreSql/PostgreSqlQueries.cs",
         "line": 16,
         "quote": "ON CONFLICT (\\\"messageid\\\") DO NOTHING",
-        "note": "a second message with an id already in the outbox raises nothing: the insert does nothing, the transaction commits with the business write and without the message. So this hypothesis also rests on a premise outside Keel's vocabulary: message ids are unique per message. The id is request.Id (JsonMessageMapper.cs:49), chosen by the application in the event's constructor (Event.cs:68). The catch for duplicates (RelationDatabaseOutbox.cs:1344-1349) is not reached on PostgreSQL"
+        "note": "a second message with an id already in the outbox raises nothing: the insert does nothing, the transaction commits with the business write and without the message. That is what a collision does, the producer side of message_ids_unique, which the problem asserts without a source: the id is request.Id (JsonMessageMapper.cs:49-53), chosen by the application in the event's constructor (Event.cs:68), so its uniqueness is the application's, not Brighter's. The catch for duplicates (RelationDatabaseOutbox.cs:1344-1349) is not reached on PostgreSQL"
       },
       {
         "source": "validation/library/brighter/bench/Program.cs",
-        "note": "bench test duplicate-id (results.txt): a second message deposited with the id of the first commits its business row, and its message is gone"
+        "note": "bench test duplicate-id (results.txt): a second message deposited with the id of the first commits its business row, and its message is gone. What a collision does, not evidence that one happens: message_ids_unique stays without a source"
       }
     ],
     "assumes.relay_marks_only_sent_rows": [
@@ -105,12 +134,6 @@
       },
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
-        "line": 1321,
-        "quote": "var producer = _producerRegistry.LookupBy(GetProducerLookupTopic(message), message.Header.Type, requestContext);",
-        "note": "the send loop is isolated only around the send: the producer lookup is outside the resilience pipeline, so a message whose topic has no producer throws out of the loop and the rest of the batch waits. That is BrighterCommand/Brighter#4823, fixed on master by #4836 (merged 2026-12-14), which only changes this file; the read loop is unchanged on master 6b9ae028"
-      },
-      {
-        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
         "line": 787,
         "end_line": 791,
         "quote": "Log.ErrorWhileDispatchingFromOutbox(s_logger, e);",
@@ -146,8 +169,8 @@
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
         "line": 449,
-        "end_line": 514,
-        "note": "ClearOutboxAsync, called by the application after its commit, sends outside the sweeper's lock: even one process has two senders"
+        "end_line": 502,
+        "note": "ClearOutboxAsync, called by the application after its commit (the design's dispatch step), sends outside the sweeper's lock: even one process has two senders. Keel now models that overlap (a row sent by the dispatch and by the relay); several sweepers it still does not"
       },
       {
         "source": "validation/library/brighter/bench/Program.cs",
