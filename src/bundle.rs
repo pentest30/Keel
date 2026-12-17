@@ -545,6 +545,9 @@ pub fn render_adr(b: &Bundle) -> String {
     if r.eventual_consumer_effect {
         reqs.push("every published operation is eventually consumed");
     }
+    if r.broker_holds_confirmed {
+        reqs.push("the broker holds every confirmed message until it is consumed");
+    }
     if !reqs.is_empty() {
         o += &format!("Requirements: {}.", reqs.join("; "));
     }

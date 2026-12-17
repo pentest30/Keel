@@ -1116,6 +1116,7 @@ of a decision, or its projection, is applied at most once.
 | LIV-04 | `G(newest_k(e) → F last_applied_k = e)` | Per-aggregate convergence for an order-sensitive consumer (`per_key_convergence`). |
 | LIV-05 | `G(staged(e) → F ¬staged(e))` | Every staged event is eventually released or discarded, so no intent is redelivered or retained forever. |
 | INV-13 | `G(db_applied(e) ≤ 1)` | A replayed commit or projection must not apply a decision twice (a double debit). |
+| INV-14 | `G(P(e) → held(e) W consumed(e))` | A message the broker confirmed stays held until a consumer takes it (`broker_holds_confirmed`). Added after Brighter, whose RabbitMQ messages are transient by default: a broker restart drops what the outbox already marked dispatched. Keel has no trace of a broker losing a confirmed message, so INV-14 is decided by `broker_keeps_accepted` alone: VERIFIED with a source, CONDITIONAL without one, UNKNOWN when the hypothesis is not asserted or is contradicted. |
 
 **INV-03 is strict:** R(e) must be *durable* at every instant. A dual write is therefore
 rejected right after its commit, before any crash happens. The liveness lasso shows the

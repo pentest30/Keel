@@ -517,7 +517,7 @@ impl Hypothesis {
             H::StableOperationIds => &[Inv04, Inv08, Inv10, Inv11, Inv13],
             H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13],
             H::AppendDedupUnbounded => &[Inv04, Inv10, Inv11, Inv12],
-            H::BrokerKeepsAccepted => &[Inv04, Inv10, Liv03, Liv04],
+            H::BrokerKeepsAccepted => &[Inv04, Inv10, Inv14, Liv03, Liv04],
             H::ReleaseExactlyOnce => &[Inv04, Inv10, Liv04],
             H::RelayMarksOnlySentRows => &[Inv03, Inv09, Liv01, Liv03, Liv04],
             H::RelayLosesOnlyInOutage => &[Inv03, Liv01, Liv03, Liv04],

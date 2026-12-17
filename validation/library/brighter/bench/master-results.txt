@@ -1,0 +1,28 @@
+# unreadable-row, unreadable-header and header-types against Brighter master 6b9ae028 (2026-12-16, after PR #4836),
+# built from source: ./run.ps1 <test> <checkout of 6b9ae028>
+
+Brighter under test: 10.0.0+6b9ae0281e13f8cae0246d25c53805fde675c12c
+== unreadable-row
+with the unreadable row, after 20 s: 0 of the 4 readable messages delivered; errors logged: 40
+first error: CommandProcessor: Error while dispatching from outbox | ArgumentException: Requested value 'MT_FUTURE' was not found.
+a sixth message, cleared explicitly: delivered
+after deleting the row: 5 distinct delivered in all
+[unreadable-row] RESULT: DEFECT REPRODUCED: one unreadable row stops the sweeper for every message; deleting it releases the 4 others at once.
+Brighter under test: 10.0.0+6b9ae0281e13f8cae0246d25c53805fde675c12c
+== unreadable-header
+Brighter's options write the bag as {"score":1E+30}; reading it back: JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Object]. Path: $ | LineNumber: 0 | BytePositionInLine: 14.
+the deposit succeeded; the row's header bag: {"score":1E+30}
+with the scored row, after 20 s: 0 of the 4 ordinary messages delivered; errors logged: 42
+first error: CommandProcessor: Error while dispatching from outbox | JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Object]. Path: $ | LineNumber: 0 | BytePositionInLine: 14.
+ClearOutboxAsync of the scored message alone: threw JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Object]. Path: $ | LineNumber: 0 | BytePositionInLine: 14.
+ClearOutboxAsync of the scored message with a fifth ordinary one: threw JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Object]. Path: $ | LineNumber: 0 | BytePositionInLine: 14.; the fifth is not dispatched
+after deleting the row: 5 of 5 delivered
+[unreadable-header] RESULT: DEFECT REPRODUCED: a message whose header bag holds 1e30 is written, then stops the sweeper for every message, and an explicit ClearOutbox that includes it, until its row is deleted.
+Brighter under test: 10.0.0+6b9ae0281e13f8cae0246d25c53805fde675c12c
+== header-types
+written: {"int":7,"long":5000000000,"double":1.5,"big_long":9223372036854775807}
+  int       Int32   7                    -> Int32   7
+  long      Int64   5000000000           -> Decimal 5000000000
+  double    Double  1.5                  -> Decimal 1.5
+  big_long  Int64   9223372036854775807  -> Decimal 9223372036854775807
+[header-types] RESULT: OBSERVED: the type changes on the way back (long: Int64 -> Decimal; double: Double -> Decimal; big_long: Int64 -> Decimal).

@@ -91,6 +91,28 @@ namespace BenchMessages
         public double Score { get; set; }
     }
 
+    // An event whose mapper copies its tags into the header bag, to see what type each comes back as.
+    public class Tagged : Event
+    {
+        public Tagged() : base(Id.Random()) { }
+        public Dictionary<string, object> Tags { get; set; } = new();
+    }
+
+    public class TaggedMapper : IAmAMessageMapperAsync<Tagged>
+    {
+        public IRequestContext? Context { get; set; }
+
+        public Task<Message> MapToMessageAsync(Tagged request, Publication publication, CancellationToken cancellationToken = default)
+        {
+            var header = new MessageHeader(request.Id, publication.Topic!, MessageType.MT_EVENT);
+            foreach (var (k, v) in request.Tags) header.Bag[k] = v;
+            return Task.FromResult(new Message(header, new MessageBody("{}")));
+        }
+
+        public Task<Tagged> MapToRequestAsync(Message message, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
     public class ScoredMapper : IAmAMessageMapperAsync<Scored>
     {
         public IRequestContext? Context { get; set; }
@@ -125,6 +147,8 @@ static class B
         ("poison-same-topic", () => PoisonSend(sameTopic: true)),
         ("unreadable-row", UnreadableRow),
         ("unreadable-header", UnreadableHeader),
+        ("header-types", HeaderTypes),
+        ("duplicate-id", DuplicateId),
         ("two-sweepers", TwoSweepers),
         ("backlog-after-outage", BacklogAfterOutage),
         ("broker-restart", () => BrokerRestart(durable: false)),
@@ -283,14 +307,103 @@ static class B
         var during = await Count("q.header");
         Out.WriteLine($"with the scored row, after 20 s: {during} of the 4 ordinary messages delivered; errors logged: {Log.Errors.Count}");
         Out.WriteLine($"first error: {Log.First()}");
+
+        // ClearOutboxAsync reads the messages it is given by id, through the same read loop.
+        var alone = await TryClear(h, [scored]);
+        var fresh = (await Commit(h, [new Placed { Line = 5 }], clear: false))[0];
+        var together = await TryClear(h, [scored, fresh]);
+        await Task.Delay(3000);
+        var freshSent = await Scalar<long>(db, $"SELECT count(*) FROM outbox WHERE messageid = '{fresh.Value}' AND dispatched IS NOT NULL") == 1;
+        Out.WriteLine($"ClearOutboxAsync of the scored message alone: {alone}");
+        Out.WriteLine($"ClearOutboxAsync of the scored message with a fifth ordinary one: {together}; the fifth {(freshSent ? "is" : "is not")} dispatched");
+
         await Sql(db, $"DELETE FROM outbox WHERE messageid = '{scored.Value}'");
-        var after = await WaitFor(TimeSpan.FromSeconds(20), async () => await Count("q.header") >= 4);
+        var after = await WaitFor(TimeSpan.FromSeconds(20), async () => await Count("q.header") >= 5);
         var total = (await Drain("q.header")).Distinct().Count();
         await h.StopAsync();
-        Out.WriteLine($"after deleting the row: {total} of 4 delivered");
-        if (during == 0 && after && total == 4)
-            return "DEFECT REPRODUCED: a message whose header bag holds 1e30 is written, then stops the sweeper for every message until its row is deleted.";
-        return $"UNEXPECTED: {during} delivered with the row, {total} after deleting it.";
+        Out.WriteLine($"after deleting the row: {total} of 5 delivered");
+        if (during == 0 && after && total == 5 && !freshSent)
+            return "DEFECT REPRODUCED: a message whose header bag holds 1e30 is written, then stops the sweeper for every message, and an explicit ClearOutbox that includes it, until its row is deleted.";
+        return $"UNEXPECTED: {during} delivered with the row, fifth dispatched {freshSent}, {total} after deleting it.";
+    }
+
+    static async Task<string> TryClear(IHost h, Id[] ids)
+    {
+        using var scope = h.Services.CreateScope();
+        var cp = scope.ServiceProvider.GetRequiredService<IAmACommandProcessor>();
+        try
+        {
+            await cp.ClearOutboxAsync(ids);
+            return "returned without an exception";
+        }
+        catch (Exception e)
+        {
+            return $"threw {e.GetType().Name}: {e.Message.Split('\n')[0]}";
+        }
+    }
+
+    // What type each number in the header bag comes back as. A message whose bag holds an int, a
+    // long and a double is deposited, then read back through the outbox (GetAsync by id).
+    static async Task<string> HeaderTypes()
+    {
+        const string db = "header_types";
+        await Reset(db);
+        var tags = new Dictionary<string, object>
+        {
+            ["int"] = 7,
+            ["long"] = 5_000_000_000L,
+            ["double"] = 1.5,
+            ["big_long"] = long.MaxValue,
+        };
+        Id id;
+        using (var w = BuildHost(db, sweeper: false))
+        {
+            await w.StartAsync();
+            id = (await Commit(w, [new Tagged { Tags = tags }], clear: false))[0];
+            await w.StopAsync();
+        }
+        var stored = await Scalar<string>(db, $"SELECT headerbag FROM outbox WHERE messageid = '{id.Value}'");
+        Out.WriteLine($"written: {stored}");
+        var outbox = new PostgreSqlOutbox(new RelationalDatabaseConfiguration(Cs(db), db, "outbox"));
+        var read = await outbox.GetAsync(id, new RequestContext());
+        var changed = new List<string>();
+        foreach (var (k, v) in tags)
+        {
+            var back = read.Header.Bag.TryGetValue(k, out var x) ? x : null;
+            Out.WriteLine($"  {k,-9} {v.GetType().Name,-7} {v,-20} -> {back?.GetType().Name ?? "missing",-7} {back}");
+            if (back?.GetType() != v.GetType()) changed.Add($"{k}: {v.GetType().Name} -> {back?.GetType().Name}");
+        }
+        return changed.Count == 0
+            ? "CONFIRMED: every number comes back with its type."
+            : $"OBSERVED: the type changes on the way back ({string.Join("; ", changed)}).";
+    }
+
+    // Premise outside Keel's vocabulary: message ids are unique per message. On PostgreSQL the
+    // insert ends with ON CONFLICT ("messageid") DO NOTHING (PostgreSqlQueries.cs:16). A message is
+    // committed; a second one, with the same id, is committed in another transaction.
+    static async Task<string> DuplicateId()
+    {
+        const string db = "duplicate_id";
+        await Reset(db);
+        var first = new Placed { Line = 1, Payload = "first" };
+        var second = new Placed { Line = 2, Payload = "second" };
+        second.Id = first.Id;
+        string outcome;
+        using (var w = BuildHost(db, sweeper: false))
+        {
+            await w.StartAsync();
+            await Commit(w, [first], clear: false);
+            try { await Commit(w, [second], clear: false); outcome = "the second commit succeeded"; }
+            catch (Exception e) { outcome = $"the second commit threw {e.GetType().Name}"; }
+            await w.StopAsync();
+        }
+        var orders = await Scalar<long>(db, "SELECT count(*) FROM orders");
+        var rows = await Scalar<long>(db, "SELECT count(*) FROM outbox");
+        var body = await Scalar<string>(db, "SELECT body FROM outbox");
+        Out.WriteLine($"{outcome}; business rows: {orders}; outbox rows: {rows}; the row's body: {body}");
+        return outcome == "the second commit succeeded" && orders == 2 && rows == 1 && body.Contains("first")
+            ? "CONFIRMED: the second message, with the same id, is dropped without an error; its business write commits."
+            : $"UNEXPECTED: {outcome}, {orders} business rows, {rows} outbox rows.";
     }
 
     // Premise single_instance(outbox_relay). With the default IDistributedLock (InMemoryLock,
@@ -407,6 +520,7 @@ static class B
             new RmqPublication<Placed> { Topic = new RoutingKey("placed"), MakeChannels = OnMissingChannel.Create },
             new RmqPublication<Poison> { Topic = new RoutingKey("poison"), MakeChannels = OnMissingChannel.Create },
             new RmqPublication<Scored> { Topic = new RoutingKey("scored"), MakeChannels = OnMissingChannel.Create },
+            new RmqPublication<Tagged> { Topic = new RoutingKey("tagged"), MakeChannels = OnMissingChannel.Create },
         }).Create();
 
         var b = Host.CreateApplicationBuilder();
@@ -461,6 +575,7 @@ static class B
                     Placed p => await cp.DepositPostAsync<Placed, DbTransaction>(p, box),
                     Poison p => await cp.DepositPostAsync<Poison, DbTransaction>(p, box),
                     Scored p => await cp.DepositPostAsync<Scored, DbTransaction>(p, box),
+                    Tagged p => await cp.DepositPostAsync<Tagged, DbTransaction>(p, box),
                     _ => throw new InvalidOperationException(),
                 });
             }

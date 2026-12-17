@@ -282,7 +282,11 @@ The problem:
 - `requirements`: start from the five required ones (`db_first_visibility`,
   `at_most_once_effect`, `eventual_publication`, `eventual_materialization`,
   `eventual_consumer_effect`); add `per_key_order` when the consumer depends on the order
-  of one aggregate's events. Say in the report which ones you chose and why: the choice
+  of one aggregate's events. Add `broker_holds_confirmed` (INV-14) when the publication path
+  is modeled without its consumer: it asks whether a message the broker confirmed survives
+  until it is consumed, so cite the message's delivery mode and the queue's durability
+  under `assumes.broker_keeps_accepted`, or under `contradicted_by` when the defaults are
+  transient. Say in the report which ones you chose and why: the choice
   belongs to the user. Evidence on a requirement is welcome as context, such as an
   incident a comment records.
 - `domain`: when a rule can refuse the decision (a stock, a balance, a limit), two
