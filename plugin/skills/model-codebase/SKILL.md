@@ -286,10 +286,12 @@ Cases the vocabulary does not express (rule 7):
   acknowledged as a duplicate without its effect. The id that matters is the key of the
   row the relay or the consumer reads; an id that keys no such row does not count. Source
   it where that key is made: a generator in the library (a Snowflake id, a sequential
-  GUID) or a key the database assigns is the source. An id the application can pass in (a
-  request's own `Id`, a message id it may set) is a source only through the second half:
-  a primary or unique key on it, written by a plain insert in the caller's transaction
-  whose failure reaches the caller. Otherwise assert it without a source, and the
+  GUID) or a key the database assigns is the source. For an outbox row keyed by an id the
+  application can pass in (a request's own `Id`, a message id it may set), the second half
+  is the only source: a primary or unique key on it, written by a plain insert in the
+  caller's transaction whose failure reaches the caller. On the consumer side that does not
+  help: a dedup insert that fails on a repeated id is the collision itself, so only
+  distinct ids count. Otherwise assert it without a source, and the
   properties it affects stay conditional on it. A test that shows
   what a collision does is not evidence that one happens: cite it in a note, not in
   `contradicted_by`.
