@@ -279,7 +279,10 @@ left as they were.
     `154`), and the failed insert is rethrown to the caller before CAP buffers or commits anything
     (`ICapPublisher.Default.cs:181-186`). No commit keeps its decision and effect without its row,
     which is the trace Keel adds without the hypothesis. Brighter differs: its insert is `ON
-    CONFLICT DO NOTHING`, and there the hypothesis has no source.
+    CONFLICT DO NOTHING`, and there the hypothesis has no source. The source also rests on two
+    things CAP's code does not show: PostgreSQL aborting the whole transaction on a key
+    violation, and the application not wrapping the publish in a savepoint it rolls back to
+    and then commits.
   - `skips_aged` does not apply: the retry read has a minimum age (`Added` older than 240 s) and
     the retry cap, no maximum age (`IDataStorage.PostgreSql.cs:348-353`).
 
@@ -327,7 +330,11 @@ needed without a source; it is now needed and sourced. LIV-01's verdict does not
 
 **INV-03 keeps its trace.** The broker's drop of an unconfirmed message is still the relay's:
 `op1: DB_COMMIT`, then `op1: RELAY outbox row -> broker, no confirmation awaited: the broker drops
-it, row marked sent`, the retry pass taking the row while the handler is at its dispatch.
+it, row marked sent`, the retry pass taking the row while the handler is at its dispatch. That
+interleaving exists only because Keel's model has no time: the real retry pass reads a row only
+once it is 240 s old (`IDataStorage.PostgreSql.cs:348-353`), long after the dispatch. CAP's real
+cause is its own first send, which does not await a confirmation either; Keel's dispatch has no
+unconfirmed variant, so that cause enters the model only through this relay-first interleaving.
 
 ### The new verdict
 

@@ -302,7 +302,9 @@ left as they were.
     [#4823](https://github.com/BrighterCommand/Brighter/issues/4823). The send itself is isolated
     (`1333-1340`, `1584-1589`; bench `poison-other-topic` and `poison-same-topic`), the lookup
     before it is not. #4836 fixed it on master `6b9ae028`; that is named in the note, not cited
-    as a source, since the model is pinned to 10.8.2.
+    as a source, since the model is pinned to 10.8.2. This contradiction was read in the code
+    and reported upstream as #4823; it was not reproduced on the bench, which has no test of a
+    message without a producer.
   - `message_ids_unique` is asserted **without a source**. `PostgreSqlQueries.cs:16` (`ON CONFLICT
     ("messageid") DO NOTHING`) and the bench test `duplicate-id` stay under
     `commit_errors_propagate`, their notes now saying that they show what a collision does, not
@@ -427,6 +429,8 @@ variants reaches its budget; it is shown for information and decides nothing.
 - The `ClearOutbox` of an unreadable message fails the same way as the sweep (bench
   `unreadable-header`); the model leaves that case to the read hypothesis, since the record that
   fails is not one of the modeled operations.
+- For a message with no producer, `ClearOutboxAsync` re-throws to the caller
+  (`CommandProcessor.cs:1441-1444`), while Keel's dispatch answers success whatever its send does.
 - PR #4725 was read, not run, as before.
 
 `cargo test --release --test library_brighter` checks all of it.

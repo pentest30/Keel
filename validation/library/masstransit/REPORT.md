@@ -346,12 +346,16 @@ graph, so the rewrite leaves the counts as they were.
   the processing's: a message whose headers or properties are not JSON, which MassTransit does not
   write itself. The bench was not run again.
 - The read of the message rows by EF Core (`BusOutboxDeliveryService.cs:230-232`) is outside the
-  per-message `try` too; it is not cited, since no row was found that fails it.
+  per-message `try` too; it is not cited as a failure source, since no row was found that fails
+  it.
 - As for the processing (point 1 of the classification above), several concurrent requests may
   still deliver later outboxes while the count of requests falls back to 1; the code was read at
   one request, as the bench ran.
 - The consumer side is still outside the model, so the inbox half of `message_ids_unique` is not
   used.
+- When a message throws out of the delivery (`244`), the messages of the same outbox sent before
+  it are already on the broker, but their removals (`304`, saved only at `338`) are rolled back
+  with the lock transaction (`161-165`): each retried pass sends them again.
 
 `cargo test --release --test library_masstransit` checks the verdict, each batch premise with its
 trace, the id premise, and that the design has no dispatch and no age-out.

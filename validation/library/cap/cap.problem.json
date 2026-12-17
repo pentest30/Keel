@@ -77,7 +77,7 @@
         "line": 119,
         "end_line": 123,
         "quote": "if (!headers.ContainsKey(Headers.MessageId))",
-        "note": "the id is a Snowflake id (ISnowflakeId.Default.cs:53-59; its worker id comes from a MAC address or at random, 139-149) unless the application passes its own cap-msg-id header: CAP does not guarantee two messages distinct ids. What the hypothesis rests on is its other half: a write whose id is already there fails its transaction"
+        "note": "the id is a Snowflake id (ISnowflakeId.Default.cs:53-59; its worker id comes from a MAC address or at random, 139-149) unless the application passes its own cap-msg-id header: CAP does not guarantee two messages distinct ids. What the hypothesis rests on is its other half: a write whose id is already there fails its transaction. That also rests on PostgreSQL aborting the transaction on a key violation, and on the application not wrapping the publish in a savepoint it rolls back to"
       },
       {
         "source": "dotnetcore/CAP@601a52ac251dc971391b0c0da68b5897226563a5:src/DotNetCore.CAP/Internal/ICapPublisher.Default.cs",

@@ -102,7 +102,7 @@
         "line": 1697,
         "end_line": 1712,
         "quote": "messages.Add(MapAMessage(dr));",
-        "note": "a sweep reads its batch in one query and maps every row inside the read loop, with no catch per row: one row that fails to map fails the whole read (the sends after it are isolated, OutboxProducerMediator.cs:1314-1366, but the read is not)"
+        "note": "a sweep reads its batch in one query and maps every row inside the read loop, with no catch per row: one row that fails to map fails the whole read (the sends after it are isolated, OutboxProducerMediator.cs:1333-1340, but the read is not)"
       },
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
