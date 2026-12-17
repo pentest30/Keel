@@ -1025,6 +1025,62 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 }
             }
         }
+        // The handler sends its own row by id, outside any batch: a stopped or stalled
+        // batch of the relay does not hold it. Whatever happens to the send, the handler
+        // goes on and answers success; a crash during it is the ordinary crash transition.
+        Step::Dispatch => {
+            let relay = proto.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
+            if d.outbox == Row::Pending {
+                let mut t = s.clone();
+                t.durable[e].publish();
+                t.durable[e].outbox = Row::Sent;
+                advance(&mut t, e, len);
+                emit(
+                    "DISPATCH own outbox row -> broker, ACK received [P]".into(),
+                    true,
+                    t,
+                );
+                if broker_down {
+                    let mut t = s.clone();
+                    advance(&mut t, e, len);
+                    emit(
+                        "DISPATCH fails: broker unavailable (row stays pending)".into(),
+                        false,
+                        t,
+                    );
+                }
+                if p.failures.lost_acks {
+                    let mut t = s.clone();
+                    t.durable[e].publish();
+                    advance(&mut t, e, len);
+                    emit(
+                        "DISPATCH own outbox row -> broker, ACK lost (row stays pending)".into(),
+                        false,
+                        t,
+                    );
+                }
+            } else {
+                let mut t = s.clone();
+                advance(&mut t, e, len);
+                emit(
+                    "DISPATCH skipped: own outbox row not pending".into(),
+                    true,
+                    t.clone(),
+                );
+                // The relay picked the row while the dispatch was sending it: the dispatch
+                // read it pending, the relay sent it and marked it, and the dispatch sends
+                // it again.
+                if relay && d.outbox == Row::Sent {
+                    t.durable[e].publish();
+                    emit(
+                        "DISPATCH own outbox row -> broker, read pending before the relay marked it sent: sent again [P]"
+                            .into(),
+                        false,
+                        t,
+                    );
+                }
+            }
+        }
     }
 }
 

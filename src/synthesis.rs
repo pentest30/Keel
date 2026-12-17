@@ -183,6 +183,8 @@ pub fn step_code(s: &Step) -> String {
         Step::Stage => "S".into(),
         Step::Release => "L".into(),
         Step::Journal { guard } => if guard { "Jg" } else { "J" }.into(),
+        // Never synthesized: it only names a design given to Keel.
+        Step::Dispatch => "D".into(),
     }
 }
 

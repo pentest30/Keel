@@ -40,6 +40,12 @@ pub enum Step {
     /// APPEND the decision to an independent durable journal (not visible to consumers).
     /// `guard` = expected-version append on the aggregate's journal stream.
     Journal { guard: bool },
+    /// DISPATCH: send the operation's own outbox row right after the commit, outside any
+    /// batch, and mark it sent on ACK (an immediate publish, `ClearOutbox`). Needs an
+    /// earlier DB_COMMIT with `outbox`. A failed dispatch leaves the row pending for the
+    /// relay and the handler still answers success; a crash during it leaves the client
+    /// without an answer. Never synthesized: it trades latency, it fixes nothing.
+    Dispatch,
 }
 
 impl Step {
@@ -90,6 +96,7 @@ impl Step {
                     "JOURNAL[unguarded]".into()
                 }
             }
+            Step::Dispatch => "DISPATCH(own outbox row)".into(),
         }
     }
 }
@@ -346,6 +353,18 @@ impl Protocol {
         if self.steps.len() > 8 {
             return Err(format!("protocol {} exceeds 8 request-path steps", self.id));
         }
+        for (i, s) in self.steps.iter().enumerate() {
+            let outbox_before = self.steps[..i]
+                .iter()
+                .any(|s| matches!(s, Step::DbCommit { outbox: true, .. }));
+            if *s == Step::Dispatch && !outbox_before {
+                return Err(format!(
+                    "protocol {}: dispatch (step {}) sends the operation's own outbox row, so it needs an earlier DB_COMMIT with outbox = true",
+                    self.id,
+                    i + 1
+                ));
+            }
+        }
         for w in &self.workers {
             if w.is_positional() && !w.is_ordered() {
                 return Err(format!(
@@ -419,7 +438,7 @@ impl Protocol {
                 }
                 Step::Stage | Step::Release => need(Capability::DurableStaging, step.describe()),
                 Step::Journal { .. } => need(Capability::DurableJournal, step.describe()),
-                Step::ReadCheck | Step::Publish => {}
+                Step::ReadCheck | Step::Publish | Step::Dispatch => {}
             }
         }
         for w in &self.workers {

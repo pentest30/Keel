@@ -120,7 +120,7 @@ fn publishes(d: &Protocol) -> bool {
     d.steps.iter().any(|s| {
         matches!(
             s,
-            Step::Publish | Step::Append { .. } | Step::Release | Step::Stage
+            Step::Publish | Step::Append { .. } | Step::Release | Step::Stage | Step::Dispatch
         )
     }) || d.workers.iter().any(|w| {
         matches!(

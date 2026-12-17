@@ -371,6 +371,11 @@ fn protocol() -> Value {
             json!({"guard": flag("Expected-version append on the aggregate's journal stream.")}),
             "APPEND the decision to an independent durable journal (not visible to consumers). The commit point under journal authority.",
         ),
+        step_entry(
+            Step::Dispatch,
+            json!({}),
+            "DISPATCH: the handler sends its own outbox row right after the commit, outside any batch, and marks it sent on ACK (an immediate publish, a ClearOutbox call). Needs an earlier db_commit with outbox = true. A failed dispatch leaves the row pending for the relay and the handler still answers success; a crash during it leaves the client without an answer; the relay may send the row the dispatch is sending, so the message can go out twice. Never synthesized: it trades latency, it fixes nothing.",
+        ),
     ];
     let relay_fields = json!({
         "ordered": opt("Rows of one aggregate are relayed in commit order (head-of-line)."),
@@ -654,6 +659,7 @@ fn candidate_ids() -> Value {
         Step::Release,
         Step::Journal { guard: false },
         Step::Journal { guard: true },
+        Step::Dispatch,
     ]
     .iter()
     .map(|s| json!({"code": step_code(s), "step": s.describe()}))
@@ -667,7 +673,7 @@ fn candidate_ids() -> Value {
         "example": "db:C.ceo|orelay,oexp+|dedup = database authority; DB_COMMIT[check+effect+outbox]; RELAY(outbox) and EXPIRE(outbox, after ACK); atomic consumer dedup.",
         "authorities": {"db": "database", "br": "broker", "jr": "journal"},
         "db_commit": "C.<flags>, flags in this order: c = check, e = effect, o = outbox, h = history (e.g. C.ce, C.ceo, C.eo).",
-        "weaker_variants": "Never synthesized: their codes, marked with '!', only name a design given to Keel. C.<flags>! (swallows_errors), orelay!u (unconfirmed), orelay!g (gives_up).",
+        "weaker_variants": "Never synthesized: their codes, marked with '!', only name a design given to Keel. C.<flags>! (swallows_errors), orelay!u (unconfirmed), orelay!g (gives_up). D (dispatch) is never synthesized either.",
         "steps": steps,
         "workers": workers,
         "usage": "Pass a candidate id as keel_verify protocol_id to verify it fully, with every property's evidence.",

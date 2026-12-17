@@ -837,6 +837,14 @@ relay's results do not depend on the aggregate count.
   - `PUBLISH`
   - `STAGE`
   - `RELEASE`
+  - `DISPATCH`: the handler sends its own outbox row right after the commit, outside any
+    batch, and marks it sent on ACK (CAP's immediate publish, Brighter's `ClearOutbox`).
+    It needs an earlier `DB_COMMIT` with `outbox`. A failed dispatch leaves the row
+    pending for the relay and the handler still answers success; a crash during it leaves
+    the client without an answer, so a retry replays the commit; a stopped batch of the
+    relay does not stop it; the relay may send the row the dispatch is sending, and the
+    message goes out twice. Verified but never synthesized: it trades latency, it fixes
+    nothing. Repair may remove it, never adds it.
 - **Background workers:**
   - `RELAY`
   - `PROJECT`

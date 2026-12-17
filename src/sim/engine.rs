@@ -200,6 +200,8 @@ struct OpRec {
     jstored: bool,
     jproj: bool,
     jpub: bool,
+    /// The handler's DISPATCH sent the outbox row and marked it sent: the relay skips it.
+    dispatched: bool,
     /// Aggregate this operation targets.
     key: u32,
 }
@@ -419,6 +421,7 @@ impl Sim<'_> {
             jstored: false,
             jproj: false,
             jpub: false,
+            dispatched: false,
             key: if self.w.aggregates > 1 {
                 (self.rng_key.next_u64() % self.w.aggregates as u64) as u32
             } else {
@@ -763,6 +766,17 @@ impl Sim<'_> {
                         self.staged_list.push(op);
                     }
                     Step::Release => self.release(op),
+                    // Runs only once the broker is up (a failed dispatch leaves the row to
+                    // the relay); a row the relay already published is not sent again.
+                    Step::Dispatch => {
+                        if self.ops[op as usize].p.is_none() {
+                            self.ops[op as usize].dispatched = true;
+                            self.change(op, |o, t| {
+                                o.p.get_or_insert(t);
+                            });
+                            self.deliver(op);
+                        }
+                    }
                     Step::Journal { .. } => {
                         if !self.ops[op as usize].jstored {
                             self.ops[op as usize].jstored = true;
@@ -814,6 +828,14 @@ impl Sim<'_> {
                 } else {
                     (CDC, self.plan.history_expiry)
                 };
+                if job.kind == Kind::Relay && self.ops[op as usize].dispatched {
+                    // The handler's dispatch already sent and marked this row.
+                    self.unblock(srv, op);
+                    if expire {
+                        self.storage_sub(b);
+                    }
+                    return;
+                }
                 self.change(op, |o, t| {
                     o.p.get_or_insert(t);
                 });

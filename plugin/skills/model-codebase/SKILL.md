@@ -175,6 +175,7 @@ Code to design (check the exact fields in `keel_schema`):
 | A connector reads the database's change log (CDC) | `history: true` and worker `history_relay` |
 | The handler sends to a broker, a partner or a file share, with no durable record of the send | `publish` |
 | The handler writes outbox rows in its transaction and publishes them itself after the commit, and no job reads them again | `outbox: true`, then `publish`, and no worker: nothing recovers an unpublished row, and Keel recognizes a direct dual write |
+| The handler writes outbox rows in its transaction, sends its own row by id right after the commit and marks it sent, and a job sends the rows left unsent | `outbox: true`, then `dispatch`, and worker `outbox_relay`: a failed dispatch leaves the row to the job, and the job may send a row the dispatch is sending |
 | A job sends unsent outbox rows and marks each sent once the send succeeds | worker `outbox_relay` (`ordered`, `positional` as the schema describes) |
 | ... and calls a partner's API itself, with no broker | the same worker: the partner is the consumer, its response both confirms the send and acknowledges the effect, and the job's next pass is the redelivery |
 | ... and marks a row sent without waiting for the broker's confirmation | ... and `unconfirmed: true` |
