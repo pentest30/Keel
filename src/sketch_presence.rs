@@ -29,9 +29,11 @@
 //! - `cache`: `separate` (as built: change the entry, read, delete the expired entries,
 //!   one operation each) or `atomic` (one script does all three, counts the fresh entries
 //!   and, with a versioned write, increments the user's version counter);
-//! - `write`: `loaded` (as built) or `versioned` (one conditional update: the recomputed
-//!   status and the script's version, only if the row's version is lower and its status
-//!   is not busy). It needs `atomic`; every handler then writes the recomputed status;
+//! - `write`: `loaded` (as built), `guarded` (one update with no load and no version: the
+//!   new status, only if the row's status is not busy) or `versioned` (one conditional
+//!   update: the recomputed status and the script's version, only if the row's version is
+//!   lower and its status is not busy). `versioned` needs `atomic`; every handler then
+//!   writes the recomputed status;
 //! - `hb`: the heartbeat also recomputes the status, with the design's cache and write;
 //! - `rec`: a periodic reconciler recomputes the status, likewise;
 //! - `tomb`: the close handler marks its connection closed in the step that removes the
@@ -53,7 +55,9 @@
 //!   its states: every state of every reachable bottom component must be right.
 //! - `manual`: once the user's busy status is saved, the row stays busy.
 //!
-//! Connections open in index order (they are interchangeable). Versions are only
+//! Connections are interchangeable: each state is replaced by the least of its
+//! permutations of the connections (symmetry reduction), and a counterexample is replayed
+//! on concrete states, so that its connection names stay consistent. Versions are only
 //! compared, so each state renumbers them densely, keeping their order: the state space
 //! stays finite although heartbeats and reconciler runs repeat forever.
 
@@ -79,6 +83,9 @@ pub enum Cache {
 pub enum Write {
     /// Load the row, then save the new status if it differs from the value loaded.
     Loaded,
+    /// One update with no load and no version: the new status, only if the row's status
+    /// is not busy.
+    Guarded,
     /// One conditional update: the recomputed status and the script's version, only if
     /// the row's version is lower and its status is not busy.
     Versioned,
@@ -102,11 +109,12 @@ impl Design {
         tombstone: false,
     };
 
-    /// Every valid design, the fewest changes from the design as built first.
+    /// Every valid design, the fewest changes from the design as built first. A guarded
+    /// write counts as within a versioned one, whose update also checks busy.
     pub fn all() -> Vec<Design> {
         let mut v = Vec::new();
         for cache in [Cache::Separate, Cache::Atomic] {
-            for write in [Write::Loaded, Write::Versioned] {
+            for write in [Write::Loaded, Write::Guarded, Write::Versioned] {
                 if write == Write::Versioned && cache == Cache::Separate {
                     continue;
                 }
@@ -132,7 +140,7 @@ impl Design {
     /// The changes from the design as built.
     pub fn changes(&self) -> usize {
         usize::from(self.cache == Cache::Atomic)
-            + usize::from(self.write == Write::Versioned)
+            + usize::from(self.write != Write::Loaded)
             + usize::from(self.heartbeat_recomputes)
             + usize::from(self.reconciler)
             + usize::from(self.tombstone)
@@ -141,7 +149,9 @@ impl Design {
     /// Every change of `self` is also made by `other`.
     pub fn within(&self, other: &Design) -> bool {
         (self.cache == Cache::Separate || other.cache == Cache::Atomic)
-            && (self.write == Write::Loaded || other.write == Write::Versioned)
+            && (self.write == Write::Loaded
+                || self.write == other.write
+                || (self.write == Write::Guarded && other.write == Write::Versioned))
             && (!self.heartbeat_recomputes || other.heartbeat_recomputes)
             && (!self.reconciler || other.reconciler)
             && (!self.tombstone || other.tombstone)
@@ -151,6 +161,8 @@ impl Design {
         let mut s = match (self.cache, self.write) {
             (Cache::Separate, Write::Loaded) => "separate+loaded",
             (Cache::Atomic, Write::Loaded) => "atomic+loaded",
+            (Cache::Separate, Write::Guarded) => "separate+guarded",
+            (Cache::Atomic, Write::Guarded) => "atomic+guarded",
             (_, Write::Versioned) => "atomic+versioned",
         }
         .to_string();
@@ -173,6 +185,7 @@ impl Design {
                 "separate" => d.cache = Cache::Separate,
                 "atomic" => d.cache = Cache::Atomic,
                 "loaded" => d.write = Write::Loaded,
+                "guarded" => d.write = Write::Guarded,
                 "versioned" => d.write = Write::Versioned,
                 "hb" => d.heartbeat_recomputes = true,
                 "rec" => d.reconciler = true,
@@ -180,7 +193,7 @@ impl Design {
                 _ => return None,
             }
         }
-        (d.write == Write::Loaded || d.cache == Cache::Atomic).then_some(d)
+        (d.write != Write::Versioned || d.cache == Cache::Atomic).then_some(d)
     }
 }
 
@@ -255,7 +268,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Status {
     #[default]
     Offline,
@@ -273,7 +286,7 @@ impl Status {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Entry {
     #[default]
     Absent,
@@ -281,7 +294,7 @@ enum Entry {
     Expired,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Handler {
     #[default]
     Unopened,
@@ -297,7 +310,7 @@ enum Handler {
 }
 
 /// A run of a handler, a heartbeat or the reconciler: its next step and its locals.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Run {
     /// The next step; 0 when no run is in progress.
     pc: u8,
@@ -310,7 +323,7 @@ struct Run {
     versioned: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Conn {
     /// The client is connected.
     live: bool,
@@ -323,7 +336,7 @@ struct Conn {
     closed: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct State {
     conns: [Conn; MAX_CONN],
     entries: [Entry; MAX_CONN],
@@ -407,15 +420,14 @@ fn first_pc(d: &Design, w: Who) -> u8 {
     }
 }
 
-/// The step after the registry is read: a close handler that saw a fresh entry is done;
-/// the others load the row.
+/// The step after the registry is read: with a versioned write, every run writes; else a
+/// close handler that saw a fresh entry is done, and the others write or load the row.
 fn after_read(d: &Design, w: Who, fresh: u8) -> u8 {
-    if d.write == Write::Versioned {
-        WRITE
-    } else if matches!(w, Who::Close(_)) && fresh != 0 {
-        0
-    } else {
-        LOAD
+    match d.write {
+        Write::Versioned => WRITE,
+        _ if matches!(w, Who::Close(_)) && fresh != 0 => 0,
+        Write::Guarded => WRITE,
+        Write::Loaded => LOAD,
     }
 }
 
@@ -427,8 +439,8 @@ fn recomputed(fresh: u8) -> Status {
     }
 }
 
-/// What a `loaded` save writes: the open handler saves online without reading the
-/// registry; the others save the status they computed from it.
+/// What a run writes: the open handler writes online without reading the registry; the
+/// others write the status they computed from it.
 fn target(w: Who, fresh: u8) -> Status {
     match w {
         Who::Open(_) => Status::Online,
@@ -519,6 +531,7 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
             let (i, e) = w.own().expect("a run without an entry starts past OWN");
             let what = own_change(d, &mut t, w, i, e);
             let next = match w {
+                Who::Open(_) if d.write == Write::Guarded => WRITE,
                 Who::Open(_) => LOAD,
                 Who::Beat(_) if !d.heartbeat_recomputes => 0,
                 _ => READ,
@@ -610,8 +623,8 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
             (label, 0)
         }
         WRITE => {
-            let want = recomputed(r.fresh);
-            let label = if t.ver >= r.v {
+            let want = target(w, r.fresh);
+            let label = if r.versioned && t.ver >= r.v {
                 format!(
                     "{who}: update to {} skipped (the row's version is not older)",
                     want.name()
@@ -620,7 +633,9 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
                 format!("{who}: update to {} skipped (the row is busy)", want.name())
             } else {
                 t.status = want;
-                t.ver = r.v;
+                if r.versioned {
+                    t.ver = r.v;
+                }
                 format!("{who}: update to {} applied", want.name())
             };
             (label, 0)
@@ -636,7 +651,7 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
 }
 
 /// Renumbers the versions densely, keeping their order: only comparisons use them.
-fn canonical(mut s: State) -> State {
+fn renumbered(mut s: State) -> State {
     let mut values = vec![s.ver, s.counter];
     let runs = |s: &State| {
         let mut r: Vec<Run> = s.conns.iter().flat_map(|c| [c.run, c.hb]).collect();
@@ -662,6 +677,51 @@ fn canonical(mut s: State) -> State {
     s
 }
 
+/// `s` with connection `p[j]` moved to index `j`, for the first `p.len()` connections.
+fn permuted(s: &State, p: &[usize]) -> State {
+    let remap = |m: u8| {
+        p.iter()
+            .enumerate()
+            .filter(|&(_, &i)| m & (1 << i) != 0)
+            .fold(0u8, |r, (j, _)| r | (1 << j))
+    };
+    let fix = |r: Run| Run {
+        fresh: remap(r.fresh),
+        expired: remap(r.expired),
+        ..r
+    };
+    let mut t = s.clone();
+    for (j, &i) in p.iter().enumerate() {
+        let mut c = s.conns[i];
+        c.run = fix(c.run);
+        c.hb = fix(c.hb);
+        t.conns[j] = c;
+        t.entries[j] = s.entries[i];
+    }
+    t.rec = fix(s.rec);
+    t
+}
+
+/// The least of the permutations of `s`'s first `n` connections: the connections are
+/// interchangeable, so the explorer keeps one state per class.
+fn symmetric(s: State, n: usize) -> State {
+    const P2: [[usize; 2]; 1] = [[1, 0]];
+    const P3: [[usize; 3]; 5] = [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let others: Vec<&[usize]> = match n {
+        2 => P2.iter().map(|p| p.as_slice()).collect(),
+        3 => P3.iter().map(|p| p.as_slice()).collect(),
+        _ => Vec::new(),
+    };
+    let mut best = s.clone();
+    for p in others {
+        let t = permuted(&s, p);
+        if t < best {
+            best = t;
+        }
+    }
+    best
+}
+
 struct Succ {
     label: String,
     next: State,
@@ -673,7 +733,7 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
     let mut push = |(label, next): (String, State), steady: bool| {
         out.push(Succ {
             label,
-            next: canonical(next),
+            next: renumbered(next),
             steady,
         });
     };
@@ -878,26 +938,25 @@ fn describe(s: &State, cfg: &Config, d: &Design) -> String {
     out
 }
 
+/// The graph of symmetric states; actions are named again when a trace is replayed.
 struct Graph {
     states: Vec<State>,
-    parent: Vec<Option<(u32, u32)>>,
-    /// (label, target, steady) per state.
-    edges: Vec<Vec<(u32, u32, bool)>>,
-    labels: Vec<String>,
+    parent: Vec<Option<u32>>,
+    /// (target, steady) per state.
+    edges: Vec<Vec<(u32, bool)>>,
     /// A successor of the state was dropped at the state budget.
     truncated: Vec<bool>,
     complete: bool,
 }
 
 fn explore(d: &Design, cfg: &Config) -> Graph {
-    let init = canonical(State::default());
+    let n = cfg.connections;
+    let init = symmetric(renumbered(State::default()), n);
     let mut index: HashMap<State, u32> = HashMap::new();
-    let mut label_ids: HashMap<String, u32> = HashMap::new();
     let mut g = Graph {
         states: vec![init.clone()],
         parent: vec![None],
         edges: Vec::new(),
-        labels: Vec::new(),
         truncated: Vec::new(),
         complete: true,
     };
@@ -908,11 +967,8 @@ fn explore(d: &Design, cfg: &Config) -> Graph {
         let mut out = Vec::with_capacity(succ.len());
         let mut cut = false;
         for x in succ {
-            let l = *label_ids.entry(x.label.clone()).or_insert_with(|| {
-                g.labels.push(x.label);
-                (g.labels.len() - 1) as u32
-            });
-            let target = match index.get(&x.next) {
+            let next = symmetric(x.next, n);
+            let target = match index.get(&next) {
                 Some(&t) => t,
                 None => {
                     if g.states.len() >= cfg.max_states {
@@ -921,13 +977,13 @@ fn explore(d: &Design, cfg: &Config) -> Graph {
                         continue;
                     }
                     let t = g.states.len() as u32;
-                    index.insert(x.next.clone(), t);
-                    g.states.push(x.next);
-                    g.parent.push(Some((i as u32, l)));
+                    index.insert(next.clone(), t);
+                    g.states.push(next);
+                    g.parent.push(Some(i as u32));
                     t
                 }
             };
-            out.push((l, target, x.steady));
+            out.push((target, x.steady));
         }
         g.edges.push(out);
         g.truncated.push(cut);
@@ -966,7 +1022,7 @@ fn steady_components(g: &Graph) -> (Vec<u32>, usize) {
             let mut k = k0;
             let mut descend = None;
             while k < edges.len() {
-                let (_, w, steady) = edges[k];
+                let (w, steady) = edges[k];
                 k += 1;
                 if !steady {
                     continue;
@@ -1042,54 +1098,83 @@ pub struct Check {
     pub counterexample: Option<Counterexample>,
 }
 
-fn path_to(g: &Graph, cfg: &Config, d: &Design, target: u32) -> Vec<Step> {
-    let mut steps = Vec::new();
+/// The states from the initial state (excluded) to `target`.
+fn path_to(g: &Graph, target: u32) -> Vec<u32> {
+    let mut states = vec![target];
     let mut at = target;
-    while let Some((p, l)) = g.parent[at as usize] {
-        steps.push(Step {
-            action: g.labels[l as usize].clone(),
-            state: describe(&g.states[at as usize], cfg, d),
-        });
+    while let Some(p) = g.parent[at as usize] {
+        states.push(p);
         at = p;
     }
-    steps.reverse();
-    steps
+    states.pop();
+    states.reverse();
+    states
 }
 
-/// Steady steps from `start` back to it, staying in its component.
-fn cycle_from(g: &Graph, comp: &[u32], cfg: &Config, d: &Design, start: u32) -> Vec<Step> {
+/// Steady steps from `start` back to it, staying in its component: the states after
+/// `start`, ending with it.
+fn cycle_from(g: &Graph, comp: &[u32], start: u32) -> Vec<u32> {
     let c = comp[start as usize];
-    let mut prev: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut prev: HashMap<u32, u32> = HashMap::new();
     let mut queue = VecDeque::from([start]);
     while let Some(v) = queue.pop_front() {
-        for &(l, w, steady) in &g.edges[v as usize] {
+        for &(w, steady) in &g.edges[v as usize] {
             if !steady || comp[w as usize] != c {
                 continue;
             }
             if w == start {
-                let mut steps = vec![Step {
-                    action: g.labels[l as usize].clone(),
-                    state: describe(&g.states[w as usize], cfg, d),
-                }];
+                let mut states = vec![start];
                 let mut at = v;
                 while at != start {
-                    let (p, pl) = prev[&at];
-                    steps.push(Step {
-                        action: g.labels[pl as usize].clone(),
-                        state: describe(&g.states[at as usize], cfg, d),
-                    });
-                    at = p;
+                    states.push(at);
+                    at = prev[&at];
                 }
-                steps.reverse();
-                return steps;
+                states.reverse();
+                return states;
             }
             if let std::collections::hash_map::Entry::Vacant(e) = prev.entry(w) {
-                e.insert((v, l));
+                e.insert(v);
                 queue.push_back(w);
             }
         }
     }
     Vec::new()
+}
+
+/// Replays a path of symmetric states from the concrete state `from`: each step takes a
+/// concrete successor in the next state's class, so connection names stay consistent.
+fn replay(g: &Graph, cfg: &Config, d: &Design, from: State, states: &[u32]) -> (Vec<Step>, State) {
+    let mut at = from;
+    let mut steps = Vec::new();
+    for &s in states {
+        let want = &g.states[s as usize];
+        let x = successors(d, cfg, &at)
+            .into_iter()
+            .find(|x| &symmetric(x.next.clone(), cfg.connections) == want)
+            .expect("a step of the path has a concrete successor");
+        steps.push(Step {
+            action: x.label,
+            state: describe(&x.next, cfg, d),
+        });
+        at = x.next;
+    }
+    (steps, at)
+}
+
+fn counterexample(
+    g: &Graph,
+    comp: Option<&[u32]>,
+    cfg: &Config,
+    d: &Design,
+    s: u32,
+) -> Counterexample {
+    let init = renumbered(State::default());
+    let (prefix, at) = replay(g, cfg, d, init, &path_to(g, s));
+    let cycle = match comp {
+        Some(comp) => replay(g, cfg, d, at, &cycle_from(g, comp, s)).0,
+        None => Vec::new(),
+    };
+    Counterexample { prefix, cycle }
 }
 
 pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
@@ -1119,7 +1204,7 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
                 if g.truncated[v] {
                     bottom[comp[v] as usize] = false;
                 }
-                for &(_, w, steady) in edges {
+                for &(w, steady) in edges {
                     if steady && comp[v] != comp[w as usize] {
                         bottom[comp[v] as usize] = false;
                     }
@@ -1133,10 +1218,7 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
                     }
                 })
                 .inspect(|&s| {
-                    result.counterexample = Some(Counterexample {
-                        prefix: path_to(&g, cfg, d, s),
-                        cycle: cycle_from(&g, &comp, cfg, d, s),
-                    });
+                    result.counterexample = Some(counterexample(&g, Some(&comp), cfg, d, s));
                 })
         }
     };
@@ -1144,10 +1226,7 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
         Some(s) => {
             result.verdict = Verdict::Fails;
             if result.counterexample.is_none() {
-                result.counterexample = Some(Counterexample {
-                    prefix: path_to(&g, cfg, d, s),
-                    cycle: Vec::new(),
-                });
+                result.counterexample = Some(counterexample(&g, None, cfg, d, s));
             }
         }
         None if !g.complete => result.verdict = Verdict::Inconclusive,

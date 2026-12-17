@@ -1,6 +1,6 @@
 //! The presence sketch (`keel sketch --presence`): the decision to show a user offline
 //! reads a connection registry in a cache and writes a database row. Two connections,
-//! as in the matrix the README reports.
+//! as in the matrix docs/presence-sketch.md reports.
 
 use keel::sketch_presence::{Check, Config, Design, Fault, Prop, Verdict, check};
 
@@ -72,11 +72,17 @@ fn versions_alone_keep_the_late_heartbeats_entry() {
     let c = check(&design("atomic+versioned"), &cfg(&[]), Prop::Converge);
     assert_eq!(c.verdict, Verdict::Fails);
     let a = actions(&c);
-    assert!(
-        position(&a, "c1 close handler: update to offline applied")
-            < position(&a, "c1 heartbeat writes its entry (fresh)"),
-        "{a:#?}"
-    );
+    // Some connection's heartbeat writes its entry after its own close handler removed it.
+    let ghost = (1..=2).any(|k| {
+        let removed = a
+            .iter()
+            .position(|s| s.starts_with(&format!("c{k} close handler runs the script: removes")));
+        let written = a
+            .iter()
+            .position(|s| s == &format!("c{k} heartbeat writes its entry (fresh)"));
+        matches!((removed, written), (Some(r), Some(w)) if r < w)
+    });
+    assert!(ghost, "{a:#?}");
 
     let mut assumed = cfg(&[]);
     assumed.heartbeat_before_close = true;
@@ -114,10 +120,10 @@ fn a_reconciler_converges_under_every_fault() {
     assert!(actions(&c).iter().any(|s| s.starts_with("FAULT crash")));
 }
 
-/// A status the user sets: a save judged on the value loaded overwrites it; a
-/// conditional update that checks the row keeps it.
+/// A status the user sets: a save judged on the value loaded overwrites it, the
+/// reconciler's included; an update guarded by the row's status keeps it, with no version.
 #[test]
-fn only_a_conditional_update_keeps_the_users_status() {
+fn a_guard_in_the_update_keeps_the_users_status() {
     let mut manual = cfg(&[]);
     manual.manual = true;
     let c = check(&design("separate+loaded+rec"), &manual, Prop::Manual);
@@ -127,8 +133,24 @@ fn only_a_conditional_update_keeps_the_users_status() {
         position(&a, "the user saves busy") < position(&a, "open handler saves online"),
         "{a:#?}"
     );
+    let c = check(&design("separate+guarded+rec"), &manual, Prop::Manual);
+    assert_eq!(c.verdict, Verdict::Holds);
     let c = check(&design("atomic+versioned+rec"), &manual, Prop::Manual);
     assert_eq!(c.verdict, Verdict::Holds);
+}
+
+/// The guarded update with a reconciler, on the design as built otherwise (no script, no
+/// version), ends right under both faults; without the reconciler it does not.
+#[test]
+fn a_guarded_update_and_a_reconciler_converge_without_versions() {
+    let c = check(
+        &design("separate+guarded+rec"),
+        &cfg(&[Fault::Lapse, Fault::Crash]),
+        Prop::Converge,
+    );
+    assert_eq!(c.verdict, Verdict::Holds, "{c:#?}");
+    let c = check(&design("separate+guarded"), &cfg(&[]), Prop::Converge);
+    assert_eq!(c.verdict, Verdict::Fails);
 }
 
 /// A graph cut at the state budget is never read as a counterexample: states that lost
@@ -144,12 +166,14 @@ fn a_truncated_graph_is_inconclusive() {
 #[test]
 fn designs_are_named_by_their_changes() {
     let all = Design::all();
-    assert_eq!(all.len(), 24);
+    assert_eq!(all.len(), 40);
     assert_eq!(all[0], Design::AS_BUILT);
     for d in &all {
         assert_eq!(Design::parse(&d.code()), Some(*d));
     }
     assert_eq!(Design::parse("separate+versioned"), None);
+    assert!(design("separate+guarded+rec").within(&design("atomic+versioned+rec")));
+    assert!(!design("atomic+versioned").within(&design("atomic+guarded+rec")));
     assert!(design("separate+loaded").within(&design("atomic+versioned+rec")));
     assert!(!design("atomic+loaded+hb").within(&design("atomic+versioned+rec")));
 }

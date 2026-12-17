@@ -29,10 +29,16 @@ could be wrong against them rather than built to agree with them. Every change t
 model after a run was logged with its reason. That came to:
 - a checker bug (a graph cut at the state budget read as a counterexample);
 - an inconsistency in when the server handles a heartbeat, made an explicit hypothesis;
-- one new hole, `tomb`, with its own predictions written before it ran.
+- two new holes, `tomb` and the `guarded` write, each with its own predictions written
+  before it ran;
+- a symmetry reduction (connections are interchangeable), whose verdicts at 2 connections
+  had to match the run without it.
 
-Of 32 predicted `converge` verdicts, 27 held and 5 did not. All 5 failed for one cause
-the predictions had not considered:
+Of 32 predicted `converge` verdicts, 27 held and 5 did not. All 5 failed for one cause.
+A review of the model had asked the question before the run: can a heartbeat begun while
+the connection is live end after its close? The predictions had not drawn its
+consequence; the exploration found it, and the framework's source confirmed it is
+realistic:
 - In ASP.NET Core SignalR 8, a hub method call runs without being awaited by the
   connection's read loop.
 - The disconnect path only tries to take the invocation slot before it calls
@@ -54,10 +60,10 @@ atomic+versioned+tomb         holds  FAILS  FAILS  FAILS  holds
 atomic+versioned+hb           FAILS  FAILS  FAILS  FAILS  holds
 atomic+versioned+hb+tomb      holds  holds  FAILS  FAILS  holds
 atomic+versioned+rec          holds  holds  holds  holds  holds
+separate+guarded+rec          holds  holds  holds  holds  holds
 ```
 
-(Excerpt; `keel sketch --presence` prints all 24 designs. One verdict is inconclusive at
-15 million states: `separate+loaded+hb+rec` under both faults.)
+(Excerpt; `keel sketch --presence` prints all 40 designs.)
 
 What the exploration shows:
 
@@ -77,13 +83,45 @@ What the exploration shows:
 - **Convergence does not need versions.** A periodic reconciler that recomputes the status
   from the registry, added to the design as built, converges under every fault. It is the
   only minimal design under `crash`.
-- **The user's own status needs a condition evaluated by the update itself.** Every
+- **The user's own status needs a guard evaluated by the update, not a version.** Every
   design whose save is judged on the value loaded overwrites busy, the reconciler
-  included. The versioned update, which checks the row, keeps busy.
+  included. An update that only checks the row's status as it writes (`guarded`, with no
+  load and no version), with a reconciler, ends right under every fault and keeps busy.
+- **So versions are needed for neither property.** What remains for them is how long the
+  status stays wrong before the reconciler's next pass, which the model does not measure.
+
+## Results: 3 connections
+
+With connections interchangeable, a state is hashed as the least of its permutations. At
+2 connections this left the verdicts of the 24 earlier designs unchanged, under both
+hypotheses; the one inconclusive verdict (`separate+loaded+hb+rec`, both faults) now
+holds. At 3 connections, with a budget of 15 million states:
+
+```
+design                        none   lapse  crash  both          manual
+separate+loaded (as built)    FAILS  FAILS  FAILS  FAILS         -
+separate+loaded+rec           holds  holds  holds  inconclusive  FAILS
+atomic+versioned+tomb         holds  FAILS  FAILS  FAILS         -
+atomic+versioned+rec          holds  holds  holds  holds         holds
+separate+guarded+rec          holds  holds  holds  holds         holds
+```
+
+The two designs that hold everything at 2 connections hold everything at 3, with every
+verdict reached (at most 8.6 million states).
+
+## What Keel's vocabulary lacks
+
+The catalogue cannot state this case. It would need:
+- two stores, with a decision read in one and written in the other;
+- entries that expire;
+- calls that arrive late, after the close of the connection that sent them.
+
+This sketch checks one such case by hand; the vocabulary is not implemented.
 
 ## Limits
 
-- Bounded: 2 connections (3 for a subset), each fault at most once.
+- Bounded: 2 connections for every design and 3 for the five above, each fault at most
+  once, one reconciler.
 - No time: "converge" means "ends right". How long the status stays wrong (the
   reconciler's period, the entries' time to live) is not measured.
 - How often the late heartbeat occurs in practice is not known: the window lies between

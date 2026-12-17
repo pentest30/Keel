@@ -1249,6 +1249,10 @@ docs/                  Field reports, the backlog they raise, experiments (prese
 - `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
 - `keel_repair`: bound the search to the current design's length by default, or warn
   about its cost.
+- Decisions across two stores, from the presence sketch
+  ([docs/presence-sketch.md](docs/presence-sketch.md)): a decision read in one store and
+  written in another, entries that expire, and calls that arrive late, after the close.
+  The sketch checks one such case by hand.
 - The weaker variants for the other senders: only the outbox relay can give up or skip
   the broker's confirmation today, not the history or journal relays, nor an append.
 

@@ -53,7 +53,7 @@ USAGE:
                                     a database row. Without --design, every design against
                                     every fault set (none, lapse, crash, both) for converge,
                                     and against a busy status the user sets for manual.
-                                    Designs: separate|atomic + loaded|versioned [+hb] [+rec] [+tomb];
+                                    Designs: separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb];
                                     separate+loaded is the design as built.
                                     --heartbeat-before-close assumes a connection's heartbeat
                                     is done before its close handler starts.
@@ -1274,7 +1274,7 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                 Some(d) => design = Some(d),
                 None => {
                     eprintln!(
-                        "--design expects separate|atomic + loaded|versioned [+hb] [+rec] [+tomb] (versioned needs atomic)\n\n{USAGE}"
+                        "--design expects separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb] (versioned needs atomic)\n\n{USAGE}"
                     );
                     return ExitCode::from(1);
                 }
