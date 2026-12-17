@@ -1156,9 +1156,9 @@ fn successors(d: &Design, md: &Model, s: &St, out: &mut Vec<(Act, St)>) {
     if s.crash > 0 && ((0..n).any(|r| s.h[r] < DONE) || s.lrow != NONE) {
         let mut t = s.clone();
         t.crash -= 1;
-        for r in 0..n {
-            if t.h[r] < DONE {
-                t.h[r] = DEAD;
+        for h in t.h.iter_mut().take(n) {
+            if *h < DONE {
+                *h = DEAD;
             }
         }
         t.lrow = NONE;
