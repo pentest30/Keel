@@ -79,7 +79,8 @@ USAGE:
                                     is done before its close handler starts. --assume or
                                     --withdraw chooses (--heartbeat-before-close assumes it);
                                     otherwise the sources decide, and with no source either
-                                    way it is explored both ways. --sources: a JSON file that
+                                    way it is explored both ways: a verdict that holds one way
+                                    and fails the other is CONDITIONAL. --sources: a JSON file that
                                     cites the code of each kind of step (step.<kind>) and
                                     what supports (assumes.<h>) or contradicts
                                     (contradicted_by) each hypothesis. --export (with
@@ -1281,7 +1282,8 @@ fn unknowns(args: &[String]) -> ExitCode {
 fn sketch_presence(args: &[String]) -> ExitCode {
     use keel::sketch_presence::{
         Config, Design, Fault, HYPOTHESES, MAX_CONN, Prop, STEPS, check, cite, export, matrix,
-        render_basis, render_check, render_dependence, render_matrix, wrong_ends,
+        overall_checks, render_basis, render_check, render_dependence, render_matrix,
+        render_overall_line, render_overall_matrix, wrong_ends,
     };
     use keel::sourcing::{Sources, resolve};
     use std::collections::BTreeMap;
@@ -1442,12 +1444,26 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     cite(c, s);
                 }
             }
+            // Explored both ways: the first half without the hypothesis, the second with it.
+            let both = if runs.len() == 2 {
+                let half = checks.len() / 2;
+                overall_checks(&checks[..half], &checks[half..])
+            } else {
+                Vec::new()
+            };
             if exported {
                 let ex: Vec<_> = checks
                     .iter()
                     .filter_map(|c| export(c, sources.as_ref()))
                     .collect();
                 println!("{}", serde_json::to_string_pretty(&ex).unwrap());
+            } else if json && runs.len() == 2 {
+                let out = serde_json::json!({
+                    "hypothesis": HYPOTHESES[0].key,
+                    "verdicts": both,
+                    "checks": checks,
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
             } else if json {
                 println!("{}", serde_json::to_string_pretty(&checks).unwrap());
             } else {
@@ -1458,25 +1474,8 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     }
                     println!("{}", render_check(c));
                 }
-                if runs.len() == 2 {
-                    let half = checks.len() / 2;
-                    for (a, b) in checks[..half].iter().zip(&checks[half..]) {
-                        println!(
-                            "{:?}: {}",
-                            a.prop,
-                            if a.verdict == b.verdict {
-                                format!(
-                                    "the same verdict both ways: it does not depend on {}",
-                                    HYPOTHESES[0].key
-                                )
-                            } else {
-                                format!(
-                                    "the verdict depends on {}, which no source supports or contradicts",
-                                    HYPOTHESES[0].key
-                                )
-                            }
-                        );
-                    }
+                for o in &both {
+                    println!("{}", render_overall_line(o, HYPOTHESES[0].key));
                 }
             }
         }
@@ -1493,9 +1492,22 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                 }
             }
             if json {
-                println!("{}", serde_json::to_string_pretty(&ms).unwrap());
+                if let [a, b] = ms.as_slice() {
+                    let out = serde_json::json!({
+                        "hypothesis": HYPOTHESES[0].key,
+                        "verdicts": overall_checks(&a.checks, &b.checks),
+                        "runs": ms,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&ms).unwrap());
+                }
             } else {
                 print!("{basis}");
+                if let [a, b] = ms.as_slice() {
+                    print!("{}", render_overall_matrix(a, b, HYPOTHESES[0].key));
+                    println!();
+                }
                 for (i, m) in ms.iter().enumerate() {
                     if i > 0 {
                         println!();
@@ -1609,8 +1621,10 @@ fn presence_predictions(
     sources: &keel::sourcing::Sources,
     chosen: &std::collections::BTreeMap<String, bool>,
 ) -> ExitCode {
-    use keel::predictions::{Comparison, Computed, Row, outcome, read_frozen, render};
-    use keel::sketch_presence::{Config, Design, Fault, HYPOTHESES, Prop, Verdict, check};
+    use keel::predictions::{Comparison, Computed, Expected, Row, outcome, read_frozen, render};
+    use keel::sketch_presence::{
+        Config, Design, Fault, HYPOTHESES, Overall, Prop, Verdict, check, overall,
+    };
     use keel::sourcing::{Use, resolve};
     let (p, sha256, frozen_at) = match read_frozen(path) {
         Ok(x) => x,
@@ -1646,10 +1660,21 @@ fn presence_predictions(
     let mut choice = chosen.clone();
     choice.extend(p.hypotheses.clone());
     let uses = resolve(&HYPOTHESES, sources, &choice);
-    if uses[0].how == Use::BothWays {
+    // Settled, the hypothesis takes one value; explored both ways, each verdict is the same
+    // both ways or CONDITIONAL.
+    let both = uses[0].how == Use::BothWays;
+    if !both
+        && let Some(x) = p
+            .predictions
+            .iter()
+            .find(|x| x.verdict == Expected::Conditional)
+    {
         eprintln!(
-            "{path}: say under which value of {} the predictions are made (\"hypotheses\"), or cite a source",
-            HYPOTHESES[0].key
+            "{path}: {} {} expects conditional, but {} is settled ({}): conditional needs it explored both ways",
+            x.design,
+            x.property,
+            HYPOTHESES[0].key,
+            uses[0].line()
         );
         return ExitCode::from(1);
     }
@@ -1683,27 +1708,42 @@ fn presence_predictions(
                 return ExitCode::from(1);
             }
         };
-        let c = check(
-            &d,
-            &Config {
-                connections,
-                faults,
-                manual: prop == Prop::Manual,
-                heartbeat_before_close: hbc,
-                max_states: cfg.max_states,
-            },
-            prop,
-        );
-        let computed = match c.verdict {
-            Verdict::Holds => Computed::Holds,
-            Verdict::Fails => Computed::Fails,
-            Verdict::Inconclusive => Computed::Inconclusive,
+        let run = |hbc: bool| {
+            check(
+                &d,
+                &Config {
+                    connections,
+                    faults: faults.clone(),
+                    manual: prop == Prop::Manual,
+                    heartbeat_before_close: hbc,
+                    max_states: cfg.max_states,
+                },
+                prop,
+            )
+        };
+        let (computed, states) = if both {
+            let (a, b) = (run(false), run(true));
+            let computed = match overall(a.verdict, b.verdict) {
+                Overall::Holds => Computed::Holds,
+                Overall::Fails => Computed::Fails,
+                Overall::Conditional => Computed::Conditional,
+                Overall::Inconclusive => Computed::Inconclusive,
+            };
+            (computed, a.states + b.states)
+        } else {
+            let c = run(hbc);
+            let computed = match c.verdict {
+                Verdict::Holds => Computed::Holds,
+                Verdict::Fails => Computed::Fails,
+                Verdict::Inconclusive => Computed::Inconclusive,
+            };
+            (computed, c.states)
         };
         rows.push(Row {
             prediction: x.clone(),
             computed,
             outcome: outcome(x.verdict, computed),
-            states: c.states,
+            states,
         });
     }
     let cmp = Comparison {

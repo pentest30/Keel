@@ -165,9 +165,14 @@ not there, and says where in the file it is when it moved.
 - `--sources <file>`: each step of a counterexample cites the code of its kind, and the
   run lists the kinds that no source cites. A kind that only a proposed design takes has
   no code yet.
-- A hypothesis that no source supports or contradicts is explored both ways: the run
-  computes both matrices, or both checks of one design, and says which verdicts depend
-  on it. `--assume <h>` or `--withdraw <h>` chooses; `--heartbeat-before-close` assumes it.
+- A hypothesis that no source supports or contradicts is explored both ways, as in the
+  catalogue's ablation: each verdict is the same both ways, or CONDITIONAL when it holds
+  one way and fails the other, so it rests on the hypothesis. The matrix shows these
+  verdicts first, with a count, then each way for information and the CONDITIONAL list;
+  one design ends with a line per property. With `--json`, the output is then
+  `{"hypothesis", "verdicts", "runs"}` (or `"checks"` for one design), each verdict with
+  its value both ways. `--assume <h>` or `--withdraw <h>` chooses;
+  `--heartbeat-before-close` assumes it.
 - `--export` (with `--design`): each counterexample as JSON, to write a test from it or
   to review it against the code. It lists the actors; each step with its actor, kind,
   text, state, whether it is a fault, and the code it models. It also gives the steps
@@ -177,7 +182,9 @@ not there, and says where in the file it is when it moved.
 - `keel predictions freeze <file>` records the file's SHA-256 and the time before the
   calculation. `--predictions <file>` then refuses predictions that are not frozen or
   have changed since, computes each predicted verdict, and prints the hits, the misses,
-  how often each confidence band was right, and why each miss was predicted.
+  how often each confidence band was right, and why each miss was predicted. A
+  prediction may expect `conditional` when neither the predictions nor the sources
+  settle the hypothesis; once it is settled, expecting `conditional` is an input error.
 
 Who found what (the question, the model, the code reading) is still written by hand.
 
@@ -194,10 +201,12 @@ This sketch checks one such case by hand; the vocabulary is not implemented.
 
 - The sketches share the kernel's exploration, shortest traces and component searches,
   not everything the catalogue has. Only this sketch sets a state budget, so only it can
-  say INCONCLUSIVE; the saga and outbox sketches explore without limit. No sketch has
-  the catalogue's ablation: a verdict that depends on a hypothesis no source settles is
-  given for each value of the hypothesis, not as one CONDITIONAL verdict. That is the
-  next step.
+  say INCONCLUSIVE; the saga and outbox sketches explore without limit. Only this sketch
+  names a hypothesis, so only it can say CONDITIONAL. Its ablation is one hypothesis
+  explored both ways; the catalogue's removes each hypothesis in turn.
+- A CONDITIONAL verdict is only as good as the hypothesis's statement. When the
+  statement is coarser than the system, as below, the verdict it rests on can be exact
+  neither way.
 
 - Bounded: 2 connections for every design and 3 for the five above, each fault at most
   once, one reconciler.
@@ -211,7 +220,7 @@ This sketch checks one such case by hand; the vocabulary is not implemented.
   the cache before the removal.
   - Where the heartbeat only writes its entry (no `hb`), that is the assumed column.
   - Where it recomputes (`hb`), its later steps can still come after the close, and
-    neither column is exact.
+    neither column is exact, nor the CONDITIONAL verdict that rests on both.
   - The hypothesis should be split in two: the entry write comes before the close, and
     the recompute ends before it.
 - A test against the real code base, with both sides held at the right points,

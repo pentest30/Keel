@@ -6,7 +6,8 @@
 //! changed since, and prints each prediction against the computed verdict.
 //!
 //! A prediction names a design, a fault set and a property, the verdict expected
-//! (`holds` or `fails`) and a confidence in percent. Who asked which question and who
+//! (`holds`, `fails`, or `conditional` when a hypothesis no source settles is explored
+//! both ways and the verdict rests on it) and a confidence in percent. Who asked which question and who
 //! found which answer stays a human record: this module only compares.
 
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,8 @@ pub struct Prediction {
 pub enum Expected {
     Holds,
     Fails,
+    /// Holds one way and fails the other, over a hypothesis explored both ways.
+    Conditional,
 }
 
 /// What a calculation gave for one prediction.
@@ -55,6 +58,7 @@ pub enum Expected {
 pub enum Computed {
     Holds,
     Fails,
+    Conditional,
     /// The state budget ran out first.
     Inconclusive,
 }
@@ -174,7 +178,9 @@ pub fn read_frozen(file: &str) -> Result<(Predictions, String, String), String> 
 pub fn outcome(expected: Expected, computed: Computed) -> Outcome {
     match (expected, computed) {
         (_, Computed::Inconclusive) => Outcome::Open,
-        (Expected::Holds, Computed::Holds) | (Expected::Fails, Computed::Fails) => Outcome::Hit,
+        (Expected::Holds, Computed::Holds)
+        | (Expected::Fails, Computed::Fails)
+        | (Expected::Conditional, Computed::Conditional) => Outcome::Hit,
         _ => Outcome::Miss,
     }
 }
@@ -198,12 +204,14 @@ pub fn render(c: &Comparison) -> String {
             match p.verdict {
                 Expected::Holds => "holds",
                 Expected::Fails => "FAILS",
+                Expected::Conditional => "CONDITIONAL",
             },
             p.confidence
         );
         let computed = match r.computed {
             Computed::Holds => "holds",
             Computed::Fails => "FAILS",
+            Computed::Conditional => "CONDITIONAL",
             Computed::Inconclusive => "inconclusive",
         };
         let result = match r.outcome {
@@ -401,6 +409,14 @@ mod tests {
         assert_eq!(
             outcome(Expected::Fails, Computed::Inconclusive),
             Outcome::Open
+        );
+        assert_eq!(
+            outcome(Expected::Conditional, Computed::Conditional),
+            Outcome::Hit
+        );
+        assert_eq!(
+            outcome(Expected::Conditional, Computed::Holds),
+            Outcome::Miss
         );
     }
 }

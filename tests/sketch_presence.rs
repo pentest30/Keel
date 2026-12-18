@@ -3,7 +3,8 @@
 //! as in the matrix docs/presence-sketch.md reports.
 
 use keel::sketch_presence::{
-    Check, Config, Design, Fault, Prop, STEPS, Verdict, check, cite, export, wrong_ends,
+    Check, Config, Design, Fault, Overall, Prop, STEPS, Verdict, check, cite, export, overall,
+    overall_checks, wrong_ends,
 };
 use keel::sourcing::Sources;
 
@@ -365,6 +366,100 @@ fn predictions_are_frozen_before_the_calculation() {
         !run(&["sketch", "--presence", "--predictions", f])
             .status
             .success()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A verdict that holds one way and fails the other, over a hypothesis no source settles,
+/// is CONDITIONAL: it rests on the hypothesis. The same verdict both ways does not.
+#[test]
+fn a_verdict_that_rests_on_an_unsettled_hypothesis_is_conditional() {
+    let one = |code: &str, hbc: bool| {
+        check(
+            &design(code),
+            &Config {
+                connections: 1,
+                heartbeat_before_close: hbc,
+                ..Config::default()
+            },
+            Prop::Converge,
+        )
+    };
+    let (without, with) = (one("separate+loaded", false), one("separate+loaded", true));
+    assert_eq!(
+        (without.verdict, with.verdict),
+        (Verdict::Fails, Verdict::Holds)
+    );
+    let both = overall_checks(&[without], &[with]);
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].verdict, Overall::Conditional);
+    let (without, with) = (
+        one("separate+loaded+excl", false),
+        one("separate+loaded+excl", true),
+    );
+    assert_eq!(overall(without.verdict, with.verdict), Overall::Holds);
+    assert_eq!(overall(Verdict::Fails, Verdict::Fails), Overall::Fails);
+    assert_eq!(
+        overall(Verdict::Inconclusive, Verdict::Holds),
+        Overall::Inconclusive
+    );
+}
+
+/// With no source either way, the matrix first shows each verdict over both values of
+/// the hypothesis, and frozen predictions may expect CONDITIONAL; they may not once the
+/// hypothesis is settled.
+#[test]
+fn an_unsettled_hypothesis_gives_conditional_verdicts_and_predictions() {
+    let keel = env!("CARGO_BIN_EXE_keel");
+    let run = |args: &[&str]| {
+        std::process::Command::new(keel)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["sketch", "--presence", "--connections", "1"]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let row = text
+        .lines()
+        .find(|l| l.starts_with("separate+loaded "))
+        .expect("an as-built row");
+    assert_eq!(row.split_whitespace().nth(1), Some("CONDITIONAL"), "{row}");
+    assert!(text.contains("\nCONDITIONAL: "), "{text}");
+
+    let dir = std::env::temp_dir().join(format!("keel-conditional-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p.json");
+    let _ = std::fs::remove_file(dir.join("p.json.sha256"));
+    std::fs::write(
+        &file,
+        r#"{"sketch": "presence", "connections": 1,
+        "predictions": [
+          {"design": "separate+loaded", "faults": "none", "property": "converge",
+           "verdict": "conditional", "confidence": 90, "why": "a late heartbeat"},
+          {"design": "separate+loaded+excl", "faults": "none", "property": "converge",
+           "verdict": "holds", "confidence": 80, "why": "its own entry is left out"}
+        ]}"#,
+    )
+    .unwrap();
+    let f = file.to_str().unwrap();
+    assert!(run(&["predictions", "freeze", f]).status.success());
+    let out = run(&["sketch", "--presence", "--predictions", f]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Hits: 2; misses: 0;"), "{text}");
+    let settled = run(&[
+        "sketch",
+        "--presence",
+        "--withdraw",
+        "heartbeat_before_close",
+        "--predictions",
+        f,
+    ]);
+    assert!(!settled.status.success());
+    assert!(
+        String::from_utf8_lossy(&settled.stderr)
+            .contains("conditional needs it explored both ways")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

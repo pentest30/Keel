@@ -1247,6 +1247,89 @@ pub enum Verdict {
     Inconclusive,
 }
 
+/// The verdict when a hypothesis no source settles is explored both ways, as in the
+/// catalogue: the same verdict both ways does not rest on it; a verdict that holds one
+/// way and fails the other is CONDITIONAL, it rests on a hypothesis no source settles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Overall {
+    Holds,
+    Fails,
+    Conditional,
+    /// The state budget ran out first one way, and the other way does not decide.
+    Inconclusive,
+}
+
+/// The verdict over both values of a hypothesis no source settles.
+pub fn overall(without: Verdict, with: Verdict) -> Overall {
+    match (without, with) {
+        (Verdict::Holds, Verdict::Holds) => Overall::Holds,
+        (Verdict::Fails, Verdict::Fails) => Overall::Fails,
+        (Verdict::Holds, Verdict::Fails) | (Verdict::Fails, Verdict::Holds) => Overall::Conditional,
+        _ => Overall::Inconclusive,
+    }
+}
+
+/// One verdict over both values of a hypothesis, with the verdict each way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OverallCheck {
+    pub design: String,
+    pub prop: Prop,
+    pub faults: Vec<Fault>,
+    pub verdict: Overall,
+    pub without: Verdict,
+    pub with: Verdict,
+}
+
+/// Pairs the checks run without the hypothesis with those run with it (same design,
+/// property and faults), in the order of the first.
+pub fn overall_checks(without: &[Check], with: &[Check]) -> Vec<OverallCheck> {
+    without
+        .iter()
+        .filter_map(|a| {
+            let b = with
+                .iter()
+                .find(|b| b.design == a.design && b.prop == a.prop && b.faults == a.faults)?;
+            Some(OverallCheck {
+                design: a.design.clone(),
+                prop: a.prop,
+                faults: a.faults.clone(),
+                verdict: overall(a.verdict, b.verdict),
+                without: a.verdict,
+                with: b.verdict,
+            })
+        })
+        .collect()
+}
+
+pub fn overall_name(o: Overall) -> &'static str {
+    match o {
+        Overall::Holds => "holds",
+        Overall::Fails => "FAILS",
+        Overall::Conditional => "CONDITIONAL",
+        Overall::Inconclusive => "inconclusive",
+    }
+}
+
+/// One line for a property checked both ways: its verdict, and why.
+pub fn render_overall_line(o: &OverallCheck, key: &str) -> String {
+    if o.without == o.with {
+        format!(
+            "{:?}: {}, the same both ways: it does not rest on {key}",
+            o.prop,
+            overall_name(o.verdict)
+        )
+    } else {
+        format!(
+            "{:?}: {}: {} without {key}, {} with it; no source supports or contradicts it",
+            o.prop,
+            overall_name(o.verdict),
+            verdict_name(o.without),
+            verdict_name(o.with)
+        )
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Step {
     pub action: String,
@@ -1611,9 +1694,54 @@ pub fn render_basis(uses: &[HypothesisUse], sources: Option<&Sources>) -> String
     out
 }
 
+/// The matrix over both values of a hypothesis no source settles: each verdict is the
+/// same both ways, or CONDITIONAL.
+pub fn render_overall_matrix(without: &Matrix, with: &Matrix, key: &str) -> String {
+    let all = overall_checks(&without.checks, &with.checks);
+    let mut out = format!(
+        "Presence sketch, {} connections, {key} explored both ways (no source either way): a verdict that holds one way and fails the other is CONDITIONAL, it rests on {key}. converge: no busy status set; manual: the user sets busy, no fault.\n\n",
+        without.connections
+    );
+    table(&mut out, |code, prop, faults| {
+        all.iter()
+            .find(|o| {
+                o.design == code && o.prop == prop && (prop == Prop::Manual || o.faults == faults)
+            })
+            .map_or("-", |o| overall_name(o.verdict))
+    });
+    let conditional = all
+        .iter()
+        .filter(|o| o.verdict == Overall::Conditional)
+        .count();
+    let _ = writeln!(
+        out,
+        "\nCONDITIONAL: {conditional} of {} verdicts. Each way, for information, below.",
+        all.len()
+    );
+    out
+}
+
+/// The verdict table: a row per design, a column per fault set for converge, then manual.
+fn table(out: &mut String, cell: impl Fn(&str, Prop, &[Fault]) -> &'static str) {
+    let sets = fault_sets();
+    let _ = write!(out, "{:<30}", "design");
+    for f in &sets {
+        let _ = write!(out, "{:<18}", format!("conv/{}", faults_name(f)));
+    }
+    out.push_str("manual\n");
+    for d in Design::all() {
+        let code = d.code();
+        let _ = write!(out, "{code:<30}");
+        for f in &sets {
+            let _ = write!(out, "{:<18}", cell(&code, Prop::Converge, f));
+        }
+        let _ = writeln!(out, "{}", cell(&code, Prop::Manual, &[]));
+    }
+}
+
 /// The verdicts that differ between a matrix without the hypothesis and one with it.
 pub fn render_dependence(without: &Matrix, with: &Matrix, key: &str) -> String {
-    let mut out = format!("Verdicts that depend on {key}:\n");
+    let mut out = format!("Verdicts that rest on {key} (CONDITIONAL):\n");
     let mut any = false;
     for a in &without.checks {
         let Some(b) = with
@@ -1654,30 +1782,14 @@ pub fn render_matrix(m: &Matrix) -> String {
             "withdrawn"
         }
     );
-    let sets = fault_sets();
-    let _ = write!(out, "{:<30}", "design");
-    for f in &sets {
-        let _ = write!(out, "{:<18}", format!("conv/{}", faults_name(f)));
-    }
-    out.push_str("manual\n");
-    for d in Design::all() {
-        let code = d.code();
-        let _ = write!(out, "{code:<30}");
-        for f in &sets {
-            let c = m
-                .checks
-                .iter()
-                .find(|c| c.design == code && c.prop == Prop::Converge && &c.faults == f)
-                .unwrap();
-            let _ = write!(out, "{:<18}", verdict_name(c.verdict));
-        }
-        let c = m
-            .checks
+    table(&mut out, |code, prop, faults| {
+        m.checks
             .iter()
-            .find(|c| c.design == code && c.prop == Prop::Manual)
-            .unwrap();
-        let _ = writeln!(out, "{}", verdict_name(c.verdict));
-    }
+            .find(|c| {
+                c.design == code && c.prop == prop && (prop == Prop::Manual || c.faults == faults)
+            })
+            .map_or("-", |c| verdict_name(c.verdict))
+    });
     out.push_str("\nMinimal designs that converge, per fault set:\n");
     for (f, ds) in &m.minimal {
         let _ = writeln!(
