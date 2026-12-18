@@ -36,6 +36,13 @@
         "end_line": 81,
         "quote": "return _outboxMessageSet.AddSend(context, SystemTextJsonMessageSerializer.Instance, outboxId: _outboxId);",
         "note": "publish adds an OutboxState (once per scope and commit) and an OutboxMessage to the caller's DbContext; nothing is sent before SaveChanges, and MassTransit refuses nothing (check false)"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 51,
+        "end_line": 57,
+        "quote": "_notification.Delivered();",
+        "note": "no dispatch step: after the commit, the scope only wakes the delivery service (BusOutboxNotification.cs:44-48 cancels the QueryDelay wait of WaitForDelivery, 20-42, in src/MassTransit/Middleware/Outbox/); nothing is sent on the caller's thread, and every message goes through the delivery loop"
       }
     ],
     "design.workers[0]": [

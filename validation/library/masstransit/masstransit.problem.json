@@ -34,6 +34,7 @@
   },
   "assumes": [
     "commit_errors_propagate",
+    "message_ids_unique",
     "relay_marks_only_sent_rows",
     "workers_keep_no_volatile_state",
     "single_instance(outbox_relay)"
@@ -58,6 +59,36 @@
       {
         "source": "https://learn.microsoft.com/en-us/ef/core/saving/transactions",
         "note": "EF Core: 'By default, if the database provider supports transactions, all changes in a single call to SaveChanges are applied in a transaction. If any of the changes fail, then the transaction is rolled back and none of the changes are applied to the database.'"
+      }
+    ],
+    "assumes.message_ids_unique": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkScopedBusContext.cs",
+        "line": 64,
+        "end_line": 77,
+        "quote": "OutboxId = _outboxId,",
+        "note": "each commit's outbox is a new OutboxState entity added to the DbContext (an insert), keyed by _outboxId, a private field the library sets with NewId.NextGuid() (lines 45 and 69): the application does not choose it"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/Configuration/EntityFrameworkOutboxConfigurationExtensions.cs",
+        "line": 288,
+        "end_line": 289,
+        "quote": "outbox.HasKey(p => p.OutboxId);",
+        "note": "the OutboxState row the relay locks and delivers is keyed by that library-generated id"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/Configuration/EntityFrameworkOutboxConfigurationExtensions.cs",
+        "line": 324,
+        "end_line": 327,
+        "quote": "outbox.HasKey(p => p.SequenceNumber);",
+        "note": "each OutboxMessage row is keyed by SequenceNumber; MessageId, which the application can set (MessageSendContext.MessageId has a public setter; the default is NewId.Next(), src/MassTransit/Contexts/Context/MessageSendContext.cs:33-35), is a plain column with no unique index (the unique indexes, lines 349-354 and 367-371, both include SequenceNumber). A message whose MessageId repeats another's is still written"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/EntityFrameworkOutboxExtensions.cs",
+        "line": 24,
+        "end_line": 61,
+        "quote": "collection.Add(outboxMessage);",
+        "note": "AddSend builds the OutboxMessage without a SequenceNumber (no code in the integration sets one) and adds it as an insert: the key is left to the database, so no message's row takes the key of another's"
       }
     ],
     "assumes.relay_marks_only_sent_rows": [
@@ -123,12 +154,49 @@
         "line": 169,
         "end_line": 197,
         "quote": "CONFIRMED: both instances delivered, no message twice.",
-        "note": "bench test two-instances: two delivery services drain 40 outboxes together, 42 and 38 messages, none twice"
+        "note": "bench test two-instances: two delivery services drain 40 outboxes together, 36 and 44 of the 80 messages in results.txt (the split varies between runs), none twice"
       }
     ]
   },
   "contradicted_by": {
-    "batch_items_isolated": [
+    "batch_read_isolated": [
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 230,
+        "end_line": 253,
+        "quote": "message.Deserialize(SystemTextJsonMessageSerializer.Instance);",
+        "note": "the locked outbox's messages are read (230-232), then each one's Headers and Properties are deserialized (244) before the per-message try (253-302): a message that cannot be deserialized throws out of the delivery instead of ending it at the send fault's break"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/BusOutboxDeliveryService.cs",
+        "line": 161,
+        "end_line": 165,
+        "quote": "await RollbackTransaction(transaction).ConfigureAwait(false);",
+        "note": "the throw rolls back the lock transaction and is rethrown: the removals of the messages already sent from that outbox are undone, so no record of the pass advances, and the pass ends"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/MassTransit/Retry.cs",
+        "line": 133,
+        "end_line": 137,
+        "quote": "return new ExponentialRetryPolicy(All(), retryLimit, minInterval, maxInterval, intervalDelta);",
+        "note": "the delivery loop retries the failed pass for every exception (All()), up to 1000 times, 3 s to 30 s apart (BusOutboxDeliveryService.cs:61, 79), then logs it and starts again (94-97); nothing sets the message aside or counts its failures"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
+        "line": 29,
+        "end_line": 29,
+        "quote": "SELECT *, xmin FROM {0} ORDER BY \"\"{1}\"\" LIMIT 1 FOR UPDATE SKIP LOCKED",
+        "note": "each new pass locks the oldest outbox again, the one with the message it cannot read"
+      },
+      {
+        "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/MassTransit/Serialization/SystemTextJsonMessageSerializer.cs",
+        "line": 127,
+        "end_line": 128,
+        "quote": "return JsonSerializer.Deserialize<JsonElement>(text, Options).GetObject<T>(Options);",
+        "note": "the record: Headers and Properties are parsed as JSON (OutboxMessage.cs:75-95, SerializerContextExtensions.cs:90-106), so text that is not JSON throws at every pass. MassTransit writes both with its own serializer (EntityFrameworkOutboxExtensions.cs:50-57, SerializerContextExtensions.cs:75-88); no row it wrote was found that throws here, only a row written or changed outside it. Read, not run: no bench test, no issue"
+      }
+    ],
+    "batch_process_isolated": [
       {
         "source": "MassTransit/MassTransit@42e28676e3037acdf496b36b35b959bfe6318802:src/Persistence/MassTransit.EntityFrameworkCoreIntegration/EntityFrameworkCoreIntegration/PostgresLockStatementFormatter.cs",
         "line": 29,

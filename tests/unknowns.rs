@@ -57,6 +57,7 @@ fn job_runner(dedup: Dedup) -> Protocol {
             positional: false,
             unconfirmed: false,
             gives_up: false,
+            skips_aged: false,
         }],
         dedup,
         acks_failures: false,
@@ -101,6 +102,22 @@ fn facts_are_named_as_in_the_problem_json() {
     for bad in ["failures.nope", "capability.nope", "dedup"] {
         assert!(Fact::parse(bad).is_err(), "{bad}");
     }
+}
+
+/// A retired hypothesis is refused with the message that names what replaced it, as in a
+/// problem's `assumes` or `evidence`.
+#[test]
+fn a_retired_hypothesis_names_its_replacements() {
+    let e = Fact::parse("assumes.batch_items_isolated").unwrap_err();
+    assert_eq!(
+        Some(e.as_str()),
+        keel::hypotheses::retired("batch_items_isolated")
+    );
+    assert!(e.contains("batch_read_isolated") && e.contains("batch_process_isolated"));
+    assert_eq!(
+        Fact::parse("assumes.batch_read_isolated").unwrap(),
+        Fact::Assumes(keel::hypotheses::Hypothesis::BatchReadIsolated)
+    );
 }
 
 #[test]

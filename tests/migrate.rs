@@ -213,6 +213,7 @@ fn large_migrations_are_refused_before_any_verification() {
                 positional: false,
                 unconfirmed: false,
                 gives_up: false,
+                skips_aged: false,
             },
             Worker::OutboxCleanup { require_sent: true },
             Worker::Projector,

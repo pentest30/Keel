@@ -235,7 +235,7 @@ static class B
             : $"UNEXPECTED: the outbox is empty but {6 - ids.Distinct().Count()} message(s) are missing. {detail}";
     }
 
-    // Premise batch_items_isolated. One outbox holds a message the broker refuses at every
+    // Premise batch_process_isolated. One outbox holds a message the broker refuses at every
     // attempt: 17 MiB, above RabbitMQ 4's default max_message_size of 16 MiB. Three later outboxes
     // go to another queue. Each pass locks the oldest outbox, fails on its message and stops.
     static async Task<string> OversizedMessage()
@@ -272,7 +272,7 @@ static class B
         return blocked == 3 ? $"CONFIRMED: the later outboxes were delivered. {detail}" : $"UNEXPECTED. {detail}";
     }
 
-    // Premise batch_items_isolated with a transient refusal, and the claim unconfirmed = false.
+    // Premise batch_process_isolated with a transient refusal, and the claim unconfirmed = false.
     // A queue declared with x-max-length 1 and x-overflow reject-publish is full: the broker nacks
     // every publish to it. An outbox to that queue is committed, then one to another queue.
     static async Task<string> FullQueue()

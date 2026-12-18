@@ -175,10 +175,12 @@ Code to design (check the exact fields in `keel_schema`):
 | A connector reads the database's change log (CDC) | `history: true` and worker `history_relay` |
 | The handler sends to a broker, a partner or a file share, with no durable record of the send | `publish` |
 | The handler writes outbox rows in its transaction and publishes them itself after the commit, and no job reads them again | `outbox: true`, then `publish`, and no worker: nothing recovers an unpublished row, and Keel recognizes a direct dual write |
+| The handler writes outbox rows in its transaction, sends its own row by id right after the commit and marks it sent, and a job sends the rows left unsent | `outbox: true`, then `dispatch`, and worker `outbox_relay`: a failed dispatch leaves the row to the job, and the job may send a row the dispatch is sending |
 | A job sends unsent outbox rows and marks each sent once the send succeeds | worker `outbox_relay` (`ordered`, `positional` as the schema describes) |
 | ... and calls a partner's API itself, with no broker | the same worker: the partner is the consumer, its response both confirms the send and acknowledges the effect, and the job's next pass is the redelivery |
 | ... and marks a row sent without waiting for the broker's confirmation | ... and `unconfirmed: true` |
 | ... and stops retrying a row after a few failures, marking it failed | ... and `gives_up: true` |
+| ... and its query leaves out rows older than an age (a `MaxAge`, a `WHERE created > now() - ...`) | ... and `skips_aged: true`; if the age is documented as long enough not to matter, except `relay_skips_aged` on LIV-01 with that source |
 | A job deletes outbox rows | worker `outbox_cleanup`, `require_sent: true` only if it deletes sent rows only |
 | A failure inside the transaction is caught and the handler returns normally, so the transaction commits what was written before it | `db_commit` with `swallows_errors: true` |
 | The consumer records the event's id, or finds its earlier record by a business key every copy carries, and applies the effect in the same transaction (a unique index on the key counts) | `dedup: "atomic"`; name the key in the note |
@@ -189,7 +191,9 @@ Code to design (check the exact fields in `keel_schema`):
 than the primitive it imitates. Keel never proposes them; each loses work through a
 failure the problem already models (a broker outage for the relay, a rollback for the
 commit and the consumer), and the report's assumptions say how. Cite the lines that show
-the weakness, such as the catch-all or the missing confirmation.
+the weakness, such as the catch-all or the missing confirmation. `skips_aged` is never
+proposed either, but it needs no failure: a pending row may age out at any moment, so it
+loses work by itself (`relay_skips_aged`), and the age-out also ends a stopped batch.
 
 **Several consumers.** A design has one `dedup`. When the flow's events reach several
 consumers, model the weakest deduplication among those whose effect matters, and say in
@@ -259,12 +263,38 @@ Cases the vocabulary does not express (rule 7):
   `assumes.relay_loses_only_in_outage` out; Keel then gives up without an outage.
 - A component whose pass reads a batch of records and processes it in one go (a retry
   job that fetches its waiting rows, a consumer that takes a batch of messages): name it
-  in the design's `batched`, citing the read in `design.batched`. Keel then takes the
-  worst case: one record that fails at every pass (unreadable, refused for good) stops the
-  whole pass, and no record of the batch advances. Assert `assumes.batch_items_isolated`
-  only when the code sets a failing record aside and goes on (a `try` per record, inside
-  the loop); cite in `contradicted_by` the loop where one failure ends the batch, and the
-  handler that swallows it.
+  in the design's `batched`, citing the read in `design.batched`. Two hypotheses say what
+  one failing record does to the pass; source each on its own part of the code:
+  - `batch_read_isolated`: a record that cannot be read does not fail the read of its
+    batch. Without it, one unreadable record stops the whole pass, and no record of the
+    batch advances. Cite the read loop: assert it when the loop catches a record it
+    cannot read (deserialize, map) and goes on; cite in `contradicted_by` the loop where
+    one bad record throws out of the read, and the handler that swallows it.
+  - `batch_process_isolated`: an item whose processing fails (its send, its apply) does
+    not stop the items after it. Without it, one item that fails every time holds the
+    items the pass reaches after it (any of them may sort after it). Cite the per-item
+    catch: assert it when a `try` around each item's send or apply sets the item aside and
+    the loop goes on; cite in `contradicted_by` the `break` or rethrow that ends the pass
+    at the failing item.
+
+  `batch_items_isolated`, the single name both replace, is refused.
+- An outbox commit, or a consumer with dedup, keyed by a message id: `message_ids_unique`
+  says two distinct messages never share an id, or a write whose id is already there
+  fails its transaction. Without it, an outbox row whose id another row still holds is
+  not written while the commit keeps its effect (an `ON CONFLICT DO NOTHING`, a store that
+  drops a duplicate in silence), and a copy whose id another message already recorded is
+  acknowledged as a duplicate without its effect. The id that matters is the key of the
+  row the relay or the consumer reads; an id that keys no such row does not count. Source
+  it where that key is made: a generator in the library (a Snowflake id, a sequential
+  GUID) or a key the database assigns is the source. For an outbox row keyed by an id the
+  application can pass in (a request's own `Id`, a message id it may set), the second half
+  is the only source: a primary or unique key on it, written by a plain insert in the
+  caller's transaction whose failure reaches the caller. On the consumer side that does not
+  help: a dedup insert that fails on a repeated id is the collision itself, so only
+  distinct ids count. Otherwise assert it without a source, and the
+  properties it affects stay conditional on it. A test that shows
+  what a collision does is not evidence that one happens: cite it in a note, not in
+  `contradicted_by`.
 - A relay whose pass waits behind other work in the same job: leave
   `assumes.fair_progress` out, so no liveness property is VERIFIED, and report the
   head-of-line blocking.
@@ -282,7 +312,11 @@ The problem:
 - `requirements`: start from the five required ones (`db_first_visibility`,
   `at_most_once_effect`, `eventual_publication`, `eventual_materialization`,
   `eventual_consumer_effect`); add `per_key_order` when the consumer depends on the order
-  of one aggregate's events. Say in the report which ones you chose and why: the choice
+  of one aggregate's events. Add `broker_holds_confirmed` (INV-14) when the publication path
+  is modeled without its consumer: it asks whether a message the broker confirmed survives
+  until it is consumed, so cite the message's delivery mode and the queue's durability
+  under `assumes.broker_keeps_accepted`, or under `contradicted_by` when the defaults are
+  transient. Say in the report which ones you chose and why: the choice
   belongs to the user. Evidence on a requirement is welcome as context, such as an
   incident a comment records.
 - `domain`: when a rule can refuse the decision (a stock, a balance, a limit), two

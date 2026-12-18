@@ -43,7 +43,7 @@ pub struct Evidence {
 pub type EvidenceMap = BTreeMap<String, Vec<Evidence>>;
 
 /// Requirement names, as in the problem's `requirements`.
-pub const REQUIREMENTS: [&str; 7] = [
+pub const REQUIREMENTS: [&str; 8] = [
     "db_first_visibility",
     "at_most_once_effect",
     "eventual_publication",
@@ -51,6 +51,7 @@ pub const REQUIREMENTS: [&str; 7] = [
     "eventual_consumer_effect",
     "per_key_order",
     "per_key_convergence",
+    "broker_holds_confirmed",
 ];
 
 /// Failure names, as in the problem's `failures`.
@@ -140,6 +141,13 @@ fn check(
     };
     let mut errors = Vec::new();
     for (key, items) in map {
+        if let Some(why) = key
+            .strip_prefix("assumes.")
+            .and_then(crate::hypotheses::retired)
+        {
+            errors.push(format!("evidence: {why}"));
+            continue;
+        }
         if !facts.contains(key) {
             errors.push(if elsewhere(key) {
                 format!("evidence: '{key}' is a fact of the {other}; cite it in the {other}")

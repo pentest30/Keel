@@ -104,6 +104,9 @@ fn requirement_meaning(name: &str) -> &'static str {
         "per_key_convergence" => {
             "The newest event of each aggregate is eventually the last one applied (an order-sensitive consumer converges)."
         }
+        "broker_holds_confirmed" => {
+            "A message the broker confirmed stays held by the broker until a consumer takes it (no broker restart drops it). Decided by the premise broker_keeps_accepted, which Keel does not model."
+        }
         _ => "",
     }
 }
@@ -119,9 +122,10 @@ fn enabled_by() -> (Vec<PropId>, Vec<(String, Vec<PropId>)>) {
     r.eventual_consumer_effect = false;
     r.per_key_order = false;
     r.per_key_convergence = false;
+    r.broker_holds_confirmed = false;
     base.failures.append_dedup_window = false;
     let always = properties_for(&base);
-    let toggles: [Toggle; 8] = [
+    let toggles: [Toggle; 9] = [
         ("requirements.db_first_visibility", |p| {
             p.requirements.db_first_visibility = true
         }),
@@ -142,6 +146,9 @@ fn enabled_by() -> (Vec<PropId>, Vec<(String, Vec<PropId>)>) {
         }),
         ("requirements.per_key_convergence", |p| {
             p.requirements.per_key_convergence = true
+        }),
+        ("requirements.broker_holds_confirmed", |p| {
+            p.requirements.broker_holds_confirmed = true
         }),
         ("failures.append_dedup_window", |p| {
             p.failures.append_dedup_window = true
@@ -183,6 +190,7 @@ fn problem() -> Value {
         ("eventual_consumer_effect", true),
         ("per_key_order", false),
         ("per_key_convergence", false),
+        ("broker_holds_confirmed", false),
     ]
     .iter()
     .map(|(name, required)| {
@@ -210,7 +218,7 @@ fn problem() -> Value {
             "limits": "Optional; exploration and search budgets (below, with defaults).",
             "evidence": "Optional; what supports each fact of the problem (keel_schema part=evidence). A source for a hypothesis (evidence[\"assumes.<name>\"]) is what keel_verify's main verdict needs: a property is VERIFIED only when each hypothesis it may need has one.",
             "assumes": "Optional array of hypothesis names (below), including single_instance(<component>) for any component (handler, outbox_relay, outbox_cleanup, projector, log_expiry, history_relay, history_expiry, resolver, journal_projector, journal_relay, journal_expiry, consumer). Each one excludes traces the system could take; without it Keel takes the worst case. A modeled hypothesis, left out, adds those traces to the model (a design that needs it is REJECTED with a counterexample). An unmodeled one, left out, makes the properties it affects UNKNOWN wherever the model finds no violation; single_instance is unmodeled: Keel runs one instance of each component. keel_verify's main verdict does not read this list: it asserts every hypothesis, withdraws each in turn (and each pair of modeled ones), and asks the sources (evidence, contradicted_by) about every hypothesis a property may need. The list is what keel_synthesize, keel_repair and keel_ablate's columns rest on.",
-            "exceptions": "Optional array of {\"property\": property id, \"behavior\": relay_gives_up | relay_unconfirmed | expiry_before_done | consumer_acks_failures, \"description\": text, optional, \"sources\": [evidence items]}: documented exceptions, traces a property accepts (a library that gives up after N retries, or deletes failed records after a delay, and says so). Keel checks that property on the system without the behavior, so a known cause no longer hides the others; the behavior stays for every other property. The verdict lists the exceptions applied; one without sources is a premise without a source (CONDITIONAL at best). relay_gives_up: an outbox relay with gives_up stops retrying a row. relay_unconfirmed: an outbox relay with unconfirmed counts a dropped message as sent. expiry_before_done: an expiry worker without its condition deletes a record not yet sent, projected or published. consumer_acks_failures: the consumer acknowledges a failed delivery. Only these four, which lose work, can be excepted: validation refuses any other name (a hypothesis, a component, a retry or redelivery mechanism). A liveness counterexample found with exceptions lists in `until` the excepted behaviors that would end it in the real system.",
+            "exceptions": "Optional array of {\"property\": property id, \"behavior\": relay_gives_up | relay_unconfirmed | expiry_before_done | consumer_acks_failures | relay_skips_aged, \"description\": text, optional, \"sources\": [evidence items]}: documented exceptions, traces a property accepts (a library that gives up after N retries, or deletes failed records after a delay, and says so). Keel checks that property on the system without the behavior, so a known cause no longer hides the others; the behavior stays for every other property. The verdict lists the exceptions applied; one without sources is a premise without a source (CONDITIONAL at best). relay_gives_up: an outbox relay with gives_up stops retrying a row. relay_unconfirmed: an outbox relay with unconfirmed counts a dropped message as sent. expiry_before_done: an expiry worker without its condition deletes a record not yet sent, projected or published. consumer_acks_failures: the consumer acknowledges a failed delivery. relay_skips_aged: an outbox relay with skips_aged leaves an aged row out of its read and never sends it. Only these five, which lose work, can be excepted: validation refuses any other name (a hypothesis, a component, a retry or redelivery mechanism). A liveness counterexample found with exceptions lists in `until` the excepted behaviors that would end it in the real system.",
             "contradicted_by": "Optional object {hypothesis name: [evidence items]}: hypotheses the sources contradict (a case sentence, file:line, a documentation URL), with what contradicts each. keel_verify REJECTS a property that needs one (with the trace it excluded), and gives UNKNOWN when the contradicted hypothesis is not modeled. A contradicted hypothesis cannot be asserted in assumes nor have a source in evidence.",
         },
         "hypotheses": crate::hypotheses::Hypothesis::ALL.iter().map(|h| json!({
@@ -363,6 +371,11 @@ fn protocol() -> Value {
             json!({"guard": flag("Expected-version append on the aggregate's journal stream.")}),
             "APPEND the decision to an independent durable journal (not visible to consumers). The commit point under journal authority.",
         ),
+        step_entry(
+            Step::Dispatch,
+            json!({}),
+            "DISPATCH: the handler sends its own outbox row right after the commit, outside any batch, and marks it sent on ACK (an immediate publish, a ClearOutbox call). Needs an earlier db_commit with outbox = true. A failed dispatch leaves the row pending for the relay and the handler still answers success; a crash during it leaves the client without an answer; the relay may send the row the dispatch is sending, so the message can go out twice. Never synthesized: it trades latency, it fixes nothing.",
+        ),
     ];
     let relay_fields = json!({
         "ordered": opt("Rows of one aggregate are relayed in commit order (head-of-line)."),
@@ -375,6 +388,9 @@ fn protocol() -> Value {
     outbox_relay_fields["gives_up"] = opt(
         "Weaker than a relay should be, never synthesized: stops retrying a row once its retries fail and marks it failed, so it is never sent again.",
     );
+    outbox_relay_fields["skips_aged"] = opt(
+        "Never synthesized: the relay's read leaves out rows older than an age (a MaxAge). Time is not modeled, so a pending row may age out at any moment, and eventually does if it stays pending: it stays in the outbox and the relay never sends it (behavior relay_skips_aged); a dispatch of the operation's own row, which reads it by id, still sends it. A record that stops or stalls the relay's batch ages out too, which ends the stop.",
+    );
     let workers = vec![
         worker_entry(
             Worker::OutboxRelay {
@@ -382,6 +398,7 @@ fn protocol() -> Value {
                 positional: false,
                 unconfirmed: false,
                 gives_up: false,
+                skips_aged: false,
             },
             outbox_relay_fields,
             "RELAY: publish pending outbox records, mark them sent on ACK; retries until acknowledged.",
@@ -467,7 +484,7 @@ fn protocol() -> Value {
             "workers": "Array of background workers, possibly empty. Each is {\"worker\": ..., fields}.",
             "dedup": "\"none\" | \"atomic\": the consumer's deduplication.",
             "acks_failures": "Optional boolean, default false. Weaker than a consumer should be, never synthesized: the consumer acknowledges a delivery even when its handler fails, so the failed effect is never applied.",
-            "batched": "Optional array of component names (outbox_relay, outbox_cleanup, projector, log_expiry, history_relay, history_expiry, resolver, journal_projector, journal_relay, journal_expiry, consumer), each one the design has: the components whose pass reads a batch of records and processes it in one go (a retry job that fetches its waiting rows, a consumer that takes a batch of messages). Without assumes.batch_items_isolated, one record that fails at every pass stops the whole pass: no record of the batch advances.",
+            "batched": "Optional array of component names (outbox_relay, outbox_cleanup, projector, log_expiry, history_relay, history_expiry, resolver, journal_projector, journal_relay, journal_expiry, consumer), each one the design has: the components whose pass reads a batch of records and processes it in one go (a retry job that fetches its waiting rows, a consumer that takes a batch of messages). Without assumes.batch_read_isolated, one record that cannot be read stops the whole pass: no record of the batch advances. Without assumes.batch_process_isolated, one record whose processing (its send, its apply) always fails holds the records the pass reaches after it.",
             "outside_model": "Optional array of {\"mechanism\": text, \"affects\": [property ids, optional]}: what the system does that no primitive expresses (a lease that can expire mid-send, a compensation, several targets per send). Never approximate such a mechanism with a primitive whose traces do not include all of its traces: declare it here. Every property it affects (all of them when affects is empty) is UNKNOWN unless a counterexample rejects it.",
             "evidence": "Optional; what supports each fact of the design (keel_schema part=evidence). Never changes a verdict.",
         },
@@ -585,6 +602,7 @@ fn all_workers() -> Vec<Worker> {
             positional,
             unconfirmed: false,
             gives_up: false,
+            skips_aged: false,
         });
     }
     v.push(Worker::OutboxCleanup { require_sent: true });
@@ -646,6 +664,7 @@ fn candidate_ids() -> Value {
         Step::Release,
         Step::Journal { guard: false },
         Step::Journal { guard: true },
+        Step::Dispatch,
     ]
     .iter()
     .map(|s| json!({"code": step_code(s), "step": s.describe()}))
@@ -659,7 +678,7 @@ fn candidate_ids() -> Value {
         "example": "db:C.ceo|orelay,oexp+|dedup = database authority; DB_COMMIT[check+effect+outbox]; RELAY(outbox) and EXPIRE(outbox, after ACK); atomic consumer dedup.",
         "authorities": {"db": "database", "br": "broker", "jr": "journal"},
         "db_commit": "C.<flags>, flags in this order: c = check, e = effect, o = outbox, h = history (e.g. C.ce, C.ceo, C.eo).",
-        "weaker_variants": "Never synthesized: their codes, marked with '!', only name a design given to Keel. C.<flags>! (swallows_errors), orelay!u (unconfirmed), orelay!g (gives_up).",
+        "weaker_variants": "Never synthesized: their codes, marked with '!', only name a design given to Keel. C.<flags>! (swallows_errors), orelay!u (unconfirmed), orelay!g (gives_up), orelay!a (skips_aged). D (dispatch) is never synthesized either.",
         "steps": steps,
         "workers": workers,
         "usage": "Pass a candidate id as keel_verify protocol_id to verify it fully, with every property's evidence.",
@@ -739,6 +758,21 @@ mod unit {
                 .iter()
                 .all(|p| !p["checked_when"].as_array().unwrap().is_empty())
         );
+        let hypotheses: Vec<&str> = v["problem"]["hypotheses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(hypotheses.len(), crate::hypotheses::Hypothesis::ALL.len());
+        for h in [
+            "batch_read_isolated",
+            "batch_process_isolated",
+            "message_ids_unique",
+        ] {
+            assert!(hypotheses.contains(&h), "{h} not described");
+        }
+        assert!(!hypotheses.contains(&"batch_items_isolated"));
         let caps = v["problem"]["capabilities"].as_array().unwrap();
         assert_eq!(caps.len(), Capability::ALL.len());
         assert!(describe("nope").is_err());

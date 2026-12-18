@@ -120,7 +120,7 @@ fn publishes(d: &Protocol) -> bool {
     d.steps.iter().any(|s| {
         matches!(
             s,
-            Step::Publish | Step::Append { .. } | Step::Release | Step::Stage
+            Step::Publish | Step::Append { .. } | Step::Release | Step::Stage | Step::Dispatch
         )
     }) || d.workers.iter().any(|w| {
         matches!(
@@ -150,6 +150,9 @@ pub enum Hypothesis {
     SendOutcomeKnown,
     /// Appends are deduplicated by operation id for as long as they can be retried.
     AppendDedupUnbounded,
+    /// Two distinct messages never share an id, or a write whose id is already there fails
+    /// its transaction.
+    MessageIdsUnique,
     /// The broker neither loses nor duplicates on its own a message it accepted.
     BrokerKeepsAccepted,
     /// RELEASE makes a staged event visible exactly once.
@@ -168,9 +171,12 @@ pub enum Hypothesis {
     ResolverReadsConsistently,
     /// An expiry worker that waits for a condition reads the record's current state.
     ExpiryReadsCurrentState,
-    /// In a pass that processes a batch of records, the failure of one record does not
-    /// stop the processing of the others.
-    BatchItemsIsolated,
+    /// In a pass that reads a batch of records, a record that cannot be read does not fail
+    /// the read of its batch.
+    BatchReadIsolated,
+    /// In a pass that processes a batch of records, an item whose processing fails does
+    /// not stop the processing of the items after it.
+    BatchProcessIsolated,
     // Consumer.
     /// Consumer dedup records outlast every possible redelivery.
     ConsumerDedupKept,
@@ -197,6 +203,9 @@ impl Serialize for Hypothesis {
 impl<'de> Deserialize<'de> for Hypothesis {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let name = String::deserialize(d)?;
+        if let Some(why) = retired(&name) {
+            return Err(serde::de::Error::custom(why));
+        }
         Hypothesis::parse(&name).ok_or_else(|| {
             serde::de::Error::custom(format!(
                 "unknown hypothesis '{name}'; expected one of {}",
@@ -214,8 +223,15 @@ impl<'de> Deserialize<'de> for Hypothesis {
 
 use Hypothesis as H;
 
+/// Why a hypothesis name that Keel no longer knows was retired, and what replaces it.
+pub fn retired(name: &str) -> Option<&'static str> {
+    (name.trim() == "batch_items_isolated").then_some(
+        "'batch_items_isolated' was split: batch_read_isolated (a record that cannot be read does not fail the read of its batch) and batch_process_isolated (an item whose processing fails does not stop the items after it)",
+    )
+}
+
 impl Hypothesis {
-    pub const ALL: [Hypothesis; 32] = [
+    pub const ALL: [Hypothesis; 34] = [
         H::CommitReplayIsNoop,
         H::CommitOutcomeKnown,
         H::CommitErrorsPropagate,
@@ -223,6 +239,7 @@ impl Hypothesis {
         H::StableOperationIds,
         H::SendOutcomeKnown,
         H::AppendDedupUnbounded,
+        H::MessageIdsUnique,
         H::BrokerKeepsAccepted,
         H::ReleaseExactlyOnce,
         H::RelayMarksOnlySentRows,
@@ -231,7 +248,8 @@ impl Hypothesis {
         H::ProjectorCheckpointAtomic,
         H::ResolverReadsConsistently,
         H::ExpiryReadsCurrentState,
-        H::BatchItemsIsolated,
+        H::BatchReadIsolated,
+        H::BatchProcessIsolated,
         H::ConsumerDedupKept,
         H::ConsumerRedeliversFailures,
         H::FifoPerKeyConsumer,
@@ -261,6 +279,7 @@ impl Hypothesis {
             H::StableOperationIds => "stable_operation_ids",
             H::SendOutcomeKnown => "send_outcome_known",
             H::AppendDedupUnbounded => "append_dedup_unbounded",
+            H::MessageIdsUnique => "message_ids_unique",
             H::BrokerKeepsAccepted => "broker_keeps_accepted",
             H::ReleaseExactlyOnce => "release_exactly_once",
             H::RelayMarksOnlySentRows => "relay_marks_only_sent_rows",
@@ -269,7 +288,8 @@ impl Hypothesis {
             H::ProjectorCheckpointAtomic => "projector_checkpoint_atomic",
             H::ResolverReadsConsistently => "resolver_reads_consistently",
             H::ExpiryReadsCurrentState => "expiry_reads_current_state",
-            H::BatchItemsIsolated => "batch_items_isolated",
+            H::BatchReadIsolated => "batch_read_isolated",
+            H::BatchProcessIsolated => "batch_process_isolated",
             H::ConsumerDedupKept => "consumer_dedup_kept",
             H::ConsumerRedeliversFailures => "consumer_redelivers_failures",
             H::FifoPerKeyConsumer => "fifo_per_key_consumer",
@@ -330,6 +350,9 @@ impl Hypothesis {
             H::AppendDedupUnbounded => {
                 "The broker and the journal deduplicate appends by operation id for as long as the operation can be retried (no deduplication window)."
             }
+            H::MessageIdsUnique => {
+                "Two distinct messages never share an id, or a write whose id is already there fails its transaction: an outbox row never takes the id of another operation's row, a consumer's dedup record never stands for another operation's message."
+            }
             H::BrokerKeepsAccepted => {
                 "The broker neither loses nor duplicates on its own a message it accepted: a copy is redelivered only after a lost acknowledgement."
             }
@@ -354,8 +377,11 @@ impl Hypothesis {
             H::ExpiryReadsCurrentState => {
                 "An expiry worker that waits for a condition (sent, projected, published) reads the record's current state: no race with the worker that sets it."
             }
-            H::BatchItemsIsolated => {
-                "In a pass that processes a batch of records (design.batched), the failure of one record does not stop the processing of the others: the record is set aside, and the pass goes on."
+            H::BatchReadIsolated => {
+                "In a pass that reads a batch of records (design.batched), a record that cannot be read does not fail the read of its batch: the record is set aside, and the other records of the batch are read."
+            }
+            H::BatchProcessIsolated => {
+                "In a pass that processes a batch of records (design.batched), an item whose processing fails (its send, its apply) does not stop the processing of the items after it: the item is set aside, and the pass goes on."
             }
             H::ConsumerDedupKept => {
                 "Consumer dedup records are never removed: their retention outlasts every possible redelivery, including manual retries."
@@ -367,7 +393,7 @@ impl Hypothesis {
                 "A consumer reads one aggregate's copies in log order and redelivers an unacknowledged copy before the next one."
             }
             H::FairProgress => {
-                "Every progress step that stays enabled eventually runs and succeeds: nothing waits forever behind other work. (A batched pass that stops at a failing record is batch_items_isolated.)"
+                "Every progress step that stays enabled eventually runs and succeeds: nothing waits forever behind other work. (A batched pass that stops at a failing record is batch_read_isolated or batch_process_isolated.)"
             }
         };
         text.into()
@@ -383,9 +409,11 @@ impl Hypothesis {
                 | H::CommitErrorsPropagate
                 | H::SendOutcomeKnown
                 | H::AppendDedupUnbounded
+                | H::MessageIdsUnique
                 | H::RelayMarksOnlySentRows
                 | H::RelayLosesOnlyInOutage
-                | H::BatchItemsIsolated
+                | H::BatchReadIsolated
+                | H::BatchProcessIsolated
                 | H::ConsumerDedupKept
                 | H::ConsumerRedeliversFailures
         )
@@ -409,14 +437,20 @@ impl Hypothesis {
             H::AppendDedupUnbounded => {
                 "a retry that arrives after the deduplication window is appended again"
             }
+            H::MessageIdsUnique => {
+                "an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row, and a dispatch that reads its row by id gets the other operation's row and sends its message (again, if it was sent); a copy may get the id of another operation's dedup record: it is taken for a duplicate and acknowledged without its effect"
+            }
             H::RelayMarksOnlySentRows => {
                 "when the relay marks a row sent, it may mark another pending row sent too without sending it"
             }
             H::RelayLosesOnlyInOutage => {
                 "a relay that gives up, or does not await confirmation, may lose a row without a broker outage"
             }
-            H::BatchItemsIsolated => {
-                "a record that fails at every pass may enter the batch of a batched component: its pass stops there, and no record of the batch advances"
+            H::BatchReadIsolated => {
+                "a record that cannot be read, at every pass, may enter the batch of a batched component: its pass stops there, and no record of the batch advances"
+            }
+            H::BatchProcessIsolated => {
+                "a record that fails at every processing may enter the batch of a batched component: the records the pass reaches after it do not advance (any pending record, or one committed later, may sort after it); those before it still do"
             }
             H::ConsumerDedupKept => {
                 "a consumer dedup record may expire while copies of its event can still arrive"
@@ -463,6 +497,15 @@ impl Hypothesis {
                 .steps
                 .iter()
                 .any(|s| matches!(s, Step::Append { .. } | Step::Journal { .. })),
+            // A collision needs another operation's row or dedup record.
+            H::MessageIdsUnique => {
+                p.domain.quantities.len() >= 2
+                    && (d
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, Step::DbCommit { outbox: true, .. }))
+                        || d.dedup != crate::protocol::Dedup::None)
+            }
             H::BrokerKeepsAccepted | H::ConsumerRedeliversFailures => publishes,
             // Keel starts a retry only once the first attempt failed or crashed; a
             // duplicate that runs alongside it exists only when clients retry.
@@ -500,7 +543,9 @@ impl Hypothesis {
                         | Worker::JournalExpiry { require_done: true }
                 )
             }),
-            H::BatchItemsIsolated => d.batched.iter().any(|c| c.in_design(d)),
+            H::BatchReadIsolated | H::BatchProcessIsolated => {
+                d.batched.iter().any(|c| c.in_design(d))
+            }
             H::ConsumerDedupKept => d.dedup == crate::protocol::Dedup::Atomic,
             H::FifoPerKeyConsumer => p.requirements.tracks_order() && publishes,
             H::FairProgress => true,
@@ -517,7 +562,12 @@ impl Hypothesis {
             H::StableOperationIds => &[Inv04, Inv08, Inv10, Inv11, Inv13],
             H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13],
             H::AppendDedupUnbounded => &[Inv04, Inv10, Inv11, Inv12],
-            H::BrokerKeepsAccepted => &[Inv04, Inv10, Liv03, Liv04],
+            // A dropped row leaves nothing to publish from (INV-03, LIV-01) and its copy
+            // never comes while the other operation's does (LIV-04); a dispatch that reads
+            // its row by id then sends the other operation's message again (INV-04); a copy
+            // taken for a duplicate never has its effect (LIV-03).
+            H::MessageIdsUnique => &[Inv03, Inv04, Liv01, Liv03, Liv04],
+            H::BrokerKeepsAccepted => &[Inv04, Inv10, Inv14, Liv03, Liv04],
             H::ReleaseExactlyOnce => &[Inv04, Inv10, Liv04],
             H::RelayMarksOnlySentRows => &[Inv03, Inv09, Liv01, Liv03, Liv04],
             H::RelayLosesOnlyInOutage => &[Inv03, Liv01, Liv03, Liv04],
@@ -530,7 +580,7 @@ impl Hypothesis {
             // A stopped pass delays forever what its component makes happen: publication
             // (relays, resolver), materialization (projectors), resolution (resolver),
             // the consumer's effect.
-            H::BatchItemsIsolated => &[Liv01, Liv02, Liv03, Liv04, Liv05],
+            H::BatchReadIsolated | H::BatchProcessIsolated => &[Liv01, Liv02, Liv03, Liv04, Liv05],
             H::ConsumerDedupKept => &[Inv04, Inv10, Liv04],
             H::ConsumerRedeliversFailures => &[Liv03],
             H::FifoPerKeyConsumer => &[Inv10, Liv04],

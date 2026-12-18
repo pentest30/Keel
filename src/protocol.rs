@@ -40,6 +40,12 @@ pub enum Step {
     /// APPEND the decision to an independent durable journal (not visible to consumers).
     /// `guard` = expected-version append on the aggregate's journal stream.
     Journal { guard: bool },
+    /// DISPATCH: send the operation's own outbox row right after the commit, outside any
+    /// batch, and mark it sent on ACK (an immediate publish, `ClearOutbox`). Needs an
+    /// earlier DB_COMMIT with `outbox`. A failed dispatch leaves the row pending for the
+    /// relay and the handler still answers success; a crash during it leaves the client
+    /// without an answer. Never synthesized: it trades latency, it fixes nothing.
+    Dispatch,
 }
 
 impl Step {
@@ -90,6 +96,7 @@ impl Step {
                     "JOURNAL[unguarded]".into()
                 }
             }
+            Step::Dispatch => "DISPATCH(own outbox row)".into(),
         }
     }
 }
@@ -107,6 +114,8 @@ pub enum Worker {
     /// `unconfirmed` marks a row sent without waiting for the broker's confirmation, so a
     /// message the broker drops counts as sent; `gives_up` stops retrying a row once its
     /// retries fail and marks it failed, so it is never sent again.
+    /// `skips_aged`: the relay's read leaves out rows older than an age (a `MaxAge`): a row
+    /// that ages out stays in the outbox and is never sent. Never synthesized either.
     OutboxRelay {
         #[serde(default)]
         ordered: bool,
@@ -116,6 +125,8 @@ pub enum Worker {
         unconfirmed: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         gives_up: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skips_aged: bool,
     },
     /// EXPIRE outbox records; `require_sent` = only after a confirmed send.
     OutboxCleanup { require_sent: bool },
@@ -204,11 +215,13 @@ impl Worker {
                 positional,
                 unconfirmed,
                 gives_up,
+                skips_aged,
             } => format!(
-                "RELAY(outbox{}{}{})",
+                "RELAY(outbox{}{}{}{})",
                 relay_mode(ordered, positional),
                 if unconfirmed { ", unconfirmed" } else { "" },
-                if gives_up { ", gives up" } else { "" }
+                if gives_up { ", gives up" } else { "" },
+                if skips_aged { ", skips aged rows" } else { "" }
             ),
             Worker::OutboxCleanup { require_sent } => {
                 format!(
@@ -321,8 +334,10 @@ pub struct Protocol {
     pub acks_failures: bool,
     /// The components whose pass reads a batch of records and processes it in one go
     /// (a relay that fetches its pending rows, a consumer that takes a batch of messages).
-    /// Without `assumes.batch_items_isolated`, one record that fails at every pass stops
-    /// the whole pass, so no record of the batch advances.
+    /// Without `assumes.batch_read_isolated`, one record that cannot be read stops the
+    /// whole pass, so no record of the batch advances. Without
+    /// `assumes.batch_process_isolated`, one record whose processing always fails holds
+    /// the records the pass reaches after it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batched: Vec<crate::hypotheses::Component>,
     /// Mechanisms of the system that no primitive expresses. Keel never approximates
@@ -343,6 +358,18 @@ impl Protocol {
         }
         if self.steps.len() > 8 {
             return Err(format!("protocol {} exceeds 8 request-path steps", self.id));
+        }
+        for (i, s) in self.steps.iter().enumerate() {
+            let outbox_before = self.steps[..i]
+                .iter()
+                .any(|s| matches!(s, Step::DbCommit { outbox: true, .. }));
+            if *s == Step::Dispatch && !outbox_before {
+                return Err(format!(
+                    "protocol {}: dispatch (step {}) sends the operation's own outbox row, so it needs an earlier DB_COMMIT with outbox = true",
+                    self.id,
+                    i + 1
+                ));
+            }
         }
         for w in &self.workers {
             if w.is_positional() && !w.is_ordered() {
@@ -417,7 +444,7 @@ impl Protocol {
                 }
                 Step::Stage | Step::Release => need(Capability::DurableStaging, step.describe()),
                 Step::Journal { .. } => need(Capability::DurableJournal, step.describe()),
-                Step::ReadCheck | Step::Publish => {}
+                Step::ReadCheck | Step::Publish | Step::Dispatch => {}
             }
         }
         for w in &self.workers {
