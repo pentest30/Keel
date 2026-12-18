@@ -38,7 +38,10 @@
 //! - `rec`: a periodic reconciler recomputes the status, likewise;
 //! - `tomb`: the close handler marks its connection closed in the step that removes the
 //!   entry, and a heartbeat writes its entry only if its connection is not marked (a
-//!   script checks the mark, then writes).
+//!   script checks the mark, then writes);
+//! - `excl`: the close handler's read leaves out its own connection's entry, which a late
+//!   heartbeat may have written back. It changes something only in `separate` without
+//!   `tomb`: elsewhere the close handler's read never sees its own entry.
 //!
 //! Faults, each at most once: `lapse`, a live connection's entry expires (missed
 //! heartbeats); `crash`, a handler, a heartbeat or a reconciler run stops between two
@@ -100,6 +103,8 @@ pub struct Design {
     pub heartbeat_recomputes: bool,
     pub reconciler: bool,
     pub tombstone: bool,
+    /// The close handler's read leaves out its own connection's entry.
+    pub close_excludes_own: bool,
 }
 
 impl Design {
@@ -109,10 +114,12 @@ impl Design {
         heartbeat_recomputes: false,
         reconciler: false,
         tombstone: false,
+        close_excludes_own: false,
     };
 
     /// Every valid design, the fewest changes from the design as built first. A guarded
-    /// write counts as within a versioned one, whose update also checks busy.
+    /// write counts as within a versioned one, whose update also checks busy. `excl` only
+    /// where it changes something: `separate` without `tomb`.
     pub fn all() -> Vec<Design> {
         let mut v = Vec::new();
         for cache in [Cache::Separate, Cache::Atomic] {
@@ -123,13 +130,19 @@ impl Design {
                 for heartbeat_recomputes in [false, true] {
                     for reconciler in [false, true] {
                         for tombstone in [false, true] {
-                            v.push(Design {
-                                cache,
-                                write,
-                                heartbeat_recomputes,
-                                reconciler,
-                                tombstone,
-                            });
+                            for close_excludes_own in [false, true] {
+                                if close_excludes_own && (cache == Cache::Atomic || tombstone) {
+                                    continue;
+                                }
+                                v.push(Design {
+                                    cache,
+                                    write,
+                                    heartbeat_recomputes,
+                                    reconciler,
+                                    tombstone,
+                                    close_excludes_own,
+                                });
+                            }
                         }
                     }
                 }
@@ -146,6 +159,7 @@ impl Design {
             + usize::from(self.heartbeat_recomputes)
             + usize::from(self.reconciler)
             + usize::from(self.tombstone)
+            + usize::from(self.close_excludes_own)
     }
 
     /// Every change of `self` is also made by `other`.
@@ -157,6 +171,7 @@ impl Design {
             && (!self.heartbeat_recomputes || other.heartbeat_recomputes)
             && (!self.reconciler || other.reconciler)
             && (!self.tombstone || other.tombstone)
+            && (!self.close_excludes_own || other.close_excludes_own)
     }
 
     pub fn code(&self) -> String {
@@ -177,6 +192,9 @@ impl Design {
         if self.tombstone {
             s.push_str("+tomb");
         }
+        if self.close_excludes_own {
+            s.push_str("+excl");
+        }
         s
     }
 
@@ -192,6 +210,7 @@ impl Design {
                 "hb" => d.heartbeat_recomputes = true,
                 "rec" => d.reconciler = true,
                 "tomb" => d.tombstone = true,
+                "excl" => d.close_excludes_own = true,
                 _ => return None,
             }
         }
@@ -624,6 +643,23 @@ fn after_read(d: &Design, w: Who, fresh: u8) -> u8 {
     }
 }
 
+/// The entry a run leaves out of its read: with `excl`, the close handler's own.
+fn left_out(d: &Design, w: Who) -> u8 {
+    match w {
+        Who::Close(i) if d.close_excludes_own => 1 << i,
+        _ => 0,
+    }
+}
+
+/// How a read names the entry it left out, when that entry was fresh.
+fn left_out_name(fresh: u8, out: u8) -> String {
+    if fresh & out != 0 {
+        format!(" (its own {} left out)", set(fresh & out))
+    } else {
+        String::new()
+    }
+}
+
 fn recomputed(fresh: u8) -> Status {
     if fresh != 0 {
         Status::Online
@@ -732,7 +768,9 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
             (format!("{who} {what}"), next)
         }
         READ => {
-            let (fresh, expired) = read(&t);
+            let (all, expired) = read(&t);
+            let out = left_out(d, w);
+            let fresh = all & !out;
             let m = run_mut(&mut t, w);
             m.fresh = fresh;
             m.expired = expired;
@@ -743,8 +781,9 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
             };
             (
                 format!(
-                    "{who} reads the registry: fresh {}, expired {}",
+                    "{who} reads the registry: fresh {}{}, expired {}",
                     set(fresh),
+                    left_out_name(all, out),
                     set(expired)
                 ),
                 next,
@@ -766,7 +805,8 @@ fn advance(d: &Design, s: &State, w: Who) -> (String, State) {
                 Some((i, e)) => format!("{}, ", own_change(d, &mut t, w, i, e)),
                 None => String::new(),
             };
-            let (fresh, expired) = read(&t);
+            let (all, expired) = read(&t);
+            let fresh = all & !left_out(d, w);
             purge(&mut t, expired);
             let versioned = d.write == Write::Versioned;
             if versioned {
@@ -1327,6 +1367,52 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
         None => {}
     }
     result
+}
+
+/// One kind of wrong end: the row's status at the end against the status it should hold,
+/// with the shortest counterexample of that kind.
+#[derive(Clone, Debug, Serialize)]
+pub struct WrongEnd {
+    pub row: &'static str,
+    pub expected: &'static str,
+    pub check: Check,
+}
+
+/// For `converge`, one counterexample per kind of wrong end, the shortest of each kind.
+/// `check` gives the shortest counterexample overall; a design that removes it can leave
+/// a wrong end of another kind, which only this shows.
+pub fn wrong_ends(d: &Design, cfg: &Config) -> Vec<WrongEnd> {
+    let g = explore(d, cfg);
+    let ends = bottom_components(&g);
+    let mut seen: Vec<(Status, Status)> = Vec::new();
+    let mut out = Vec::new();
+    for s in 0..g.states.len() as u32 {
+        if !ends.ends_in(s) {
+            continue;
+        }
+        let st = &g.states[s as usize];
+        let want = expected(st);
+        if st.status == want || seen.contains(&(st.status, want)) {
+            continue;
+        }
+        seen.push((st.status, want));
+        out.push(WrongEnd {
+            row: st.status.name(),
+            expected: want.name(),
+            check: Check {
+                design: d.code(),
+                prop: Prop::Converge,
+                faults: cfg.faults.clone(),
+                manual: cfg.manual,
+                heartbeat_before_close: cfg.heartbeat_before_close,
+                connections: cfg.connections,
+                verdict: Verdict::Fails,
+                states: g.states.len(),
+                counterexample: Some(counterexample(&g, Some(&ends), cfg, d, s)),
+            },
+        });
+    }
+    out
 }
 
 #[derive(Clone, Debug, Serialize)]

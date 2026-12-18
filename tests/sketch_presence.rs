@@ -169,7 +169,7 @@ fn a_truncated_graph_is_inconclusive() {
 #[test]
 fn designs_are_named_by_their_changes() {
     let all = Design::all();
-    assert_eq!(all.len(), 40);
+    assert_eq!(all.len(), 48);
     assert_eq!(all[0], Design::AS_BUILT);
     for d in &all {
         assert_eq!(Design::parse(&d.code()), Some(*d));

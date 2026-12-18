@@ -65,7 +65,7 @@ USAGE:
                                     with --sources (a JSON file citing the code of each kind
                                     of step, step.<kind>), each step of its traces cites it
   keel sketch --presence [--connections <1|2|3>] [--design <code>] [--faults <list>]
-                         [--manual] [--max-states <n>] [--json | --export]
+                         [--manual] [--max-states <n>] [--json | --export] [--every-end]
                          [--sources <file>] [--assume <h>] [--withdraw <h>]
                          [--heartbeat-before-close] [--predictions <file>]
                                     Experiment, presence variant: the decision to show a user
@@ -73,8 +73,8 @@ USAGE:
                                     a database row. Without --design, every design against
                                     every fault set (none, lapse, crash, both) for converge,
                                     and against a busy status the user sets for manual.
-                                    Designs: separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb];
-                                    separate+loaded is the design as built.
+                                    Designs: separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb]
+                                    [+excl]; separate+loaded is the design as built.
                                     Hypothesis heartbeat_before_close: a connection's heartbeat
                                     is done before its close handler starts. --assume or
                                     --withdraw chooses (--heartbeat-before-close assumes it);
@@ -84,9 +84,12 @@ USAGE:
                                     what supports (assumes.<h>) or contradicts
                                     (contradicted_by) each hypothesis. --export (with
                                     --design): each counterexample as JSON, its actors and
-                                    steps, with the code each step models. --predictions:
-                                    frozen predictions (keel predictions freeze), compared
-                                    with the computed verdicts.
+                                    steps, with the code each step models. --every-end (with
+                                    --design): for converge, one counterexample per kind of
+                                    wrong end (the row's status against the expected one),
+                                    not only the shortest. --predictions: frozen predictions
+                                    (keel predictions freeze), compared with the computed
+                                    verdicts.
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--db-errors]
               [--state-effect [--versioned-write]] [--requeue <any|head|tail>] [--no-compare]
@@ -1278,12 +1281,12 @@ fn unknowns(args: &[String]) -> ExitCode {
 fn sketch_presence(args: &[String]) -> ExitCode {
     use keel::sketch_presence::{
         Config, Design, Fault, HYPOTHESES, MAX_CONN, Prop, STEPS, check, cite, export, matrix,
-        render_basis, render_check, render_dependence, render_matrix,
+        render_basis, render_check, render_dependence, render_matrix, wrong_ends,
     };
     use keel::sourcing::{Sources, resolve};
     use std::collections::BTreeMap;
     let mut cfg = Config::default();
-    let (mut json, mut exported, mut design) = (false, false, None);
+    let (mut json, mut exported, mut every_end, mut design) = (false, false, false, None);
     let mut sources: Option<Sources> = None;
     let mut predictions: Option<String> = None;
     let mut chosen: BTreeMap<String, bool> = BTreeMap::new();
@@ -1293,6 +1296,7 @@ fn sketch_presence(args: &[String]) -> ExitCode {
             "--presence" => {}
             "--json" => json = true,
             "--export" => exported = true,
+            "--every-end" => every_end = true,
             "--manual" => cfg.manual = true,
             "--heartbeat-before-close" => {
                 chosen.insert(HYPOTHESES[0].key.to_string(), true);
@@ -1351,7 +1355,7 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                 Some(d) => design = Some(d),
                 None => {
                     eprintln!(
-                        "--design expects separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb] (versioned needs atomic)\n\n{USAGE}"
+                        "--design expects separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb] [+excl] (versioned needs atomic)\n\n{USAGE}"
                     );
                     return ExitCode::from(1);
                 }
@@ -1383,6 +1387,10 @@ fn sketch_presence(args: &[String]) -> ExitCode {
         eprintln!("--export needs --design\n\n{USAGE}");
         return ExitCode::from(1);
     }
+    if every_end && design.is_none() {
+        eprintln!("--every-end needs --design\n\n{USAGE}");
+        return ExitCode::from(1);
+    }
     let empty = Sources::default();
     let src = sources.as_ref().unwrap_or(&empty);
     if let Some(path) = predictions {
@@ -1390,18 +1398,43 @@ fn sketch_presence(args: &[String]) -> ExitCode {
     }
     let uses = resolve(&HYPOTHESES, src, &chosen);
     let runs = uses[0].how.runs();
+    if every_end && runs.len() == 2 {
+        eprintln!(
+            "--every-end needs {} settled: a source, --assume or --withdraw\n\n{USAGE}",
+            HYPOTHESES[0].key
+        );
+        return ExitCode::from(1);
+    }
     let basis = render_basis(&uses, sources.as_ref());
     match design {
         Some(d) => {
             let mut checks = Vec::new();
+            // With --every-end, the kind of wrong end each converge check shows.
+            let mut kinds: Vec<Option<String>> = Vec::new();
             for &hbc in runs {
                 let cfg = Config {
                     heartbeat_before_close: hbc,
                     ..cfg.clone()
                 };
-                checks.push(check(&d, &cfg, Prop::Converge));
+                let ends = if every_end {
+                    wrong_ends(&d, &cfg)
+                } else {
+                    Vec::new()
+                };
+                if ends.is_empty() {
+                    checks.push(check(&d, &cfg, Prop::Converge));
+                    kinds.push(None);
+                }
+                for e in ends {
+                    kinds.push(Some(format!(
+                        "wrong end: row {}, expected {}",
+                        e.row, e.expected
+                    )));
+                    checks.push(e.check);
+                }
                 if cfg.manual {
                     checks.push(check(&d, &cfg, Prop::Manual));
+                    kinds.push(None);
                 }
             }
             if let Some(s) = &sources {
@@ -1419,7 +1452,10 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                 println!("{}", serde_json::to_string_pretty(&checks).unwrap());
             } else {
                 print!("{basis}");
-                for c in &checks {
+                for (c, kind) in checks.iter().zip(&kinds) {
+                    if let Some(k) = kind {
+                        println!("{k}");
+                    }
                     println!("{}", render_check(c));
                 }
                 if runs.len() == 2 {
