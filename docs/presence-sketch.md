@@ -32,7 +32,9 @@ model after a run was logged with its reason. That came to:
 - two new holes, `tomb` and the `guarded` write, each with its own predictions written
   before it ran;
 - a symmetry reduction (connections are interchangeable), whose verdicts at 2 connections
-  had to match the run without it.
+  had to match the run without it;
+- a later hole, `excl`, a one-line change that a reading of the code proposed. Its 76
+  predictions were frozen before it ran, and all of them held.
 
 Of 32 predicted `converge` verdicts, 27 held and 5 did not. All 5 failed for one cause.
 A review of the model had asked the question before the run: can a heartbeat begun while
@@ -63,7 +65,7 @@ atomic+versioned+rec          holds  holds  holds  holds  holds
 separate+guarded+rec          holds  holds  holds  holds  holds
 ```
 
-(Excerpt; `keel sketch --presence` prints all 40 designs.)
+(Excerpt; `keel sketch --presence` prints all 48 designs.)
 
 What the exploration shows:
 
@@ -109,6 +111,29 @@ separate+guarded+rec          holds  holds  holds  holds         holds
 The two designs that hold everything at 2 connections hold everything at 3, with every
 verdict reached (at most 8.6 million states).
 
+## The close handler leaves its own connection out (`excl`)
+
+A reading of the code proposed a one-line change. The registry's read already takes a
+connection to leave out, and the close handler did not pass its own. With `excl`, the
+close handler's read leaves out its own connection's entry, which a late heartbeat may
+have written back. The change matters only in `separate` without `tomb`. Elsewhere, the
+close handler never sees its own entry: one script removes it and reads, or the mark stops
+the late heartbeat. A test checks that the graph is the same there.
+
+- **1 connection:** the late-heartbeat trace is gone. `separate+loaded+excl` holds with no
+  fault and under `lapse`. A connection that dies with no close handler still leaves the
+  user online.
+- **2 connections:** every design without a reconciler still fails. `--every-end` shows
+  two kinds of wrong end:
+  - offline while a connection is live: the stale read, unchanged;
+  - online with no connection. The late heartbeat of `c1` writes its entry back after
+    `c1`'s close handler read. `c2`'s close handler leaves `c2` out but counts `c1`'s
+    entry. The entry expires, and nothing recomputes the status.
+- **With a reconciler,** every design holds, as without `excl`.
+
+The check prints only the shortest counterexample, here the stale read. `--every-end` was
+added to see the other kind: a change that removes one wrong end can leave another.
+
 ## Sources, hypotheses, export and predictions
 
 Each step of the sketch has a kind (`open.entry`, `close.read`, `heartbeat.entry`,
@@ -147,6 +172,8 @@ not there, and says where in the file it is when it moved.
   to review it against the code. It lists the actors; each step with its actor, kind,
   text, state, whether it is a fault, and the code it models. It also gives the steps
   that repeat forever, the kinds no source cites, and the hypotheses assumed and withdrawn.
+- `--every-end` (with `--design`): for `converge`, one counterexample per kind of wrong end
+  (the row's status against the expected one), the shortest of each kind.
 - `keel predictions freeze <file>` records the file's SHA-256 and the time before the
   calculation. `--predictions <file>` then refuses predictions that are not frozen or
   have changed since, computes each predicted verdict, and prints the hits, the misses,
@@ -176,6 +203,18 @@ This sketch checks one such case by hand; the vocabulary is not implemented.
   once, one reconciler.
 - No time: "converge" means "ends right". How long the status stays wrong (the
   reconciler's period, the entries' time to live) is not measured.
-- How often the late heartbeat occurs in practice is not known: the window lies between
-  the close handler's removal and its read.
+- `heartbeat_before_close` is coarser than the framework. ASP.NET Core SignalR 8 does not
+  wait for a hub call before the disconnect handler. But the connection's read loop runs
+  each call inline up to its first real await before it reads the next message, so before
+  it sees the close. A heartbeat whose entry write comes before any real await issues that
+  write before the close handler starts. On one cache connection, the write then reaches
+  the cache before the removal.
+  - Where the heartbeat only writes its entry (no `hb`), that is the assumed column.
+  - Where it recomputes (`hb`), its later steps can still come after the close, and
+    neither column is exact.
+  - The hypothesis should be split in two: the entry write comes before the close, and
+    the recompute ends before it.
+- A test against the real code base, with both sides held at the right points,
+  reproduced the late-heartbeat trace. It never appeared in 1,000 runs without holding,
+  nor in 200 runs with the heartbeat queued behind another call of the same client.
 - Notifications to the user's contacts are outside this model.

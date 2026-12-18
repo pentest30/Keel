@@ -3,7 +3,7 @@
 //! as in the matrix docs/presence-sketch.md reports.
 
 use keel::sketch_presence::{
-    Check, Config, Design, Fault, Prop, STEPS, Verdict, check, cite, export,
+    Check, Config, Design, Fault, Prop, STEPS, Verdict, check, cite, export, wrong_ends,
 };
 use keel::sourcing::Sources;
 
@@ -158,6 +158,70 @@ fn a_guarded_update_and_a_reconciler_converge_without_versions() {
 
 /// A graph cut at the state budget is never read as a counterexample: states that lost
 /// successors could look like the end of a run.
+/// The close handler leaves its own connection out of its read (`excl`). With one
+/// connection, the late heartbeat no longer keeps a closed user online; a connection that
+/// dies with no close handler still does.
+#[test]
+fn leaving_its_own_connection_out_removes_the_one_connection_trace() {
+    let one = |faults: &[Fault]| Config {
+        connections: 1,
+        ..cfg(faults)
+    };
+    let verdict =
+        |code: &str, faults: &[Fault]| check(&design(code), &one(faults), Prop::Converge).verdict;
+    assert_eq!(verdict("separate+loaded", &[]), Verdict::Fails);
+    assert_eq!(verdict("separate+loaded+excl", &[]), Verdict::Holds);
+    assert_eq!(
+        verdict("separate+loaded+excl", &[Fault::Lapse]),
+        Verdict::Holds
+    );
+    assert_eq!(
+        verdict("separate+loaded+excl", &[Fault::Crash]),
+        Verdict::Fails
+    );
+    assert!(wrong_ends(&design("separate+loaded+excl"), &one(&[])).is_empty());
+}
+
+/// With two connections, leaving its own connection out leaves two kinds of wrong end:
+/// the stale read (offline while a connection is live), and the late heartbeat's entry,
+/// written back after its own close handler read, which the other connection's close
+/// handler counts (online with no connection). The check shows only the shorter.
+#[test]
+fn leaving_its_own_connection_out_keeps_the_entry_another_close_counts() {
+    let ends = wrong_ends(&design("separate+loaded+excl"), &cfg(&[]));
+    let kinds: Vec<(&str, &str)> = ends.iter().map(|e| (e.row, e.expected)).collect();
+    assert_eq!(kinds, [("offline", "online"), ("online", "offline")]);
+    let ghost = actions(&ends[1].check);
+    let beat = position(&ghost, "c1 heartbeat writes its entry (fresh)");
+    assert!(position(&ghost, "c1 close handler reads the registry") < beat);
+    assert!(beat < position(&ghost, "c2 close handler reads the registry: fresh {c1}"));
+    assert_eq!(
+        check(&design("separate+loaded+excl"), &cfg(&[]), Prop::Converge).verdict,
+        Verdict::Fails
+    );
+    // A reconciler still makes it converge.
+    assert_eq!(
+        check(
+            &design("separate+loaded+rec+excl"),
+            &cfg(&[Fault::Lapse, Fault::Crash]),
+            Prop::Converge
+        )
+        .verdict,
+        Verdict::Holds
+    );
+}
+
+/// Where the close handler cannot see its own entry (one script removes it and reads, or
+/// the connection is marked closed), leaving it out changes nothing: the same graph.
+#[test]
+fn leaving_its_own_connection_out_changes_nothing_elsewhere() {
+    for code in ["atomic+loaded", "atomic+versioned", "separate+loaded+tomb"] {
+        let a = check(&design(code), &cfg(&[]), Prop::Converge);
+        let b = check(&design(&format!("{code}+excl")), &cfg(&[]), Prop::Converge);
+        assert_eq!((a.verdict, a.states), (b.verdict, b.states), "{code}");
+    }
+}
+
 #[test]
 fn a_truncated_graph_is_inconclusive() {
     let mut small = cfg(&[Fault::Lapse, Fault::Crash]);
