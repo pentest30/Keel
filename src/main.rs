@@ -75,12 +75,14 @@ USAGE:
                                     and against a busy status the user sets for manual.
                                     Designs: separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb]
                                     [+excl]; separate+loaded is the design as built.
-                                    Hypothesis heartbeat_before_close: a connection's heartbeat
-                                    is done before its close handler starts. --assume or
-                                    --withdraw chooses (--heartbeat-before-close assumes it);
-                                    otherwise the sources decide, and with no source either
-                                    way it is explored both ways: a verdict that holds one way
-                                    and fails the other is CONDITIONAL. --sources: a JSON file that
+                                    Hypotheses: heartbeat_write_before_close, a connection's
+                                    heartbeat writes its entry before its close handler
+                                    starts; heartbeat_before_close, the whole heartbeat is done
+                                    before it (it implies the first). --assume or --withdraw
+                                    chooses (--heartbeat-before-close assumes the second);
+                                    otherwise the sources decide, and one with no source either
+                                    way is explored both ways: a verdict that holds one way and
+                                    fails another is CONDITIONAL. --sources: a JSON file that
                                     cites the code of each kind of step (step.<kind>) and
                                     what supports (assumes.<h>) or contradicts
                                     (contradicted_by) each hypothesis. --export (with
@@ -1281,11 +1283,11 @@ fn unknowns(args: &[String]) -> ExitCode {
 
 fn sketch_presence(args: &[String]) -> ExitCode {
     use keel::sketch_presence::{
-        Config, Design, Fault, HYPOTHESES, MAX_CONN, Prop, STEPS, check, cite, export, matrix,
-        overall_checks, render_basis, render_check, render_dependence, render_matrix,
-        render_overall_line, render_overall_matrix, wrong_ends,
+        Check, Config, Design, Fault, HYPOTHESES, MAX_CONN, Prop, STEPS, check, cite, export,
+        matrix, overall_checks, render_basis, render_check, render_dependence, render_matrix,
+        render_overall_line, render_overall_matrix, runs as hypothesis_runs, wrong_ends,
     };
-    use keel::sourcing::{Sources, resolve};
+    use keel::sourcing::{Sources, Use, resolve};
     use std::collections::BTreeMap;
     let mut cfg = Config::default();
     let (mut json, mut exported, mut every_end, mut design) = (false, false, false, None);
@@ -1301,7 +1303,7 @@ fn sketch_presence(args: &[String]) -> ExitCode {
             "--every-end" => every_end = true,
             "--manual" => cfg.manual = true,
             "--heartbeat-before-close" => {
-                chosen.insert(HYPOTHESES[0].key.to_string(), true);
+                chosen.insert("heartbeat_before_close".to_string(), true);
             }
             "--assume" | "--withdraw" => {
                 let key = it.next().map(String::as_str).unwrap_or("");
@@ -1399,25 +1401,35 @@ fn sketch_presence(args: &[String]) -> ExitCode {
         return presence_predictions(&path, &cfg, src, &chosen);
     }
     let uses = resolve(&HYPOTHESES, src, &chosen);
-    let runs = uses[0].how.runs();
-    if every_end && runs.len() == 2 {
+    let runs = match hypothesis_runs(&uses) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}\n\n{USAGE}");
+            return ExitCode::from(1);
+        }
+    };
+    let unsettled: Vec<&str> = uses
+        .iter()
+        .filter(|u| u.how == Use::BothWays)
+        .map(|u| u.key)
+        .collect();
+    if every_end && runs.len() > 1 {
         eprintln!(
             "--every-end needs {} settled: a source, --assume or --withdraw\n\n{USAGE}",
-            HYPOTHESES[0].key
+            unsettled.join(" and ")
         );
         return ExitCode::from(1);
     }
     let basis = render_basis(&uses, sources.as_ref());
     match design {
         Some(d) => {
-            let mut checks = Vec::new();
-            // With --every-end, the kind of wrong end each converge check shows.
+            // Per run (one per value of the hypotheses), its checks and, with --every-end,
+            // the kind of wrong end each converge check shows.
+            let mut per_run: Vec<(keel::sketch_presence::Values, Vec<Check>)> = Vec::new();
             let mut kinds: Vec<Option<String>> = Vec::new();
-            for &hbc in runs {
-                let cfg = Config {
-                    heartbeat_before_close: hbc,
-                    ..cfg.clone()
-                };
+            for &v in &runs {
+                let cfg = cfg.with_values(v);
+                let mut checks = Vec::new();
                 let ends = if every_end {
                     wrong_ends(&d, &cfg)
                 } else {
@@ -1438,29 +1450,31 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     checks.push(check(&d, &cfg, Prop::Manual));
                     kinds.push(None);
                 }
-            }
-            if let Some(s) = &sources {
-                for c in &mut checks {
-                    cite(c, s);
+                if let Some(s) = &sources {
+                    for c in &mut checks {
+                        cite(c, s);
+                    }
                 }
+                per_run.push((v, checks));
             }
-            // Explored both ways: the first half without the hypothesis, the second with it.
-            let both = if runs.len() == 2 {
-                let half = checks.len() / 2;
-                overall_checks(&checks[..half], &checks[half..])
+            let every: Vec<(keel::sketch_presence::Values, &[Check])> =
+                per_run.iter().map(|(v, c)| (*v, c.as_slice())).collect();
+            let overall = if runs.len() > 1 {
+                overall_checks(&every)
             } else {
                 Vec::new()
             };
+            let checks: Vec<&Check> = per_run.iter().flat_map(|(_, c)| c).collect();
             if exported {
                 let ex: Vec<_> = checks
                     .iter()
                     .filter_map(|c| export(c, sources.as_ref()))
                     .collect();
                 println!("{}", serde_json::to_string_pretty(&ex).unwrap());
-            } else if json && runs.len() == 2 {
+            } else if json && runs.len() > 1 {
                 let out = serde_json::json!({
-                    "hypothesis": HYPOTHESES[0].key,
-                    "verdicts": both,
+                    "unsettled": unsettled,
+                    "verdicts": overall,
                     "checks": checks,
                 });
                 println!("{}", serde_json::to_string_pretty(&out).unwrap());
@@ -1474,15 +1488,15 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     }
                     println!("{}", render_check(c));
                 }
-                for o in &both {
-                    println!("{}", render_overall_line(o, HYPOTHESES[0].key));
+                for o in &overall {
+                    println!("{}", render_overall_line(o, &unsettled));
                 }
             }
         }
         None => {
             let mut ms: Vec<_> = runs
                 .iter()
-                .map(|&hbc| matrix(cfg.connections, hbc, cfg.max_states))
+                .map(|&v| matrix(cfg.connections, v, cfg.max_states))
                 .collect();
             if let Some(s) = &sources {
                 for m in &mut ms {
@@ -1491,21 +1505,23 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     }
                 }
             }
-            if json {
-                if let [a, b] = ms.as_slice() {
-                    let out = serde_json::json!({
-                        "hypothesis": HYPOTHESES[0].key,
-                        "verdicts": overall_checks(&a.checks, &b.checks),
-                        "runs": ms,
-                    });
-                    println!("{}", serde_json::to_string_pretty(&out).unwrap());
-                } else {
-                    println!("{}", serde_json::to_string_pretty(&ms).unwrap());
-                }
+            if json && ms.len() > 1 {
+                let every: Vec<(keel::sketch_presence::Values, &[Check])> = ms
+                    .iter()
+                    .map(|m| (m_values(m), m.checks.as_slice()))
+                    .collect();
+                let out = serde_json::json!({
+                    "unsettled": unsettled,
+                    "verdicts": overall_checks(&every),
+                    "runs": ms,
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            } else if json {
+                println!("{}", serde_json::to_string_pretty(&ms).unwrap());
             } else {
                 print!("{basis}");
-                if let [a, b] = ms.as_slice() {
-                    print!("{}", render_overall_matrix(a, b, HYPOTHESES[0].key));
+                if ms.len() > 1 {
+                    print!("{}", render_overall_matrix(&ms, &unsettled));
                     println!();
                 }
                 for (i, m) in ms.iter().enumerate() {
@@ -1514,14 +1530,22 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                     }
                     print!("{}", render_matrix(m));
                 }
-                if let [a, b] = ms.as_slice() {
+                if ms.len() > 1 {
                     println!();
-                    print!("{}", render_dependence(a, b, HYPOTHESES[0].key));
+                    print!("{}", render_dependence(&ms, &unsettled));
                 }
             }
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The values of the hypotheses a matrix ran with.
+fn m_values(m: &keel::sketch_presence::Matrix) -> keel::sketch_presence::Values {
+    keel::sketch_presence::Values {
+        heartbeat_write_before_close: m.heartbeat_write_before_close,
+        heartbeat_before_close: m.heartbeat_before_close,
+    }
 }
 
 fn sources(args: &[String]) -> ExitCode {
@@ -1623,9 +1647,9 @@ fn presence_predictions(
 ) -> ExitCode {
     use keel::predictions::{Comparison, Computed, Expected, Row, outcome, read_frozen, render};
     use keel::sketch_presence::{
-        Config, Design, Fault, HYPOTHESES, Overall, Prop, Verdict, check, overall,
+        Config, Design, Fault, HYPOTHESES, Overall, Prop, check, overall, runs as hypothesis_runs,
     };
-    use keel::sourcing::{Use, resolve};
+    use keel::sourcing::resolve;
     let (p, sha256, frozen_at) = match read_frozen(path) {
         Ok(x) => x,
         Err(e) => {
@@ -1660,25 +1684,29 @@ fn presence_predictions(
     let mut choice = chosen.clone();
     choice.extend(p.hypotheses.clone());
     let uses = resolve(&HYPOTHESES, sources, &choice);
-    // Settled, the hypothesis takes one value; explored both ways, each verdict is the same
-    // both ways or CONDITIONAL.
-    let both = uses[0].how == Use::BothWays;
-    if !both
+    // Settled, each hypothesis takes one value and there is one run; with one explored
+    // every way, each verdict is the same every way or CONDITIONAL.
+    let runs = match hypothesis_runs(&uses) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if runs.len() == 1
         && let Some(x) = p
             .predictions
             .iter()
             .find(|x| x.verdict == Expected::Conditional)
     {
         eprintln!(
-            "{path}: {} {} expects conditional, but {} is settled ({}): conditional needs it explored both ways",
+            "{path}: {} {} expects conditional, but the hypotheses are settled ({}): conditional needs one explored every way",
             x.design,
             x.property,
-            HYPOTHESES[0].key,
-            uses[0].line()
+            uses.iter().map(|u| u.line()).collect::<Vec<_>>().join("; ")
         );
         return ExitCode::from(1);
     }
-    let hbc = uses[0].how == Use::Assumed;
     let connections = p.connections.unwrap_or(cfg.connections);
     let mut rows = Vec::new();
     for x in &p.predictions {
@@ -1708,37 +1736,25 @@ fn presence_predictions(
                 return ExitCode::from(1);
             }
         };
-        let run = |hbc: bool| {
-            check(
-                &d,
-                &Config {
-                    connections,
-                    faults: faults.clone(),
-                    manual: prop == Prop::Manual,
-                    heartbeat_before_close: hbc,
-                    max_states: cfg.max_states,
-                },
-                prop,
-            )
+        let base = Config {
+            connections,
+            faults: faults.clone(),
+            manual: prop == Prop::Manual,
+            max_states: cfg.max_states,
+            ..Config::default()
         };
-        let (computed, states) = if both {
-            let (a, b) = (run(false), run(true));
-            let computed = match overall(a.verdict, b.verdict) {
-                Overall::Holds => Computed::Holds,
-                Overall::Fails => Computed::Fails,
-                Overall::Conditional => Computed::Conditional,
-                Overall::Inconclusive => Computed::Inconclusive,
-            };
-            (computed, a.states + b.states)
-        } else {
-            let c = run(hbc);
-            let computed = match c.verdict {
-                Verdict::Holds => Computed::Holds,
-                Verdict::Fails => Computed::Fails,
-                Verdict::Inconclusive => Computed::Inconclusive,
-            };
-            (computed, c.states)
+        let each: Vec<_> = runs
+            .iter()
+            .map(|&v| check(&d, &base.with_values(v), prop))
+            .collect();
+        let verdicts: Vec<_> = each.iter().map(|c| c.verdict).collect();
+        let computed = match overall(&verdicts) {
+            Overall::Holds => Computed::Holds,
+            Overall::Fails => Computed::Fails,
+            Overall::Conditional => Computed::Conditional,
+            Overall::Inconclusive => Computed::Inconclusive,
         };
+        let states = each.iter().map(|c| c.states).sum();
         rows.push(Row {
             prediction: x.clone(),
             computed,
@@ -1753,14 +1769,15 @@ fn presence_predictions(
         keel: keel::predictions::keel_version(),
         rows,
     };
-    if p.hypotheses.contains_key(HYPOTHESES[0].key) {
-        println!(
-            "{}: {} (as the predictions say)",
-            HYPOTHESES[0].key,
-            if hbc { "assumed" } else { "withdrawn" }
-        );
-    } else {
-        println!("{}", uses[0].line());
+    for u in &uses {
+        match p.hypotheses.get(u.key) {
+            Some(v) => println!(
+                "{}: {} (as the predictions say)",
+                u.key,
+                if *v { "assumed" } else { "withdrawn" }
+            ),
+            None => println!("{}", u.line()),
+        }
     }
     print!("{}", render(&cmp));
     ExitCode::SUCCESS

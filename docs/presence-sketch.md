@@ -41,14 +41,17 @@ A review of the model had asked the question before the run: can a heartbeat beg
 the connection is live end after its close? The predictions had not drawn its
 consequence; the exploration found it, and the framework's source confirmed it is
 realistic:
-- In ASP.NET Core SignalR 8, a hub method call runs without being awaited by the
-  connection's read loop.
-- The disconnect path only tries to take the invocation slot before it calls
-  `OnDisconnectedAsync`.
-- So a heartbeat sent just before the close can be handled after the close handler.
+- In ASP.NET Core SignalR 8, the disconnect path only tries to take the invocation slot
+  before it calls `OnDisconnectedAsync`: it does not wait for a hub call in progress.
+- But the connection's read loop runs each call inline up to its first real await before
+  it reads the next message, so before it sees the close.
+- So the later steps of a heartbeat can be handled after the close handler; a first step
+  that comes before any real await cannot.
 
-The hypothesis `heartbeat_before_close` states the opposite. With it assumed, the 5
-verdicts match the predictions.
+Two hypotheses say how much of a heartbeat comes before the close handler:
+`heartbeat_write_before_close`, its first step (the entry write); `heartbeat_before_close`,
+all of it, which implies the first. With `heartbeat_before_close` assumed, the 5 verdicts
+match the predictions.
 
 ## Results: 2 connections, `heartbeat_before_close` withdrawn
 
@@ -170,9 +173,10 @@ not there, and says where in the file it is when it moved.
   one way and fails the other, so it rests on the hypothesis. The matrix shows these
   verdicts first, with a count, then each way for information and the CONDITIONAL list;
   one design ends with a line per property. With `--json`, the output is then
-  `{"hypothesis", "verdicts", "runs"}` (or `"checks"` for one design), each verdict with
-  its value both ways. `--assume <h>` or `--withdraw <h>` chooses;
-  `--heartbeat-before-close` assumes it.
+  `{"unsettled", "verdicts", "runs"}` (or `"checks"` for one design), each verdict with
+  its value each way. `--assume <h>` or `--withdraw <h>` chooses;
+  `--heartbeat-before-close` assumes `heartbeat_before_close`. Assuming it while
+  withdrawing `heartbeat_write_before_close` is an error.
 - `--export` (with `--design`): each counterexample as JSON, to write a test from it or
   to review it against the code. It lists the actors; each step with its actor, kind,
   text, state, whether it is a fault, and the code it models. It also gives the steps
@@ -202,8 +206,9 @@ This sketch checks one such case by hand; the vocabulary is not implemented.
 - The sketches share the kernel's exploration, shortest traces and component searches,
   not everything the catalogue has. Only this sketch sets a state budget, so only it can
   say INCONCLUSIVE; the saga and outbox sketches explore without limit. Only this sketch
-  names a hypothesis, so only it can say CONDITIONAL. Its ablation is one hypothesis
-  explored both ways; the catalogue's removes each hypothesis in turn.
+  names hypotheses, so only it can say CONDITIONAL. Its ablation explores every value of
+  the hypotheses no source settles, at most three runs (neither, the entry write first,
+  the whole heartbeat first); the catalogue's removes each hypothesis in turn.
 - A CONDITIONAL verdict is only as good as the hypothesis's statement. When the
   statement is coarser than the system, as below, the verdict it rests on can be exact
   neither way.
@@ -212,17 +217,16 @@ This sketch checks one such case by hand; the vocabulary is not implemented.
   once, one reconciler.
 - No time: "converge" means "ends right". How long the status stays wrong (the
   reconciler's period, the entries' time to live) is not measured.
-- `heartbeat_before_close` is coarser than the framework. ASP.NET Core SignalR 8 does not
-  wait for a hub call before the disconnect handler. But the connection's read loop runs
-  each call inline up to its first real await before it reads the next message, so before
-  it sees the close. A heartbeat whose entry write comes before any real await issues that
-  write before the close handler starts. On one cache connection, the write then reaches
-  the cache before the removal.
-  - Where the heartbeat only writes its entry (no `hb`), that is the assumed column.
-  - Where it recomputes (`hb`), its later steps can still come after the close, and
-    neither column is exact, nor the CONDITIONAL verdict that rests on both.
-  - The hypothesis should be split in two: the entry write comes before the close, and
-    the recompute ends before it.
+- The hypothesis used to be one, `heartbeat_before_close`, which is coarser than the
+  framework: a heartbeat whose entry write comes before any real await issues that write
+  before the close handler starts (on one cache connection, it then reaches the cache
+  before the removal), but its later steps can come after. With one hypothesis, the
+  verdicts of the designs whose heartbeat recomputes (`hb`) were exact in neither column.
+  Split, `heartbeat_write_before_close` says what the framework gives.
+  - Where the heartbeat only writes its entry (no `hb`), the two hypotheses are the same.
+  - Where it recomputes (`hb`), the entry write first leaves a late recompute: the
+    heartbeat reads its own fresh entry before the close handler removes it, and saves
+    online after the close handler saved offline.
 - A test against the real code base, with both sides held at the right points,
   reproduced the late-heartbeat trace. It never appeared in 1,000 runs without holding,
   nor in 200 runs with the heartbeat queued behind another call of the same client.

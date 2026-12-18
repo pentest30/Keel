@@ -3,10 +3,11 @@
 //! as in the matrix docs/presence-sketch.md reports.
 
 use keel::sketch_presence::{
-    Check, Config, Design, Fault, Overall, Prop, STEPS, Verdict, check, cite, export, overall,
-    overall_checks, wrong_ends,
+    Check, Config, Design, Fault, HYPOTHESES, Overall, Prop, STEPS, Values, Verdict, check, cite,
+    export, overall, overall_checks, runs, wrong_ends,
 };
-use keel::sourcing::Sources;
+use keel::sourcing::{Sources, resolve};
+use std::collections::BTreeMap;
 
 fn cfg(faults: &[Fault]) -> Config {
     Config {
@@ -283,7 +284,10 @@ fn each_step_cites_the_code_of_its_kind() {
     }
     let ex = export(&c, Some(&src)).expect("an export");
     assert_eq!(ex.sources_about, "a code base");
-    assert_eq!(ex.withdrawn, vec!["heartbeat_before_close"]);
+    assert_eq!(
+        ex.withdrawn,
+        vec!["heartbeat_write_before_close", "heartbeat_before_close"]
+    );
     assert!(ex.actors.contains(&"c1 client".to_string()));
     assert!(ex.unsourced.contains(&"open.entry".to_string()));
     assert!(!ex.unsourced.contains(&"client.open".to_string()));
@@ -325,7 +329,7 @@ fn predictions_are_frozen_before_the_calculation() {
     let file = dir.join("p.json");
     let _ = std::fs::remove_file(dir.join("p.json.sha256"));
     let text = r#"{"sketch": "presence", "connections": 1,
-        "hypotheses": {"heartbeat_before_close": false},
+        "hypotheses": {"heartbeat_write_before_close": false, "heartbeat_before_close": false},
         "predictions": [
           {"design": "separate+loaded", "faults": "none", "property": "converge",
            "verdict": "fails", "confidence": 90, "why": "a late heartbeat"},
@@ -390,17 +394,28 @@ fn a_verdict_that_rests_on_an_unsettled_hypothesis_is_conditional() {
         (without.verdict, with.verdict),
         (Verdict::Fails, Verdict::Holds)
     );
-    let both = overall_checks(&[without], &[with]);
+    let (no, yes) = (
+        Values::default(),
+        Values {
+            heartbeat_before_close: true,
+            ..Values::default()
+        },
+    );
+    let both = overall_checks(&[(no, &[without][..]), (yes, &[with][..])]);
     assert_eq!(both.len(), 1);
     assert_eq!(both[0].verdict, Overall::Conditional);
     let (without, with) = (
         one("separate+loaded+excl", false),
         one("separate+loaded+excl", true),
     );
-    assert_eq!(overall(without.verdict, with.verdict), Overall::Holds);
-    assert_eq!(overall(Verdict::Fails, Verdict::Fails), Overall::Fails);
+    assert_eq!(overall(&[without.verdict, with.verdict]), Overall::Holds);
+    assert_eq!(overall(&[Verdict::Fails, Verdict::Fails]), Overall::Fails);
     assert_eq!(
-        overall(Verdict::Inconclusive, Verdict::Holds),
+        overall(&[Verdict::Fails, Verdict::Holds, Verdict::Holds]),
+        Overall::Conditional
+    );
+    assert_eq!(
+        overall(&[Verdict::Inconclusive, Verdict::Holds]),
         Overall::Inconclusive
     );
 }
@@ -452,16 +467,67 @@ fn an_unsettled_hypothesis_gives_conditional_verdicts_and_predictions() {
         "sketch",
         "--presence",
         "--withdraw",
-        "heartbeat_before_close",
+        "heartbeat_write_before_close",
         "--predictions",
         f,
     ]);
     assert!(!settled.status.success());
     assert!(
         String::from_utf8_lossy(&settled.stderr)
-            .contains("conditional needs it explored both ways")
+            .contains("conditional needs one explored every way")
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The hypothesis is split: the heartbeat's entry write before the close, and the whole
+/// heartbeat before it. The first alone removes the late heartbeat's entry: as built, one
+/// connection, nothing goes wrong. A heartbeat that recomputes still reads before the close
+/// handler removes its entry and saves online after the close handler saved offline.
+#[test]
+fn the_entry_written_first_leaves_a_late_recompute() {
+    let mut cfg = Config {
+        connections: 1,
+        heartbeat_write_before_close: true,
+        ..Config::default()
+    };
+    let c = check(&Design::AS_BUILT, &cfg, Prop::Converge);
+    assert_eq!(c.verdict, Verdict::Holds);
+    let c = check(&design("separate+loaded+hb"), &cfg, Prop::Converge);
+    assert_eq!(c.verdict, Verdict::Fails);
+    let a = actions(&c);
+    let read = position(&a, "c1 heartbeat reads the registry: fresh {c1}");
+    let removed = position(&a, "c1 close handler removes its entry");
+    let closed = position(&a, "c1 close handler saves offline");
+    let late = position(&a, "c1 heartbeat saves online");
+    assert!(read < removed && closed < late, "{a:#?}");
+    cfg.heartbeat_before_close = true;
+    let c = check(&design("separate+loaded+hb"), &cfg, Prop::Converge);
+    assert_eq!(c.verdict, Verdict::Holds);
+}
+
+/// The runs the hypotheses ask for: every value of those no source settles, weakest first,
+/// the whole heartbeat done first counting as its write done first; settled, one run.
+#[test]
+fn the_runs_follow_the_hypotheses() {
+    let none = BTreeMap::new();
+    let r = runs(&resolve(&HYPOTHESES, &Sources::default(), &none)).unwrap();
+    let v = |w, d| Values {
+        heartbeat_write_before_close: w,
+        heartbeat_before_close: d,
+    };
+    assert_eq!(r, vec![v(false, false), v(true, false), v(true, true)]);
+    let mut chosen = BTreeMap::new();
+    chosen.insert("heartbeat_write_before_close".to_string(), true);
+    chosen.insert("heartbeat_before_close".to_string(), false);
+    let r = runs(&resolve(&HYPOTHESES, &Sources::default(), &chosen)).unwrap();
+    assert_eq!(r, vec![v(true, false)]);
+    chosen.insert("heartbeat_write_before_close".to_string(), false);
+    chosen.insert("heartbeat_before_close".to_string(), true);
+    assert!(runs(&resolve(&HYPOTHESES, &Sources::default(), &chosen)).is_err());
+    let mut withdrawn = BTreeMap::new();
+    withdrawn.insert("heartbeat_write_before_close".to_string(), false);
+    let r = runs(&resolve(&HYPOTHESES, &Sources::default(), &withdrawn)).unwrap();
+    assert_eq!(r, vec![v(false, false)]);
 }
 
 /// `keel sources check` reads each cited file at the sources' commit and fails when a

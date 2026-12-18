@@ -22,7 +22,10 @@
 //! Every await of the handlers is one atomic step; the steps of different handlers
 //! interleave freely, which covers a close detected late. A client sends a heartbeat
 //! while connected; the server handles it later, possibly after the close handler, unless
-//! `heartbeat_before_close` is assumed.
+//! a hypothesis says otherwise: `heartbeat_write_before_close`, the heartbeat's first step
+//! (its entry write) comes before the close handler starts, the rest of a heartbeat that
+//! recomputes may come after; `heartbeat_before_close`, the whole heartbeat does, which
+//! implies the first.
 //!
 //! The holes:
 //!
@@ -274,6 +277,10 @@ pub struct Config {
     /// its entry after the close handler removed it, and a heartbeat that recomputes can
     /// save after the close handler.
     pub heartbeat_before_close: bool,
+    /// Hypothesis: a connection's heartbeat takes its first step, the entry write, before
+    /// its close handler starts; the rest of a heartbeat that recomputes may still come
+    /// after the close handler. Implied by `heartbeat_before_close`.
+    pub heartbeat_write_before_close: bool,
     pub max_states: usize,
 }
 
@@ -284,9 +291,124 @@ impl Default for Config {
             faults: Vec::new(),
             manual: false,
             heartbeat_before_close: false,
+            heartbeat_write_before_close: false,
             max_states: 4_000_000,
         }
     }
+}
+
+impl Config {
+    /// The hypotheses' values this configuration runs with.
+    pub fn values(&self) -> Values {
+        Values {
+            heartbeat_write_before_close: self.heartbeat_write_before_close,
+            heartbeat_before_close: self.heartbeat_before_close,
+        }
+        .effective()
+    }
+
+    /// The same configuration under other values of the hypotheses.
+    pub fn with_values(&self, v: Values) -> Config {
+        Config {
+            heartbeat_write_before_close: v.heartbeat_write_before_close,
+            heartbeat_before_close: v.heartbeat_before_close,
+            ..self.clone()
+        }
+    }
+}
+
+/// One value of each hypothesis of the sketch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Values {
+    pub heartbeat_write_before_close: bool,
+    pub heartbeat_before_close: bool,
+}
+
+impl Values {
+    /// The whole heartbeat done before the close implies its entry write done before it.
+    pub fn effective(self) -> Values {
+        Values {
+            heartbeat_write_before_close: self.heartbeat_write_before_close
+                || self.heartbeat_before_close,
+            ..self
+        }
+    }
+
+    /// The strongest hypothesis assumed, or `neither`.
+    pub fn label(self) -> &'static str {
+        let v = self.effective();
+        if v.heartbeat_before_close {
+            "heartbeat_before_close"
+        } else if v.heartbeat_write_before_close {
+            "heartbeat_write_before_close"
+        } else {
+            "neither"
+        }
+    }
+
+    /// The hypotheses assumed and those withdrawn, by key.
+    pub fn split(self) -> (Vec<String>, Vec<String>) {
+        let v = self.effective();
+        let mut assumed = Vec::new();
+        let mut withdrawn = Vec::new();
+        for (key, on) in [
+            (
+                "heartbeat_write_before_close",
+                v.heartbeat_write_before_close,
+            ),
+            ("heartbeat_before_close", v.heartbeat_before_close),
+        ] {
+            if on {
+                assumed.push(key.to_string());
+            } else {
+                withdrawn.push(key.to_string());
+            }
+        }
+        (assumed, withdrawn)
+    }
+}
+
+/// The values of the hypotheses to run, from how each is used: the product of each one's
+/// values, weakest first, each equivalent run once. An error when the entry write is
+/// withdrawn but the whole heartbeat assumed: the second implies the first.
+pub fn runs(uses: &[crate::sourcing::HypothesisUse]) -> Result<Vec<Values>, String> {
+    use crate::sourcing::Use;
+    let how = |key: &str| {
+        uses.iter()
+            .find(|u| u.key == key)
+            .map_or(Use::Withdrawn, |u| u.how)
+    };
+    let (write, done) = (
+        how("heartbeat_write_before_close"),
+        how("heartbeat_before_close"),
+    );
+    if write == Use::Withdrawn && done == Use::Assumed {
+        return Err(
+            "heartbeat_before_close is assumed but heartbeat_write_before_close withdrawn: the first implies the second"
+                .to_string(),
+        );
+    }
+    let mut out: Vec<Values> = Vec::new();
+    for &w in write.runs() {
+        for &d in done.runs() {
+            // A withdrawn entry write rules out the whole heartbeat done first.
+            if write == Use::Withdrawn && d {
+                continue;
+            }
+            let v = Values {
+                heartbeat_write_before_close: w,
+                heartbeat_before_close: d,
+            }
+            .effective();
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by_key(|v| {
+        u8::from(v.heartbeat_write_before_close) + u8::from(v.heartbeat_before_close)
+    });
+    Ok(out)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -549,10 +671,16 @@ const fn kind(key: &'static str, text: &'static str) -> StepKind {
 
 /// The hypotheses of the presence sketch, cited in a sources file as
 /// `assumes.<key>` or under `contradicted_by`.
-pub const HYPOTHESES: [Hypothesis; 1] = [Hypothesis {
-    key: "heartbeat_before_close",
-    statement: "a connection's heartbeat (a call on the connection) is done before its close handler starts",
-}];
+pub const HYPOTHESES: [Hypothesis; 2] = [
+    Hypothesis {
+        key: "heartbeat_write_before_close",
+        statement: "a connection's heartbeat writes its entry (its first step) before its close handler starts; the rest of a heartbeat that recomputes may come after",
+    },
+    Hypothesis {
+        key: "heartbeat_before_close",
+        statement: "a connection's heartbeat (a call on the connection) is done before its close handler starts",
+    },
+];
 
 /// The kind of the next step of run `w`, at `pc`.
 fn run_kind(w: Who, pc: u8) -> &'static str {
@@ -980,7 +1108,11 @@ fn successors(d: &Design, cfg: &Config, s: &State) -> Vec<Succ> {
     // Runs in progress.
     for i in 0..n {
         let c = s.conns[i];
-        let waits = cfg.heartbeat_before_close && c.hb.pc != 0;
+        // The close handler waits for its connection's heartbeat: all of it, or its first
+        // step (the entry write), as the hypotheses say.
+        let waits = c.hb.pc != 0
+            && (cfg.heartbeat_before_close
+                || (cfg.heartbeat_write_before_close && c.hb.pc == first_pc(d, Who::Beat(i))));
         if c.run.pc != 0 && !(c.handler == Handler::Close && waits) {
             let w = match c.handler {
                 Handler::Open => Who::Open(i),
@@ -1247,56 +1379,80 @@ pub enum Verdict {
     Inconclusive,
 }
 
-/// The verdict when a hypothesis no source settles is explored both ways, as in the
-/// catalogue: the same verdict both ways does not rest on it; a verdict that holds one
-/// way and fails the other is CONDITIONAL, it rests on a hypothesis no source settles.
+/// The verdict when hypotheses no source settles are explored every way, as in the
+/// catalogue: the same verdict every way does not rest on them; a verdict that holds one
+/// way and fails another is CONDITIONAL, it rests on a hypothesis no source settles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Overall {
     Holds,
     Fails,
     Conditional,
-    /// The state budget ran out first one way, and the other way does not decide.
+    /// The state budget ran out first one way, and the other ways do not decide.
     Inconclusive,
 }
 
-/// The verdict over both values of a hypothesis no source settles.
-pub fn overall(without: Verdict, with: Verdict) -> Overall {
-    match (without, with) {
-        (Verdict::Holds, Verdict::Holds) => Overall::Holds,
-        (Verdict::Fails, Verdict::Fails) => Overall::Fails,
-        (Verdict::Holds, Verdict::Fails) | (Verdict::Fails, Verdict::Holds) => Overall::Conditional,
-        _ => Overall::Inconclusive,
+/// The verdict over the values of hypotheses no source settles, one verdict per run.
+pub fn overall(each: &[Verdict]) -> Overall {
+    match each.first() {
+        None => Overall::Inconclusive,
+        Some(&v) if each.iter().all(|x| *x == v) => match v {
+            Verdict::Holds => Overall::Holds,
+            Verdict::Fails => Overall::Fails,
+            Verdict::Inconclusive => Overall::Inconclusive,
+        },
+        _ if each.contains(&Verdict::Inconclusive) => Overall::Inconclusive,
+        _ => Overall::Conditional,
     }
 }
 
-/// One verdict over both values of a hypothesis, with the verdict each way.
+/// One run's verdict: the hypotheses' values and the verdict under them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Way {
+    #[serde(flatten)]
+    pub values: Values,
+    pub verdict: Verdict,
+}
+
+/// One verdict over the values of the hypotheses, with the verdict each way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OverallCheck {
     pub design: String,
     pub prop: Prop,
     pub faults: Vec<Fault>,
     pub verdict: Overall,
-    pub without: Verdict,
-    pub with: Verdict,
+    pub each: Vec<Way>,
 }
 
-/// Pairs the checks run without the hypothesis with those run with it (same design,
-/// property and faults), in the order of the first.
-pub fn overall_checks(without: &[Check], with: &[Check]) -> Vec<OverallCheck> {
-    without
+/// Pairs the checks of each run (same design, property and faults), in the order of the
+/// first run.
+pub fn overall_checks(runs: &[(Values, &[Check])]) -> Vec<OverallCheck> {
+    let Some((_, first)) = runs.first() else {
+        return Vec::new();
+    };
+    first
         .iter()
         .filter_map(|a| {
-            let b = with
+            let each: Option<Vec<Way>> = runs
                 .iter()
-                .find(|b| b.design == a.design && b.prop == a.prop && b.faults == a.faults)?;
+                .map(|(v, checks)| {
+                    checks
+                        .iter()
+                        .find(|b| b.design == a.design && b.prop == a.prop && b.faults == a.faults)
+                        .map(|b| Way {
+                            values: *v,
+                            verdict: b.verdict,
+                        })
+                })
+                .collect();
+            let each = each?;
+            let verdicts: Vec<Verdict> = each.iter().map(|w| w.verdict).collect();
             Some(OverallCheck {
                 design: a.design.clone(),
                 prop: a.prop,
                 faults: a.faults.clone(),
-                verdict: overall(a.verdict, b.verdict),
-                without: a.verdict,
-                with: b.verdict,
+                verdict: overall(&verdicts),
+                each,
             })
         })
         .collect()
@@ -1311,21 +1467,30 @@ pub fn overall_name(o: Overall) -> &'static str {
     }
 }
 
-/// One line for a property checked both ways: its verdict, and why.
-pub fn render_overall_line(o: &OverallCheck, key: &str) -> String {
-    if o.without == o.with {
+/// Each way's verdict: `FAILS with neither, holds with heartbeat_before_close`.
+fn each_way(o: &OverallCheck) -> String {
+    o.each
+        .iter()
+        .map(|w| format!("{} with {}", verdict_name(w.verdict), w.values.label()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// One line for a property checked every way: its verdict, and why.
+pub fn render_overall_line(o: &OverallCheck, unsettled: &[&str]) -> String {
+    let keys = unsettled.join(" and ");
+    if o.each.iter().all(|w| w.verdict == o.each[0].verdict) {
         format!(
-            "{:?}: {}, the same both ways: it does not rest on {key}",
+            "{:?}: {}, the same every way: it does not rest on {keys}",
             o.prop,
             overall_name(o.verdict)
         )
     } else {
         format!(
-            "{:?}: {}: {} without {key}, {} with it; no source supports or contradicts it",
+            "{:?}: {}: {}; no source settles {keys}",
             o.prop,
             overall_name(o.verdict),
-            verdict_name(o.without),
-            verdict_name(o.with)
+            each_way(o)
         )
     }
 }
@@ -1359,6 +1524,8 @@ pub struct Check {
     pub faults: Vec<Fault>,
     pub manual: bool,
     pub heartbeat_before_close: bool,
+    /// Implied by `heartbeat_before_close`.
+    pub heartbeat_write_before_close: bool,
     pub connections: usize,
     pub verdict: Verdict,
     pub states: usize,
@@ -1413,6 +1580,7 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
         faults: cfg.faults.clone(),
         manual: cfg.manual,
         heartbeat_before_close: cfg.heartbeat_before_close,
+        heartbeat_write_before_close: cfg.values().heartbeat_write_before_close,
         connections: cfg.connections,
         verdict: Verdict::Holds,
         states: g.states.len(),
@@ -1488,6 +1656,7 @@ pub fn wrong_ends(d: &Design, cfg: &Config) -> Vec<WrongEnd> {
                 faults: cfg.faults.clone(),
                 manual: cfg.manual,
                 heartbeat_before_close: cfg.heartbeat_before_close,
+                heartbeat_write_before_close: cfg.values().heartbeat_write_before_close,
                 connections: cfg.connections,
                 verdict: Verdict::Fails,
                 states: g.states.len(),
@@ -1502,6 +1671,8 @@ pub fn wrong_ends(d: &Design, cfg: &Config) -> Vec<WrongEnd> {
 pub struct Matrix {
     pub connections: usize,
     pub heartbeat_before_close: bool,
+    /// Implied by `heartbeat_before_close`.
+    pub heartbeat_write_before_close: bool,
     /// `converge` for every design and fault set (the user does not set busy), then
     /// `manual` for every design (the user sets busy, no fault).
     pub checks: Vec<Check>,
@@ -1509,7 +1680,11 @@ pub struct Matrix {
     pub minimal: Vec<(Vec<Fault>, Vec<String>)>,
 }
 
-pub fn matrix(connections: usize, heartbeat_before_close: bool, max_states: usize) -> Matrix {
+pub fn matrix(connections: usize, values: Values, max_states: usize) -> Matrix {
+    let Values {
+        heartbeat_write_before_close,
+        heartbeat_before_close,
+    } = values.effective();
     let designs = Design::all();
     let mut checks = Vec::new();
     let mut minimal = Vec::new();
@@ -1519,6 +1694,7 @@ pub fn matrix(connections: usize, heartbeat_before_close: bool, max_states: usiz
             faults: faults.clone(),
             manual: false,
             heartbeat_before_close,
+            heartbeat_write_before_close,
             max_states,
         };
         let holding: Vec<Design> = designs
@@ -1543,6 +1719,7 @@ pub fn matrix(connections: usize, heartbeat_before_close: bool, max_states: usiz
         faults: Vec::new(),
         manual: true,
         heartbeat_before_close,
+        heartbeat_write_before_close,
         max_states,
     };
     for d in &designs {
@@ -1551,6 +1728,7 @@ pub fn matrix(connections: usize, heartbeat_before_close: bool, max_states: usiz
     Matrix {
         connections,
         heartbeat_before_close,
+        heartbeat_write_before_close,
         checks,
         minimal,
     }
@@ -1584,6 +1762,8 @@ pub fn render_check(c: &Check) -> String {
         if c.manual { ", the user sets busy" } else { "" },
         if c.heartbeat_before_close {
             ", heartbeat_before_close"
+        } else if c.heartbeat_write_before_close {
+            ", heartbeat_write_before_close"
         } else {
             ""
         },
@@ -1638,12 +1818,11 @@ pub fn export(c: &Check, sources: Option<&Sources>) -> Option<Export> {
         fault: s.kind.starts_with("fault."),
         sources: sources.map(|x| x.step(s.kind)).unwrap_or_default(),
     };
-    let key = HYPOTHESES[0].key.to_string();
-    let (assumed, withdrawn) = if c.heartbeat_before_close {
-        (vec![key], Vec::new())
-    } else {
-        (Vec::new(), vec![key])
-    };
+    let (assumed, withdrawn) = Values {
+        heartbeat_write_before_close: c.heartbeat_write_before_close,
+        heartbeat_before_close: c.heartbeat_before_close,
+    }
+    .split();
     Some(
         Export {
             sketch: "presence".into(),
@@ -1694,13 +1873,18 @@ pub fn render_basis(uses: &[HypothesisUse], sources: Option<&Sources>) -> String
     out
 }
 
-/// The matrix over both values of a hypothesis no source settles: each verdict is the
-/// same both ways, or CONDITIONAL.
-pub fn render_overall_matrix(without: &Matrix, with: &Matrix, key: &str) -> String {
-    let all = overall_checks(&without.checks, &with.checks);
+/// The matrix over the values of hypotheses no source settles: each verdict is the same
+/// every way, or CONDITIONAL.
+pub fn render_overall_matrix(ms: &[Matrix], unsettled: &[&str]) -> String {
+    let runs: Vec<(Values, &[Check])> = ms
+        .iter()
+        .map(|m| (matrix_values(m), m.checks.as_slice()))
+        .collect();
+    let all = overall_checks(&runs);
+    let keys = unsettled.join(" and ");
     let mut out = format!(
-        "Presence sketch, {} connections, {key} explored both ways (no source either way): a verdict that holds one way and fails the other is CONDITIONAL, it rests on {key}. converge: no busy status set; manual: the user sets busy, no fault.\n\n",
-        without.connections
+        "Presence sketch, {} connections, {keys} explored every way (no source either way): a verdict that holds one way and fails another is CONDITIONAL, it rests on {keys}. converge: no busy status set; manual: the user sets busy, no fault.\n\n",
+        ms.first().map_or(0, |m| m.connections)
     );
     table(&mut out, |code, prop, faults| {
         all.iter()
@@ -1721,6 +1905,13 @@ pub fn render_overall_matrix(without: &Matrix, with: &Matrix, key: &str) -> Stri
     out
 }
 
+fn matrix_values(m: &Matrix) -> Values {
+    Values {
+        heartbeat_write_before_close: m.heartbeat_write_before_close,
+        heartbeat_before_close: m.heartbeat_before_close,
+    }
+}
+
 /// The verdict table: a row per design, a column per fault set for converge, then manual.
 fn table(out: &mut String, cell: impl Fn(&str, Prop, &[Fault]) -> &'static str) {
     let sets = fault_sets();
@@ -1739,47 +1930,42 @@ fn table(out: &mut String, cell: impl Fn(&str, Prop, &[Fault]) -> &'static str) 
     }
 }
 
-/// The verdicts that differ between a matrix without the hypothesis and one with it.
-pub fn render_dependence(without: &Matrix, with: &Matrix, key: &str) -> String {
-    let mut out = format!("Verdicts that rest on {key} (CONDITIONAL):\n");
+/// The verdicts that differ between the runs, with the verdict each way.
+pub fn render_dependence(ms: &[Matrix], unsettled: &[&str]) -> String {
+    let runs: Vec<(Values, &[Check])> = ms
+        .iter()
+        .map(|m| (matrix_values(m), m.checks.as_slice()))
+        .collect();
+    let mut out = format!(
+        "Verdicts that rest on {} (CONDITIONAL or inconclusive):\n",
+        unsettled.join(" and ")
+    );
     let mut any = false;
-    for a in &without.checks {
-        let Some(b) = with
-            .checks
-            .iter()
-            .find(|b| b.design == a.design && b.prop == a.prop && b.faults == a.faults)
-        else {
-            continue;
-        };
-        if a.verdict != b.verdict {
+    for o in overall_checks(&runs) {
+        if o.each.iter().any(|w| w.verdict != o.each[0].verdict) {
             any = true;
-            let what = match a.prop {
-                Prop::Converge => format!("converge with faults {}", faults_name(&a.faults)),
+            let what = match o.prop {
+                Prop::Converge => format!("converge with faults {}", faults_name(&o.faults)),
                 Prop::Manual => "manual".to_string(),
             };
-            let _ = writeln!(
-                out,
-                "  {} {what}: {} without it, {} with it",
-                a.design,
-                verdict_name(a.verdict),
-                verdict_name(b.verdict)
-            );
+            let _ = writeln!(out, "  {} {what}: {}", o.design, each_way(&o));
         }
     }
     if !any {
-        out.push_str("  none: every verdict is the same both ways\n");
+        out.push_str("  none: every verdict is the same every way\n");
     }
     out
 }
 
 pub fn render_matrix(m: &Matrix) -> String {
     let mut out = format!(
-        "Presence sketch, {} connections, heartbeat_before_close {}. converge: no busy status set; manual: the user sets busy, no fault.\n\n",
+        "Presence sketch, {} connections, {}. converge: no busy status set; manual: the user sets busy, no fault.\n\n",
         m.connections,
-        if m.heartbeat_before_close {
-            "assumed"
-        } else {
-            "withdrawn"
+        {
+            let (assumed, withdrawn) = matrix_values(m).split();
+            let mut parts: Vec<String> = assumed.iter().map(|k| format!("{k} assumed")).collect();
+            parts.extend(withdrawn.iter().map(|k| format!("{k} withdrawn")));
+            parts.join(", ")
         }
     );
     table(&mut out, |code, prop, faults| {
