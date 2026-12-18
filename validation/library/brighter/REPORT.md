@@ -7,6 +7,8 @@ that existed before it saw this library. The question is what Keel finds alone, 
 express, and what only the bench finds. One property was added after the study, out of the
 freeze, and is marked as such (INV-14, below).
 
+The model was re-run with the vocabulary of 2026-12: see the last section.
+
 ## The library and the version
 
 - **Brighter 10.8.2**, tag `10.8.2`, commit `d79d5cd70fe830d061f382ad5c416056c055d304`
@@ -272,3 +274,169 @@ builds the bench against the NuGet packages of Brighter 10.8.2 and runs every te
 `./run.ps1 <test>` runs one. `./run.ps1 <test> <Brighter checkout>` builds it against Brighter
 built from that source instead (master needs `Microsoft.Extensions.Hosting` 10.0.16, the
 default there). The model is checked by `cargo test --test library_brighter`.
+
+## Re-run with the vocabulary of 2026-12
+
+Everything above is the study as it was done, with the vocabulary frozen. Since then Keel gained
+four pieces of vocabulary, each found at least in part on this library
+(`docs/superpowers/specs/2026-12-17-vocabulary-gaps-design.md`): a `dispatch` step, the split of
+`batch_items_isolated` into `batch_read_isolated` and `batch_process_isolated`, a relay that
+`skips_aged`, and `message_ids_unique`. The model is rewritten with them; the verdicts above are
+left as they were.
+
+### What changed in the model
+
+- **`brighter.design.json`:** `DB_COMMIT[effect+outbox]` then `DISPATCH(own outbox row)`.
+  `ClearOutboxAsync` is no longer part of the relay: it is the handler's dispatch
+  (`CommandProcessor.cs:1427-1450`, `OutboxProducerMediator.cs:449-502`: it reads its messages
+  by id, outside the sweeper's batch and lock, and a failed send is caught and logged,
+  `1584-1589`). The relay is the `TimedOutboxSweeper` alone.
+- **`brighter.problem.json`:**
+  - `batch_read_isolated` stays contradicted by the read loop (`RelationDatabaseOutbox.cs:1697-1712`),
+    the failed sweep that reads the same batch again (`OutboxProducerMediator.cs:787-791`), the
+    header-bag reader (`DictionaryStringObjectJsonConverter.cs:99-103`) and the bench tests
+    `unreadable-header` and `unreadable-row`. The producer lookup (`OutboxProducerMediator.cs:1321`)
+    is taken out of this list: it is part of an item's processing, not of the read.
+  - `batch_process_isolated` is contradicted, by that producer lookup
+    (`OutboxProducerMediator.cs:1321` at 10.8.2) and by
+    [#4823](https://github.com/BrighterCommand/Brighter/issues/4823). The send itself is isolated
+    (`1333-1340`, `1584-1589`; bench `poison-other-topic` and `poison-same-topic`), the lookup
+    before it is not. #4836 fixed it on master `6b9ae028`; that is named in the note, not cited
+    as a source, since the model is pinned to 10.8.2. This contradiction was read in the code
+    and reported upstream as #4823; it was not reproduced on the bench, which has no test of a
+    message without a producer.
+  - `message_ids_unique` is asserted **without a source**. `PostgreSqlQueries.cs:16` (`ON CONFLICT
+    ("messageid") DO NOTHING`) and the bench test `duplicate-id` stay under
+    `commit_errors_propagate`, their notes now saying that they show what a collision does, not
+    that one happens: the id is `request.Id` (`JsonMessageMapper.cs:49-53`), chosen by the
+    application (`Event.cs:68`).
+  - The `ClearOutboxAsync` citation of `single_instance(outbox_relay)` now says that the overlap
+    of the dispatch and the sweeper is a trace of the model (both send the row); several sweepers
+    are still not modeled.
+
+### What each piece changes
+
+**First sends are no longer stopped.** Before, the stopped batch held every message, since the
+sweeper was the only sender: LIV-01's counterexample was two commits, then the stop. Now the
+dispatch sends its own row whatever the batch does, and the stopped batch holds only what the
+dispatch did not send. The counterexample is now:
+
+1. `op1: DB_COMMIT commits [A, D, outbox row]`
+2. `CRASH: application process (volatile state lost)`, the process dies between its commit and
+   its `ClearOutbox`
+3. `BATCH: a record that fails at every pass enters the outbox relay's batch; …`
+
+which is the report's own account of the defect ("not those of a process that died between its
+commit and its `ClearOutbox`"). A failed dispatch (`DISPATCH fails: broker unavailable`) leads
+to the same stop, with the same number of steps; Keel shows the crash. The over-approximation
+that the spec names ("a stopped batch also stops first sends in the model") is gone: the
+explored graph has, from states where the batch is stopped, a dispatch confirmed by the broker
+(`a_stopped_batch_does_not_stop_first_sends`).
+
+**The read and the processing are told apart.** LIV-01 needs both, and the pinned code
+contradicts both. The read: LIV-01 is REJECTED on it, as before, with the same citations. The
+processing: each send goes through a pipeline that catches its failure, but the producer lookup
+runs before it, outside the pipeline (`OutboxProducerMediator.cs:1321`, #4823), so a message whose
+topic has no producer throws out of the send loop, and the messages after it in the batch wait at
+every sweep. #4836 fixed that on master after 10.8.2. So with the read's citations removed, LIV-01
+is still REJECTED, now on the lookup. The plan for this re-run said to assert
+`batch_process_isolated`, which was a mistake: the pinned code contradicts it, and a first
+version of this re-run asserted it before it was corrected. Property by property, asserted then
+contradicted: INV-01, INV-02, INV-05, INV-06, INV-07, INV-08, INV-13 VERIFIED, then VERIFIED;
+INV-03 UNKNOWN, then UNKNOWN (it does not need the hypothesis); INV-14 UNKNOWN, then UNKNOWN;
+LIV-02 and LIV-05 CONDITIONAL, then CONDITIONAL; LIV-01 REJECTED on the read with
+`batch_process_isolated` needed and sourced, then REJECTED on the read with
+`batch_process_isolated` needed and contradicted. The state counts are the same.
+
+**The id premise.** `message_ids_unique` is needed by INV-03 and LIV-01: without it, a second
+operation whose id collides commits its business write and writes no outbox row (`op2: DB_COMMIT
+commits [A, D]; its outbox row has op1's id: the insert does nothing, no row`). That is the bench's
+`duplicate-id`. It is named as a premise without a source on both properties. Their verdicts do
+not move: INV-03 stays UNKNOWN on `single_instance(outbox_relay)`, LIV-01 stays REJECTED on the
+read.
+
+**#4725 as an age-out.** PR #4725 is still open, not merged: what follows models what it would
+change, not what Brighter does. Its `MaxAge` is a filter in the sweeper's query
+(`ExpiredMessageFragment`, `PostgreSqlQueries.cs:41` at `908de745`, applied by
+`OutstandingMessagesAsync`, `RelationDatabaseOutbox.cs:1011-1025` there); `GetAsync`, which
+`ClearOutboxAsync` uses, does not apply it, so the dispatch still sends an aged row, as Keel's
+`Row::Aged` does. The earlier section had to model it as a deletion. It is now a relay that
+`skips_aged`, with the documented behavior `relay_skips_aged` excepted on LIV-01 (sources
+`Publication.cs:115-128` and `PostgreSqlQueries.cs:41` at `908de745`):
+
+- LIV-01 stays REJECTED on the stopped batch, and its counterexample's `until` names
+  `relay_skips_aged`: the age-out is what ends it in the real system.
+- INV-03 is UNKNOWN on several senders, not REJECTED, without an exception: an aged row stays in
+  the outbox, recoverable. The age-out loses nothing that INV-03 counts.
+- With an archiver that deletes (`NullOutboxArchiveProvider`, an `outbox_cleanup` that does not
+  wait for the send, `expiry_before_done` excepted on LIV-01 and INV-03 with
+  `OutboxArchiver.cs:430-470` at `908de745`), the cleanup removes an aged row from the outbox
+  (checked in the explored graph), LIV-01's `until` names both behaviors, INV-03 stays UNKNOWN,
+  and INV-06 is CONDITIONAL on `single_instance(outbox_cleanup)`, as in the earlier variant.
+  Excepted on LIV-01 alone, the deletion makes INV-03 REJECTED.
+
+The tests `a_max_age_would_bound_the_stopped_batch_as_a_documented_age_out` and
+`a_max_age_with_a_deleting_archiver_removes_the_aged_row` replace the one the earlier section
+names (`a_max_age_would_bound_the_stopped_batch_as_a_documented_loss`).
+
+### The new verdict
+
+`keel verify --problem brighter.problem.json --protocol-file brighter.design.json`: **REJECTED**,
+the same verdict per property.
+
+| Property | With the frozen vocabulary (above) | Same model, Keel of 2026-12 before the rewrite | Rewritten model |
+|---|---|---|---|
+| INV-01, INV-02, INV-07, INV-08, INV-13 | VERIFIED | VERIFIED | VERIFIED |
+| INV-05, INV-06 | VERIFIED | VERIFIED | VERIFIED |
+| INV-03 | UNKNOWN, contradicted premise | UNKNOWN, contradicted premise; `message_ids_unique` needed, no source | UNKNOWN, contradicted premise; `message_ids_unique` needed, no source |
+| LIV-01 | REJECTED on `batch_items_isolated` | REJECTED on `batch_read_isolated`; `batch_process_isolated` and `message_ids_unique` needed, no source | REJECTED on `batch_read_isolated`; `batch_process_isolated` needed, contradicted; `message_ids_unique` needed, no source |
+| LIV-02, LIV-05 | CONDITIONAL on `fair_progress` | same | same |
+| INV-14 | UNKNOWN, contradicted premise | same | same |
+
+The ablation, every hypothesis asserted, then one withdrawn at a time (the hypotheses that are
+`-` everywhere are left out: `commit_replay_is_noop`, `commit_outcome_known`,
+`consumer_redelivers_failures`, `single_instance(consumer)`):
+
+| | commit_errors_propagate | message_ids_unique | relay_marks_only_sent_rows | workers_keep_no_volatile_state | batch_read_isolated | batch_process_isolated | fair_progress | single_instance(outbox_relay) | broker_keeps_accepted |
+|---|---|---|---|---|---|---|---|---|---|
+| INV-03 | needed | needed | needed | unmodeled | - | - | - | unmodeled | - |
+| INV-05 | needed | - | - | - | - | - | - | - | - |
+| INV-06 | needed | - | - | unmodeled | - | - | - | - | - |
+| INV-14 | - | - | - | - | - | - | - | - | unmodeled |
+| LIV-01 | needed | needed | needed | unmodeled | **needed** | **needed** | unmodeled | unmodeled | - |
+| LIV-02 | needed | - | - | unmodeled | - | - | unmodeled | - | - |
+| LIV-05 | - | - | - | unmodeled | - | - | unmodeled | - | - |
+
+States, every hypothesis asserted / every hypothesis withdrawn (information) / ablation runs:
+
+| Model | Baseline | Worst case | Runs |
+|---|---|---|---|
+| With the frozen vocabulary (above) | 674 | 19,744 | 27 |
+| Same model, Keel of 2026-12 before the rewrite | 674 | 71,552 | 42 |
+| Rewritten model | 4,032 | 350,144 | 42 |
+| #4725 variant (`skips_aged`, `relay_skips_aged` on LIV-01) | 13,104 | 850,144, budget reached | 42 |
+| #4725 variant with the deleting archiver | 40,166 | 1,500,000, budget reached | 43 |
+
+The withdrawn runs that decide the verdict are all complete (the largest, without
+`commit_errors_propagate` and `batch_process_isolated`, is 64,230 states). The worst case of the two
+variants reaches its budget; it is shown for information and decides nothing.
+
+After the branch's final review, a collision records which operation's row took the id, and a
+dispatch whose row was dropped reads by id and sends that operation's message (as `GetAsync`
+does, `PostgreSqlQueries.cs:26`: no filter on the dispatched state). The verdicts and every
+premise above are unchanged; the runs without `message_ids_unique` grow (the worst case of the
+rewritten model is now 356,108 states), and no deciding run is larger than the one above.
+
+### Limits of the re-run
+
+- The dispatch is the handler's last step, before it answers, as the bench calls
+  `ClearOutboxAsync` right after its commit. An application that clears later, or not at all,
+  leaves more to the sweeper.
+- The `ClearOutbox` of an unreadable message fails the same way as the sweep (bench
+  `unreadable-header`); the model leaves that case to the read hypothesis, since the record that
+  fails is not one of the modeled operations.
+- For a message with no producer, `ClearOutboxAsync` re-throws to the caller
+  (`CommandProcessor.cs:1441-1444`), while Keel's dispatch answers success whatever its send does.
+- PR #4725 was read, not run, as before.
+
+`cargo test --release --test library_brighter` checks all of it.

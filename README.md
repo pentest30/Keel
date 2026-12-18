@@ -454,6 +454,12 @@ operation id with its effect, atomically (conditional on that capability). For a
 dual write, the closest repairs keep the direct publish and add a recovery path (outbox and
 relay, CDC, or staging) rather than removing it: the migration path teams actually take.
 
+A current design's `dispatch` step and its relay's `skips_aged` flag, which synthesis never
+proposes, are carried over: each candidate with an outbox commit is also checked with the
+dispatch right after that commit, and each with an outbox relay with the flag, beside the
+candidate without them. Keeping them costs nothing, so a repair whose defect lies elsewhere
+leaves them alone, and removing either is one scored change.
+
 Limits: the search is the synthesis space (request paths of up to `max_steps`, extended to
 the current design's length up to 4 steps); all changes weigh the same, so a change of
 authority counts as much as a flag; costs come from `keel simulate`, not from repair.
@@ -837,6 +843,15 @@ relay's results do not depend on the aggregate count.
   - `PUBLISH`
   - `STAGE`
   - `RELEASE`
+  - `DISPATCH`: the handler sends its own outbox row right after the commit, outside any
+    batch, and marks it sent on ACK (CAP's immediate publish, Brighter's `ClearOutbox`).
+    It needs an earlier `DB_COMMIT` with `outbox`. A failed dispatch leaves the row
+    pending for the relay and the handler still answers success; a crash during it leaves
+    the client without an answer, so a retry replays the commit; a stopped batch of the
+    relay does not stop it; the relay may send the row the dispatch is sending, and the
+    message goes out twice. Verified but never synthesized: it trades latency, it fixes
+    nothing. Repair keeps the current design's dispatch in its candidates (right after their
+    outbox commit) and may remove it as one change; it never adds one to a design without it.
 - **Background workers:**
   - `RELAY`
   - `PROJECT`
@@ -864,6 +879,15 @@ relay's results do not depend on the aggregate count.
   Each loses work only through a failure the model already has: a rollback for the
   commit and the consumer, a broker outage for the relays. With that failure turned off,
   it behaves like the primitive it weakens, and the report says so.
+- **A relay that skips aged rows** (`skips_aged`), also never synthesized: its read leaves
+  out rows older than an age (a `MaxAge`). Aging needs no failure: time is not modeled, so
+  a pending row may age out at any moment, and eventually does if it stays pending. The
+  aged row stays in the outbox (INV-03 holds) and the relay never sends it (LIV-01 fails;
+  a `dispatch` of the operation's own row reads it by id and still sends it); an
+  archiver that deletes it is `outbox_cleanup` with `require_sent: false`. A record that
+  stops or stalls the relay's batch ages out too, which ends the stop (once per run). The
+  loss is the documented behavior `relay_skips_aged`: excepted on a property, Keel checks
+  it without aging, and a stopped batch's counterexample names the age-out in `until`.
 
 Catalog entries carry a pattern name only as a label; the verifier never reads it.
 
@@ -973,9 +997,11 @@ takes the worst case, in one of two ways:
 | `append_dedup_unbounded` | yes | a late retry is appended again (as `failures.append_dedup_window`) |
 | `relay_marks_only_sent_rows` | yes | marking a row sent can mark another pending row, never sent |
 | `relay_loses_only_in_outage` | yes | a relay that gives up or skips confirmation loses rows without an outage |
+| `message_ids_unique` | yes | with two operations or more, an outbox row may get the id of another operation's row still in the outbox: the commit keeps its decision and effect and writes no row, so its event is never published (INV-03, LIV-01) while the other operation's is (LIV-04), and a `dispatch` that reads its row by id gets the other operation's row and sends its message, again if it was sent (INV-04); a copy may get the id of another operation's dedup record: it is acknowledged as a duplicate without its effect (LIV-03) |
 | `consumer_dedup_kept` | yes | dedup records can expire (as `failures.dedup_expiry`) |
 | `consumer_redelivers_failures` | yes | a consumer can acknowledge a failed delivery (as `acks_failures`) |
-| `batch_items_isolated` | yes | in a component the design declares `batched`, one record that fails at every pass stops the pass: no record of the batch advances |
+| `batch_read_isolated` | yes | in a component the design declares `batched`, one record that cannot be read, at every pass, stops the pass: no record of the batch advances |
+| `batch_process_isolated` | yes | in a component the design declares `batched`, one record whose processing (its send, its apply) fails every time holds the records the pass reaches after it; the read order is not modeled, so any pending record, or one committed later, may sort after it; those before it still advance |
 | `serializable_check`, `stable_operation_ids`, `broker_keeps_accepted`, `release_exactly_once`, `workers_keep_no_volatile_state`, `projector_checkpoint_atomic`, `resolver_reads_consistently`, `expiry_reads_current_state`, `fifo_per_key_consumer`, `fair_progress`, `single_instance(<component>)` | no | the properties each affects are UNKNOWN |
 
 `single_instance(<component>)` is one hypothesis per component: `handler` (a retry
@@ -987,7 +1013,17 @@ the hypothesis is established. Components are named by kind: a design has one of
 
 `batched` lists the components whose pass reads a batch of records and processes it in
 one go (a retry job that fetches its waiting rows, a consumer that takes a batch of
-messages). `batch_items_isolated` applies only to them.
+messages). `batch_read_isolated` and `batch_process_isolated` apply only to them: the
+first says the read of the batch survives a record it cannot read, the second that one
+item whose processing fails does not stop the items after it. They replace
+`batch_items_isolated`, which named the whole pass; a problem that still uses that name
+is refused with a message naming the two.
+
+`message_ids_unique` is new too. An existing problem file that lists `assumes` explicitly
+does not name it, so it now gets the collision traces and loses the per-aggregate grouping
+of the exploration unless it adds the hypothesis: a VERIFIED model with two operations or
+more and an outbox commit can become CONDITIONAL on it, which is the correct reading until
+a source says how ids are kept distinct.
 
 `keel_schema` part `problem` gives each hypothesis's statement and the properties it
 affects. The reference scenarios assert every hypothesis, which keeps their verdicts;
@@ -1061,13 +1097,14 @@ behavior, as if the code did not have it; the behavior stays for every other pro
 | `relay_unconfirmed` | an outbox relay with `unconfirmed` counts a dropped message as sent |
 | `expiry_before_done` | an expiry worker without its condition deletes a record not yet sent, projected or published |
 | `consumer_acks_failures` | the consumer acknowledges a delivery whose handler failed |
+| `relay_skips_aged` | an outbox relay with `skips_aged` leaves a row older than an age out of its read, and never sends it |
 
 The verdict lists the exceptions applied to each property (`exceptions`, and
 `exception.<behavior>` in `depends_on`); one without a source is a premise without a
 source, so the property is at best `CONDITIONAL`. An exception for a behavior the design
 does not have is not applied.
 
-Only a behavior that loses work can be excepted: the four above. Validation refuses any
+Only a behavior that loses work can be excepted: the five above. Validation refuses any
 other name, a hypothesis, a component, a retry or a redelivery: setting aside a recovery
 mechanism would hide the traces it leaves undone, which is changing the system, not
 accepting a documented loss.

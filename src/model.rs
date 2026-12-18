@@ -15,8 +15,10 @@
 //! it the model takes the worst case: a replayed commit commits again, a commit or a send
 //! can succeed while the handler sees a failure, a relay can mark a row it did not send,
 //! a weaker relay can lose a row without an outage, a consumer can drop a failed
-//! delivery, dedup records and append windows can lapse, and a record that fails at every
-//! pass can stop the whole pass of a batched component.
+//! delivery, dedup records and append windows can lapse, a record that fails at every
+//! read can stop the whole pass of a batched component, one that fails at every
+//! processing can hold the records the pass reaches after it, and a message can get the id
+//! of another operation's outbox row or dedup record.
 
 use crate::exceptions::Behavior;
 use crate::hypotheses::{Component, Hypothesis as H};
@@ -42,6 +44,18 @@ pub enum Row {
     /// A relay that gives up marked the row failed: the row still holds the event, but
     /// nothing sends it again.
     Failed,
+    /// The row aged out of the read of a relay that skips aged rows (`skips_aged`): the
+    /// row still holds the event and the relay never reads it again, but the handler's own
+    /// DISPATCH, which reads its row by id, still sends it.
+    Aged,
+}
+
+impl Row {
+    /// A row the handler's DISPATCH sends: a pending one, or one only the relay's read
+    /// leaves out because it aged.
+    pub fn dispatchable(self) -> bool {
+        matches!(self, Row::Pending | Row::Aged)
+    }
 }
 
 /// Durable facts for one operation identity e. A, D and P are historical (never revoked).
@@ -100,6 +114,14 @@ pub struct Durable {
     /// Cleaning resolver's progress on the staged event: 0 = to check, 1 = published,
     /// 2 = marker deleted, acknowledgement pending.
     pub stage_phase: u8,
+    /// Batched components whose pass reaches this operation's record after a record that
+    /// fails at every processing (one bit per `Component::ALL` index): it does not advance
+    /// there.
+    pub behind: u16,
+    /// Without `message_ids_unique`: the operation whose outbox row has this operation's id,
+    /// plus one (0: none). This operation's commit wrote no row because that row was there,
+    /// so a read of its row by id gets the other operation's row.
+    pub collided: u8,
 }
 
 impl Durable {
@@ -118,10 +140,11 @@ impl Durable {
     pub fn p(&self) -> bool {
         self.published > 0
     }
-    /// R(e): durable information sufficient to publish the event later. A failed outbox
-    /// row still holds it, even though no worker sends it again (LIV-01 reports that).
+    /// R(e): durable information sufficient to publish the event later. A failed or aged
+    /// outbox row still holds it, even though no worker sends it again (LIV-01 reports
+    /// that).
     pub fn recoverable_publication(&self) -> bool {
-        matches!(self.outbox, Row::Pending | Row::Failed)
+        matches!(self.outbox, Row::Pending | Row::Failed | Row::Aged)
             || self.staged
             || self.history
             || self.log
@@ -161,6 +184,16 @@ pub struct State {
     /// pass (one bit per `Component::ALL` index). Durable: the record stays, and a
     /// restarted component reads the same batch.
     pub blocked: u16,
+    /// Batched components whose batch holds a record that fails at every processing (one
+    /// bit per `Component::ALL` index). The records the pass reaches after it are
+    /// `Durable::behind`; the others still advance.
+    pub stalled: u16,
+    /// Components whose read-failing record (the one in `blocked`) aged out of a relay's
+    /// read (`skips_aged`): the stop ended, and no other record stops the pass in this run.
+    pub block_aged: u16,
+    /// Components whose processing-failing record (the one in `stalled`) aged out of a
+    /// relay's read: the stall ended, and no other record stalls the pass in this run.
+    pub stall_aged: u16,
 }
 
 fn bit(c: Component) -> u16 {
@@ -175,6 +208,9 @@ impl State {
             volatile: vec![Volatile::default(); n],
             crashes: 0,
             blocked: 0,
+            stalled: 0,
+            block_aged: 0,
+            stall_aged: 0,
         }
     }
 
@@ -195,8 +231,8 @@ impl State {
     }
 
     /// An operation of the same aggregate, authorized before `e`, is not yet visible.
-    /// Ordered workers wait on it (head-of-line), unless a relay gave up on its row and
-    /// moved on.
+    /// Ordered workers wait on it (head-of-line), unless a relay gave up on its row, or
+    /// its row aged out of the relay's read, and the relay moved on.
     pub fn earlier_unpublished(&self, p: &Problem, e: usize) -> bool {
         let se = self.durable[e].seq;
         se > 0
@@ -206,7 +242,7 @@ impl State {
                     && d.seq > 0
                     && d.seq < se
                     && !d.p()
-                    && d.outbox != Row::Failed
+                    && !matches!(d.outbox, Row::Failed | Row::Aged)
             })
     }
 
@@ -234,6 +270,26 @@ impl State {
         self.blocked & bit(c) != 0
     }
 
+    /// Whether a record that fails at every processing has entered the batch of `c`.
+    pub fn is_stalled(&self, c: Component) -> bool {
+        self.stalled & bit(c) != 0
+    }
+
+    /// Whether the record that stopped the pass of `c` aged out of its read.
+    pub fn block_aged_out(&self, c: Component) -> bool {
+        self.block_aged & bit(c) != 0
+    }
+
+    /// Whether the record that stalled the batch of `c` aged out of its read.
+    pub fn stall_aged_out(&self, c: Component) -> bool {
+        self.stall_aged & bit(c) != 0
+    }
+
+    /// Whether the pass of `c` reaches operation `e`'s record after the failing one.
+    pub fn is_behind(&self, c: Component, e: usize) -> bool {
+        self.durable[e].behind & bit(c) != 0
+    }
+
     pub fn describe(&self) -> String {
         let mut parts = Vec::new();
         for (e, (d, v)) in self.durable.iter().zip(&self.volatile).enumerate() {
@@ -255,6 +311,7 @@ impl State {
                 Row::Pending => f.push("outbox:pending".into()),
                 Row::Sent => f.push("outbox:sent".into()),
                 Row::Failed => f.push("outbox:failed".into()),
+                Row::Aged => f.push("outbox:aged".into()),
             }
             if d.staged {
                 f.push("staged".into());
@@ -308,6 +365,9 @@ impl State {
                 2 => f.push("resolver:ack-pending".into()),
                 _ => {}
             }
+            for c in Component::ALL.into_iter().filter(|&c| self.is_behind(c, e)) {
+                f.push(format!("{}:BEHIND", c.key()));
+            }
             if f.is_empty() {
                 f.push("-".into());
             }
@@ -326,6 +386,21 @@ impl State {
         }
         for c in Component::ALL.into_iter().filter(|&c| self.is_blocked(c)) {
             s.push_str(&format!("  {}:BATCH-STOPPED", c.key()));
+        }
+        for c in Component::ALL.into_iter().filter(|&c| self.is_stalled(c)) {
+            s.push_str(&format!("  {}:BATCH-ITEM-FAILING", c.key()));
+        }
+        for c in Component::ALL
+            .into_iter()
+            .filter(|&c| self.block_aged_out(c))
+        {
+            s.push_str(&format!("  {}:BATCH-STOP-AGED-OUT", c.key()));
+        }
+        for c in Component::ALL
+            .into_iter()
+            .filter(|&c| self.stall_aged_out(c))
+        {
+            s.push_str(&format!("  {}:BATCH-ITEM-AGED-OUT", c.key()));
         }
         s
     }
@@ -485,20 +560,65 @@ pub fn successors_of(
                 };
             }
         }
+        // A handler at its DISPATCH may have sent its row when the process crashes, before
+        // marking it: the message is out, the row stays as it was (pending, or aged), and
+        // the client has no answer. The crash is the same application crash as above.
+        for e in (0..s.durable.len()).filter(|&e| on(e)) {
+            let v = s.volatile[e];
+            if v.status != HandlerStatus::Running || proto.steps[v.pc as usize] != Step::Dispatch {
+                continue;
+            }
+            let row = s.durable[e].outbox;
+            if row.dispatchable() {
+                let mut sent = t.clone();
+                sent.durable[e].publish();
+                out.push(Transition {
+                    label: format!(
+                        "CRASH after {}'s DISPATCH sent its own outbox row, before marking (row stays {})",
+                        op_name(e),
+                        stays(row)
+                    ),
+                    fair: false,
+                    next: sent,
+                });
+            } else if let Some(f) = s.durable[e]
+                .collided
+                .checked_sub(1)
+                .map(usize::from)
+                .filter(|_| row == Row::Absent)
+            {
+                // Its row was dropped by a collision: the read by id got the other
+                // operation's row, and that message is out (again, if it was sent).
+                let other = s.durable[f].outbox;
+                if other.dispatchable() || other == Row::Sent {
+                    let mut sent = t.clone();
+                    sent.durable[f].publish();
+                    out.push(Transition {
+                        label: format!(
+                            "CRASH after {}'s DISPATCH sent {}'s row (same id), before marking (that row stays {})",
+                            op_name(e),
+                            op_name(f),
+                            if other == Row::Sent { "sent" } else { stays(other) }
+                        ),
+                        fair: false,
+                        next: sent,
+                    });
+                }
+            }
+        }
         out.push(Transition {
             label: "CRASH: application process (volatile state lost)".into(),
             fair: false,
             next: t,
         });
     }
-    // Without `batch_items_isolated`, a record that fails at every pass (one the code
-    // cannot read, one the broker refuses for good) can enter the batch of a batched
-    // component. It is not one of the operations: the model does not follow it, only what
-    // it does to the others. The pass stops at it each time, so no record of the batch
-    // advances again.
-    if !p.assumes(H::BatchItemsIsolated) {
+    // Without `batch_read_isolated`, a record that fails at every pass (one the code
+    // cannot read) can enter the batch of a batched component. It is not one of the
+    // operations: the model does not follow it, only what it does to the others. The pass
+    // stops at it each time, so no record of the batch advances again.
+    if !p.assumes(H::BatchReadIsolated) {
         for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
-            if s.is_blocked(c) {
+            if s.is_blocked(c) || s.block_aged_out(c) {
                 continue;
             }
             let mut t = s.clone();
@@ -513,17 +633,71 @@ pub fn successors_of(
             });
         }
     }
+    // Without `batch_process_isolated`, a record that fails at every processing (one the
+    // broker refuses for good, one whose apply always throws) can enter the batch. The
+    // records the pass reaches after it do not advance; those before it still do. The read
+    // order is not modeled, so any operation with work pending for the component may sort
+    // after it, including one committed after the failing record entered.
+    if !p.assumes(H::BatchProcessIsolated) {
+        for &c in proto.batched.iter().filter(|&&c| c.in_design(proto)) {
+            if s.stall_aged_out(c) {
+                continue;
+            }
+            if !s.is_stalled(c) {
+                let mut t = s.clone();
+                t.stalled |= bit(c);
+                out.push(Transition {
+                    label: format!(
+                        "BATCH: a record that fails at every processing enters the {}'s batch; the records the pass reaches after it do not advance",
+                        c.label()
+                    ),
+                    fair: false,
+                    next: t,
+                });
+                continue;
+            }
+            for e in (0..s.durable.len()).filter(|&e| on(e) && !s.is_behind(c, e)) {
+                if !pending(p, proto, s, c, e) {
+                    continue;
+                }
+                let mut t = s.clone();
+                t.durable[e].behind |= bit(c);
+                out.push(Transition {
+                    label: format!(
+                        "{}: its record sorts after the failing record in the {}'s batch",
+                        op_name(e),
+                        c.label()
+                    ),
+                    fair: false,
+                    next: t,
+                });
+            }
+        }
+    }
+    if proto.has_worker(|w| {
+        matches!(
+            w,
+            Worker::OutboxRelay {
+                skips_aged: true,
+                ..
+            }
+        )
+    }) && !p.excepts(Behavior::RelaySkipsAged)
+    {
+        aging(s, &on, &mut out);
+    }
     for w in &proto.workers {
-        if s.is_blocked(Component::of(w)) {
+        let c = Component::of(w);
+        if s.is_blocked(c) {
             continue;
         }
-        for e in (0..s.durable.len()).filter(|&e| on(e)) {
+        for e in (0..s.durable.len()).filter(|&e| on(e) && !s.is_behind(c, e)) {
             worker(p, *w, s, e, &mut out);
         }
     }
     let consumer_stopped = s.is_blocked(Component::Consumer);
     for e in (0..s.durable.len()).filter(|&e| on(e)) {
-        if !consumer_stopped {
+        if !consumer_stopped && !s.is_behind(Component::Consumer, e) {
             consumer(p, proto, s, e, &mut out);
         }
         let d = s.durable[e];
@@ -558,6 +732,83 @@ pub fn successors_of(
         mark_stale_deliveries(p, proto.dedup, s, &mut t.next);
     }
     out
+}
+
+/// How a row a DISPATCH did not mark is left, in labels.
+fn stays(row: Row) -> &'static str {
+    if row == Row::Aged { "aged" } else { "pending" }
+}
+
+/// A relay with `skips_aged` leaves out of its read the rows older than an age. Keel does
+/// not model time, so any pending row may reach its age at any moment (a relay slower than
+/// the age, an age at or below the relay's minimum message age), including while the relay
+/// is stopped, stalled or held at head-of-line. Aging is fair: a row that stays pending
+/// eventually ages. An aged row stays in the outbox, marked so the relay never reads it
+/// again (`Row::Aged`); the handler's DISPATCH, which reads its row by id, still sends it.
+///
+/// The record that stopped or stalled the relay's batch ages too, and then the stop or the
+/// stall ends. That record is not one of the operations, so the model records only that it
+/// aged out, and no other record stops (or stalls) the relay's pass in the same run: one
+/// failing record of each kind per component per run. Without that bound, a record could
+/// stop the pass again after each age-out, a cycle in which nothing is ever published and
+/// the age-out never really ends the stop.
+fn aging(s: &State, on: &impl Fn(usize) -> bool, out: &mut Vec<Transition>) {
+    for e in (0..s.durable.len()).filter(|&e| on(e) && s.durable[e].outbox == Row::Pending) {
+        let mut t = s.clone();
+        t.durable[e].outbox = Row::Aged;
+        out.push(Transition {
+            label: format!(
+                "{}: its outbox row ages out: the relay leaves it out of its read (row kept, the relay never sends it)",
+                op_name(e)
+            ),
+            fair: true,
+            next: t,
+        });
+    }
+    let c = Component::OutboxRelay;
+    if s.is_blocked(c) {
+        let mut t = s.clone();
+        t.blocked &= !bit(c);
+        t.block_aged |= bit(c);
+        out.push(Transition {
+            label: format!(
+                "BATCH: the failing record in the {}'s batch ages out; the pass reads past it",
+                c.label()
+            ),
+            fair: true,
+            next: t,
+        });
+    }
+    if s.is_stalled(c) {
+        let mut t = s.clone();
+        t.stalled &= !bit(c);
+        t.stall_aged |= bit(c);
+        for d in &mut t.durable {
+            d.behind &= !bit(c);
+        }
+        out.push(Transition {
+            label: format!(
+                "BATCH: the failing record in the {}'s batch ages out; the pass goes on past it",
+                c.label()
+            ),
+            fair: true,
+            next: t,
+        });
+    }
+}
+
+/// Whether component `c` has work to do on operation `e`'s record: one of its steps is
+/// enabled for it.
+fn pending(p: &Problem, proto: &Protocol, s: &State, c: Component, e: usize) -> bool {
+    let mut steps = Vec::new();
+    if c == Component::Consumer {
+        consumer(p, proto, s, e, &mut steps);
+    } else {
+        for w in proto.workers.iter().filter(|w| Component::of(w) == c) {
+            worker(p, *w, s, e, &mut steps);
+        }
+    }
+    !steps.is_empty()
 }
 
 /// Per-aggregate convergence (LIV-04). A consumer reads one aggregate's log in order, so
@@ -700,7 +951,10 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 } else {
                     let writes: [Write; 3] = [
                         (effect, "D", |d| d.db_effect = true),
-                        (outbox, "outbox row", |d| d.outbox = Row::Pending),
+                        (outbox, "outbox row", |d| {
+                            d.outbox = Row::Pending;
+                            d.collided = 0;
+                        }),
                         (history, "change history", |d| d.history = true),
                     ];
                     let writes: Vec<_> = writes.iter().filter(|w| w.0).collect();
@@ -729,6 +983,32 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     let all: usize = (1 << writes.len()) - 1;
                     let (t, done, _) = commit(all);
                     emit(format!("{replay}DB_COMMIT commits [{done}]"), true, t);
+                    // Without `message_ids_unique`, the outbox row may get the id of
+                    // another operation's row still in the outbox: the insert does nothing
+                    // (an ignored conflict, a duplicate the store drops in silence), and the
+                    // transaction commits the rest.
+                    let row = writes.iter().position(|w| w.1 == "outbox row");
+                    if let Some(i) = row.filter(|_| !p.assumes(H::MessageIdsUnique)) {
+                        for f in (0..s.durable.len()).filter(|&f| f != e) {
+                            if s.durable[f].outbox == Row::Absent {
+                                continue;
+                            }
+                            let (mut t, done, _) = commit(all & !(1 << i));
+                            // A replay keeps the row an earlier commit wrote: a read by id
+                            // then gets that one.
+                            if t.durable[e].outbox == Row::Absent {
+                                t.durable[e].collided = f as u8 + 1;
+                            }
+                            emit(
+                                format!(
+                                    "{replay}DB_COMMIT commits [{done}]; its outbox row has {}'s id: the insert does nothing, no row",
+                                    op_name(f)
+                                ),
+                                false,
+                                t,
+                            );
+                        }
+                    }
                     if !p.assumes(H::CommitOutcomeKnown) {
                         let (mut t, done, _) = commit(all);
                         finish(&mut t, e, HandlerStatus::Failed);
@@ -947,6 +1227,118 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 }
             }
         }
+        // The handler sends its own row by id, outside any batch: a stopped or stalled
+        // batch of the relay does not hold it. Whatever happens to the send, the handler
+        // goes on and answers success. A crash before the send is the ordinary crash
+        // transition; a crash after it, before the mark, is in `successors_of`.
+        Step::Dispatch => {
+            let relay = proto.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
+            // An aged row is sent as a pending one: only the relay's read leaves it out.
+            if d.outbox.dispatchable() {
+                let left = stays(d.outbox);
+                let mut t = s.clone();
+                t.durable[e].publish();
+                t.durable[e].outbox = Row::Sent;
+                advance(&mut t, e, len);
+                emit(
+                    "DISPATCH own outbox row -> broker, ACK received [P]".into(),
+                    true,
+                    t,
+                );
+                if broker_down {
+                    let mut t = s.clone();
+                    advance(&mut t, e, len);
+                    emit(
+                        format!("DISPATCH fails: broker unavailable (row stays {left})"),
+                        false,
+                        t,
+                    );
+                }
+                if p.failures.lost_acks {
+                    let mut t = s.clone();
+                    t.durable[e].publish();
+                    advance(&mut t, e, len);
+                    emit(
+                        format!("DISPATCH own outbox row -> broker, ACK lost (row stays {left})"),
+                        false,
+                        t,
+                    );
+                }
+            } else {
+                let mut t = s.clone();
+                advance(&mut t, e, len);
+                emit(
+                    "DISPATCH skipped: own outbox row not pending".into(),
+                    true,
+                    t.clone(),
+                );
+                // The relay picked the row while the dispatch was sending it: the dispatch
+                // read it pending, the relay sent it and marked it, and the dispatch sends
+                // it again.
+                if relay && d.outbox == Row::Sent {
+                    t.durable[e].publish();
+                    emit(
+                        "DISPATCH own outbox row -> broker, read pending before the relay marked it sent: sent again [P]"
+                            .into(),
+                        false,
+                        t,
+                    );
+                }
+                // Without `message_ids_unique`, the commit wrote no row because another
+                // operation's row has this operation's id. The dispatch reads its row by id
+                // and gets that one, whatever its state (Brighter's `GetAsync` does not
+                // filter on it), and sends that operation's message: again, if it was sent.
+                // A broker outage leaves the state as the skip above does.
+                if let Some(f) = d
+                    .collided
+                    .checked_sub(1)
+                    .map(usize::from)
+                    .filter(|_| d.outbox == Row::Absent)
+                {
+                    let row = s.durable[f].outbox;
+                    let other = op_name(f);
+                    let gets =
+                        format!("DISPATCH reads its row by id and gets {other}'s row (same id)");
+                    if row.dispatchable() {
+                        let mut t = s.clone();
+                        t.durable[f].publish();
+                        t.durable[f].outbox = Row::Sent;
+                        advance(&mut t, e, len);
+                        emit(
+                            format!(
+                                "{gets}: {other}'s message -> broker, ACK received, that row marked sent [P of {other}]"
+                            ),
+                            false,
+                            t,
+                        );
+                        if p.failures.lost_acks {
+                            let mut t = s.clone();
+                            t.durable[f].publish();
+                            advance(&mut t, e, len);
+                            emit(
+                                format!(
+                                    "{gets}: {other}'s message -> broker, ACK lost (that row stays {}) [P of {other}]",
+                                    stays(row)
+                                ),
+                                false,
+                                t,
+                            );
+                        }
+                    } else if row == Row::Sent {
+                        let mut t = s.clone();
+                        t.durable[f].publish();
+                        advance(&mut t, e, len);
+                        emit(
+                            format!(
+                                "{gets}, already sent: {other}'s message -> broker again [P of {other}]"
+                            ),
+                            false,
+                            t,
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1051,7 +1443,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
         }
         Worker::OutboxCleanup { require_sent } => {
             if d.outbox == Row::Sent
-                || (matches!(d.outbox, Row::Pending | Row::Failed)
+                || (matches!(d.outbox, Row::Pending | Row::Failed | Row::Aged)
                     && !require_sent
                     && !p.excepts(Behavior::ExpiryBeforeDone))
             {
@@ -1345,6 +1737,20 @@ fn consumer(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tr
                         false,
                         &|d| d.consumed = inc(d.consumed),
                     );
+                }
+                // Without `message_ids_unique`, the copy may carry the id of another
+                // operation's message, already recorded: it is taken for a duplicate.
+                if !p.assumes(H::MessageIdsUnique) {
+                    for f in (0..s.durable.len()).filter(|&f| f != e && s.durable[f].dedup) {
+                        emit(
+                            &format!(
+                                "CONSUME: its id is {}'s, already recorded: taken for a duplicate, ACK (no effect)",
+                                op_name(f)
+                            ),
+                            false,
+                            &|d| d.consumed = inc(d.consumed),
+                        );
+                    }
                 }
                 out.extend(unrecorded(
                     p,

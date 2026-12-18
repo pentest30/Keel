@@ -404,6 +404,7 @@ fn positional_relays_must_be_ordered() {
         positional: true,
         unconfirmed: false,
         gives_up: false,
+        skips_aged: false,
     };
     assert!(p.validate().is_err());
 }

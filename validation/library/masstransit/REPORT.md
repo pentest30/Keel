@@ -4,6 +4,8 @@ The second library run through the same circuit as CAP (`../cap/REPORT.md`): mod
 code, a source for every asserted hypothesis, a fault test for every premise without a source
 or contradicted, then a classification of each premise.
 
+The model was re-run with the vocabulary of 2026-12: see the last section.
+
 ## The library and the version
 
 - **MassTransit v8.5.13**, tag `v8.5.13`, commit `42e28676e3037acdf496b36b35b959bfe6318802`,
@@ -35,6 +37,26 @@ Keel's design (`masstransit.design.json`): `DB_COMMIT[effect+outbox]` and one
 `outbox_relay`, confirmed, not giving up, not ordered (`Created` is set before the commit, and
 instances skip each other's rows), declared `batched`. No cleanup worker, no consumer (publish
 path only).
+
+**`message_ids_unique` (added 2026-12, with the hypothesis).** Keel's worst case without it
+is a commit whose outbox row has another message's id, so the insert does nothing and no row is
+written. Here the hypothesis is asserted with a source, because the rows the relay reads are not
+keyed by an id the application chooses:
+
+- **`OutboxState`.** Keyed by `OutboxId` (`EntityFrameworkOutboxConfigurationExtensions.cs:288-289`).
+  The library sets it with `NewId.NextGuid()` in a private field and adds the row as an insert
+  (`EntityFrameworkScopedBusContext.cs:45`, `64-77`).
+- **`OutboxMessage`.** Keyed by `SequenceNumber`
+  (`EntityFrameworkOutboxConfigurationExtensions.cs:324-325`), which no code of the integration
+  sets, so the database assigns it (`EntityFrameworkOutboxExtensions.cs:24-61`).
+- **`MessageId`.** Defaults to `NewId.Next()` (`MessageSendContext.cs:33-35`), but the
+  application can set it. It is a plain column with no unique index
+  (`EntityFrameworkOutboxConfigurationExtensions.cs:327`; both unique indexes, `349-354` and
+  `367-371`, include `SequenceNumber`), so a repeated `MessageId` is still written.
+
+The consumer side of the hypothesis (the inbox's alternate key on `MessageId, ConsumerId`,
+`EntityFrameworkOutboxConfigurationExtensions.cs:245-249`) is outside this model, which has no
+consumer.
 
 Unlike CAP, Keel's relay matches the code here without over-approximation: there is no
 separate first send, every message goes through the delivery loop, so a stopped loop stops
@@ -186,3 +208,156 @@ cd validation/library/masstransit/bench
 ```
 
 It starts `keel-mt-pg` (port 55433) and `keel-mt-rmq` (port 55673), which stay up afterwards.
+
+## Re-run with the vocabulary of 2026-12
+
+Everything above is the study as it was done. Since then Keel gained four pieces of vocabulary
+(`docs/superpowers/specs/2026-12-17-vocabulary-gaps-design.md`): a `dispatch` step, the split of
+`batch_items_isolated` into `batch_read_isolated` and `batch_process_isolated`, a relay that
+`skips_aged`, and `message_ids_unique`. The model is rewritten with them; the verdicts above are
+left as they were.
+
+**The premise lists of the verdict table above predate `message_ids_unique`.** INV-03 and LIV-01
+now rest on it too, with a source: see the dated paragraph "`message_ids_unique` (added 2026-12,
+with the hypothesis)" in "The path, as the code has it". That paragraph is part of this re-run.
+
+### What changed in the model
+
+- **`masstransit.design.json`:** still `DB_COMMIT[effect+outbox]` and one `outbox_relay`; **no
+  `dispatch`**. After the commit, the scope only wakes the delivery service
+  (`EntityFrameworkScopedBusContext.cs:51-57`, `66-68`): `BusOutboxNotification.Delivered`
+  cancels the `QueryDelay` wait of `WaitForDelivery` (`BusOutboxNotification.cs:44-48`, `20-42`).
+  Nothing is sent on the caller's thread. That citation is added to `design.steps[0]`.
+- **`masstransit.problem.json`:**
+  - `batch_process_isolated` stays contradicted, with the same citations: the oldest-outbox
+    lock (`PostgresLockStatementFormatter.cs:29`), the send fault's `break`
+    (`BusOutboxDeliveryService.cs:296-302`) and the bench tests `oversized-message` and
+    `full-queue`. The block reproduced above is a failure of the processing: the send fails, and
+    the messages of the same outbox sent before it are removed and committed (`304`, `312-318`,
+    `337-338`), as Keel's worst case for the processing has it ("those before it still do").
+  - `batch_read_isolated` is **contradicted, by reading the delivery loop**. The messages of the
+    locked outbox are read (`BusOutboxDeliveryService.cs:230-232`), then each one's `Headers` and
+    `Properties` are deserialized (`244`) before the per-message `try` (`253-302`). A message that
+    cannot be deserialized throws out of the delivery: the lock transaction is rolled back and the
+    exception rethrown (`161-165`), so the removals of the messages already sent from that
+    outbox are undone and no record of the pass advances. The loop retries the pass for every
+    exception, up to 1000 times, 3 s to 30 s apart (`Retry.cs:133-137`;
+    `BusOutboxDeliveryService.cs:61`, `79`), then logs it and starts again (`94-97`), and every
+    new pass locks the same oldest outbox (`PostgresLockStatementFormatter.cs:29`). The record:
+    `Headers` and `Properties` are parsed as JSON (`OutboxMessage.cs:75-95`,
+    `SerializerContextExtensions.cs:90-106`, `SystemTextJsonMessageSerializer.cs:127-128`), so text
+    that is not JSON throws at every pass. MassTransit writes both with its own serializer, from a
+    case-insensitive dictionary (`EntityFrameworkOutboxExtensions.cs:50-57`,
+    `SerializerContextExtensions.cs:75-88`), so no row it wrote was found that throws there: only
+    a row written or changed outside it. This was read, not run: no bench test, no issue.
+  - `message_ids_unique`: asserted with its four sources since the hypothesis was added
+    (paragraph above); unchanged here, each citation read again.
+  - `skips_aged` does not apply. The lock statement takes the oldest outbox whatever its age
+    (`PostgresLockStatementFormatter.cs:29`), and the messages query filters on the outbox and the
+    position only (`BusOutboxDeliveryService.cs:54-59`). A message's `ExpirationTime` only becomes
+    the time-to-live of its send (`OutboxMessageSendPipe.cs:51-52`).
+  - The note of the bench test `two-instances` now gives the split of `bench/results.txt`
+    (36 and 44 messages); it gave the split of an earlier run.
+- **`bench/Program.cs`:** the comments of `oversized-message` and `full-queue` name
+  `batch_process_isolated`; no line moved, so the cited ranges hold.
+
+### What each piece changes
+
+**No dispatch, so nothing to undo.** In Brighter and CAP the dispatch removed an
+over-approximation: a stopped batch no longer stopped first sends. Here there is no first send
+outside the delivery loop, so a stopped loop does stop everything, as `oversized-message` showed
+(3 later outboxes, to another queue, never delivered while the oversized one stays). LIV-01's
+counterexample needs no crash and no failed send before the stop.
+
+**The read and the processing are told apart.** LIV-01 needs both, and the pinned code
+contradicts both. The two map onto MassTransit's two ways out of a delivery: a deserialization
+failure leaves by an exception and rolls back the whole outbox (the read), a send fault leaves by
+the `break` and keeps what was sent before it (the processing).
+
+- With every citation, LIV-01 is REJECTED **on the read**, the first contradicted premise Keel
+  reports. The trace is the one of the frozen vocabulary: `op1: DB_COMMIT commits [A, D, outbox
+  row]`, `op2: DB_COMMIT commits [A, D, outbox row]`, then `BATCH: a record that fails at every
+  pass enters the outbox relay's batch; the pass stops at it, and no record of the batch
+  advances`.
+- Before this re-run (the model as the split of `batch_items_isolated` and the addition of
+  `message_ids_unique` left it), LIV-01 was REJECTED **on the processing**, with the trace `op1:
+  DB_COMMIT commits [A, D, outbox row]`, `op2: DB_COMMIT rolls back`, the processing stall, `op1:
+  its record sorts after the failing record`, and `batch_read_isolated` was needed without a
+  source. The verdict does not move; its headline citation does, from the block the bench
+  reproduced to a code reading. The reproduced block is still there, as the contradicted
+  processing premise with its citations and its own trace
+  (`the_oldest_outbox_lock_contradicts_batch_process_isolated`).
+- Without the read's citations, LIV-01 is REJECTED on the processing, as before the re-run
+  (`without_the_read_citations_the_bench_block_still_rejects`). Without any citation, it is
+  CONDITIONAL, both premises needed and without a source.
+
+**The id premise.** `message_ids_unique` is needed by INV-03 and LIV-01: without it, a second
+operation whose id collides commits its business write and writes no outbox row (`op2: DB_COMMIT
+commits [A, D]; its outbox row has op1's id: the insert does nothing, no row`). The rows the relay
+reads are keyed by an `OutboxId` the library makes and a `SequenceNumber` the database assigns,
+so it is sourced, and INV-03 stays VERIFIED. With the model as it was before the hypothesis had a
+source, INV-03 was CONDITIONAL on it.
+
+### The new verdict
+
+`keel verify --problem masstransit.problem.json --protocol-file masstransit.design.json`:
+**REJECTED**, the same verdict per property as above.
+
+| Property | As above | Same model, Keel of 2026-12 before the rewrite | Rewritten model |
+|---|---|---|---|
+| INV-01, INV-02, INV-07, INV-08, INV-13 | VERIFIED | VERIFIED | VERIFIED |
+| INV-03 | VERIFIED | CONDITIONAL, `message_ids_unique` needed, no source | VERIFIED; `message_ids_unique` needed, source |
+| INV-05, INV-06 | VERIFIED | VERIFIED | VERIFIED |
+| LIV-01 | REJECTED on `batch_items_isolated` | REJECTED on `batch_process_isolated`; `batch_read_isolated` and `message_ids_unique` needed, no source | REJECTED on `batch_read_isolated`; `batch_process_isolated` needed, contradicted; `message_ids_unique` needed, source |
+| LIV-02, LIV-05 | CONDITIONAL on `fair_progress` | same | same |
+
+"Same model" is the problem file of the study with only `batch_items_isolated` renamed
+`batch_process_isolated`, the rename the split made.
+
+The ablation of the rewritten model, every hypothesis asserted, then one withdrawn at a time (the
+hypotheses that are `-` everywhere are left out: `commit_replay_is_noop`, `commit_outcome_known`,
+`broker_keeps_accepted`, `consumer_redelivers_failures`, `single_instance(consumer)`). It is the
+same as before this re-run; only the support of `batch_read_isolated` changed:
+
+| | commit_errors_propagate | message_ids_unique | relay_marks_only_sent_rows | workers_keep_no_volatile_state | batch_read_isolated | batch_process_isolated | fair_progress | single_instance(outbox_relay) |
+|---|---|---|---|---|---|---|---|---|
+| INV-03 | needed | needed | needed | unmodeled | - | - | - | unmodeled |
+| INV-05 | needed | - | - | - | - | - | - | - |
+| INV-06 | needed | - | - | unmodeled | - | - | - | - |
+| LIV-01 | needed | needed | needed | unmodeled | **needed** | **needed** | unmodeled | unmodeled |
+| LIV-02 | needed | - | - | unmodeled | - | - | unmodeled | - |
+| LIV-05 | - | - | - | unmodeled | - | - | unmodeled | - |
+
+States, every hypothesis asserted / every hypothesis withdrawn (information) / ablation runs:
+
+| Model | Baseline | Worst case | Runs |
+|---|---|---|---|
+| As above | 674 | 19,744 | 27 |
+| Same model, Keel of 2026-12 before the rewrite | 674 | 71,552 | 42 |
+| Rewritten model | 674 | 71,552 | 42 |
+
+Every run is complete; the largest with pairs, without `commit_errors_propagate` and
+`batch_process_isolated`, is 8,222 states. A citation changes the support of a premise, not the
+graph, so the rewrite leaves the counts as they were. After the branch's final review, a
+collision records which operation's row took the id, so the runs without `message_ids_unique`
+grow (the worst case is now 72,488 states); the verdicts and every premise are unchanged.
+
+### Limits of the re-run
+
+- The contradiction of `batch_read_isolated` was read, not run, and its trigger is narrower than
+  the processing's: a message whose headers or properties are not JSON, which MassTransit does not
+  write itself. The bench was not run again.
+- The read of the message rows by EF Core (`BusOutboxDeliveryService.cs:230-232`) is outside the
+  per-message `try` too; it is not cited as a failure source, since no row was found that fails
+  it.
+- As for the processing (point 1 of the classification above), several concurrent requests may
+  still deliver later outboxes while the count of requests falls back to 1; the code was read at
+  one request, as the bench ran.
+- The consumer side is still outside the model, so the inbox half of `message_ids_unique` is not
+  used.
+- When a message throws out of the delivery (`244`), the messages of the same outbox sent before
+  it are already on the broker, but their removals (`304`, saved only at `338`) are rolled back
+  with the lock transaction (`161-165`): each retried pass sends them again.
+
+`cargo test --release --test library_masstransit` checks the verdict, each batch premise with its
+trace, the id premise, and that the design has no dispatch and no age-out.

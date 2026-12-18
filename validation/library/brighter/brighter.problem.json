@@ -35,6 +35,7 @@
   },
   "assumes": [
     "commit_errors_propagate",
+    "message_ids_unique",
     "relay_marks_only_sent_rows",
     "workers_keep_no_volatile_state"
   ],
@@ -59,11 +60,11 @@
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Outbox.PostgreSql/PostgreSqlQueries.cs",
         "line": 16,
         "quote": "ON CONFLICT (\\\"messageid\\\") DO NOTHING",
-        "note": "a second message with an id already in the outbox raises nothing: the insert does nothing, the transaction commits with the business write and without the message. So this hypothesis also rests on a premise outside Keel's vocabulary: message ids are unique per message. The id is request.Id (JsonMessageMapper.cs:49), chosen by the application in the event's constructor (Event.cs:68). The catch for duplicates (RelationDatabaseOutbox.cs:1344-1349) is not reached on PostgreSQL"
+        "note": "a second message with an id already in the outbox raises nothing: the insert does nothing, the transaction commits with the business write and without the message. That is what a collision does, the producer side of message_ids_unique, which the problem asserts without a source: the id is request.Id (JsonMessageMapper.cs:49-53), chosen by the application in the event's constructor (Event.cs:68), so its uniqueness is the application's, not Brighter's. The catch for duplicates (RelationDatabaseOutbox.cs:1344-1349) is not reached on PostgreSQL"
       },
       {
         "source": "validation/library/brighter/bench/Program.cs",
-        "note": "bench test duplicate-id (results.txt): a second message deposited with the id of the first commits its business row, and its message is gone"
+        "note": "bench test duplicate-id (results.txt): a second message deposited with the id of the first commits its business row, and its message is gone. What a collision does, not evidence that one happens: message_ids_unique stays without a source"
       }
     ],
     "assumes.relay_marks_only_sent_rows": [
@@ -95,19 +96,13 @@
     ]
   },
   "contradicted_by": {
-    "batch_items_isolated": [
+    "batch_read_isolated": [
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/RelationDatabaseOutbox.cs",
         "line": 1697,
         "end_line": 1712,
         "quote": "messages.Add(MapAMessage(dr));",
-        "note": "a sweep reads its batch in one query and maps every row inside the read loop, with no catch per row: one row that fails to map fails the whole read (the sends after it are isolated, OutboxProducerMediator.cs:1314-1366, but the read is not)"
-      },
-      {
-        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
-        "line": 1321,
-        "quote": "var producer = _producerRegistry.LookupBy(GetProducerLookupTopic(message), message.Header.Type, requestContext);",
-        "note": "the send loop is isolated only around the send: the producer lookup is outside the resilience pipeline, so a message whose topic has no producer throws out of the loop and the rest of the batch waits. That is BrighterCommand/Brighter#4823, fixed on master by #4836 (merged 2026-12-14), which only changes this file; the read loop is unchanged on master 6b9ae028"
+        "note": "a sweep reads its batch in one query and maps every row inside the read loop, with no catch per row: one row that fails to map fails the whole read (the sends after it are isolated, OutboxProducerMediator.cs:1333-1340, but the read is not)"
       },
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
@@ -128,6 +123,18 @@
         "note": "bench tests unreadable-header and unreadable-row (results.txt): a message whose header bag holds 1e30, written through Brighter's own mapper and outbox, or one row whose MessageType is changed by hand, stops the sweeper for every message, and an explicit ClearOutboxAsync that includes it; deleting the row releases the others at once. Both reproduce on master 6b9ae028, after #4836, built from source (master-results.txt)"
       }
     ],
+    "batch_process_isolated": [
+      {
+        "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
+        "line": 1321,
+        "quote": "var producer = _producerRegistry.LookupBy(GetProducerLookupTopic(message), message.Header.Type, requestContext);",
+        "note": "the send loop is isolated only around the send (1333-1340, the pipeline's catch at 1584-1589; bench poison-other-topic and poison-same-topic): the producer lookup is outside the pipeline, so a message whose topic has no producer throws out of the loop, the sweep fails (787-791), and the messages after it in the batch wait, at every sweep. Fixed upstream on master by #4836 (6b9ae028), after the pinned version"
+      },
+      {
+        "source": "https://github.com/BrighterCommand/Brighter/issues/4823",
+        "note": "the sweeper stops dispatching every message when one outstanding message has no matching producer; opened 2026-12-07, closed by #4836"
+      }
+    ],
     "single_instance(outbox_relay)": [
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter.Extensions.DependencyInjection/ServiceCollectionExtensions.cs",
@@ -146,8 +153,8 @@
       {
         "source": "BrighterCommand/Brighter@d79d5cd70fe830d061f382ad5c416056c055d304:src/Paramore.Brighter/OutboxProducerMediator.cs",
         "line": 449,
-        "end_line": 514,
-        "note": "ClearOutboxAsync, called by the application after its commit, sends outside the sweeper's lock: even one process has two senders"
+        "end_line": 502,
+        "note": "ClearOutboxAsync, called by the application after its commit (the design's dispatch step), sends outside the sweeper's lock: even one process has two senders. Keel now models that overlap (a row sent by the dispatch and by the relay); several sweepers it still does not"
       },
       {
         "source": "validation/library/brighter/bench/Program.cs",

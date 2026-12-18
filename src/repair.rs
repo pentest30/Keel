@@ -14,6 +14,10 @@
 //! Edit distance counts one change per inserted, removed or replaced request-path step
 //! (sequence alignment), per added, removed or changed background worker (matched by
 //! kind), for a change of the consumer deduplication tactic and for a change of authority.
+//!
+//! The current design's `dispatch` step and its relay's `skips_aged` flag, which synthesis
+//! never proposes, are carried over to the candidates as well as left out of them: keeping
+//! them costs nothing, removing them is one scored change each.
 
 use crate::ENGINE_VERSION;
 use crate::control::Control;
@@ -21,7 +25,7 @@ use crate::engine::verify_parallel_ctl;
 use crate::protocol::{Dedup, Protocol, Step, Worker};
 use crate::recognize::{Recognition, recognize};
 use crate::spec::{Authority, Problem};
-use crate::synthesis::enumerate;
+use crate::synthesis::{candidate_id, enumerate};
 use crate::verify::{CandidateReport, Verdict, verify};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -510,6 +514,7 @@ pub fn repair_ctl(
         .collect();
     let mut en = enumerate(&space, &authorities, true);
     report.search_truncated = en.truncated;
+    en.candidates = with_current_choices(current, std::mem::take(&mut en.candidates));
     // A mechanism outside the model belongs to the system, not to the design: no edit
     // removes it, so every candidate is checked with it. So does a batched pass: the
     // candidate's component of the same kind is assumed to read its records the same way.
@@ -552,6 +557,60 @@ pub fn repair_ctl(
         RepairOutcome::NoRepair
     };
     Some(report)
+}
+
+/// The current design's `dispatch` and its relay's `skips_aged` are latency and retention
+/// choices that synthesis never proposes, so no candidate of the enumeration has them, and
+/// every repair would list their removal even when the defect is elsewhere. Carrying them
+/// over from the current design is not adding them: each candidate with an outbox commit is
+/// also checked with the dispatch right after that commit, each with an outbox relay with
+/// `skips_aged` on that relay, in every combination the current design has. The candidate
+/// without them stays, so removing either is still a scored repair.
+fn with_current_choices(current: &Protocol, candidates: Vec<Protocol>) -> Vec<Protocol> {
+    let dispatch = current.steps.contains(&Step::Dispatch);
+    let aged = current.has_worker(|w| {
+        matches!(
+            w,
+            Worker::OutboxRelay {
+                skips_aged: true,
+                ..
+            }
+        )
+    });
+    if !dispatch && !aged {
+        return candidates;
+    }
+    let mut out = Vec::with_capacity(candidates.len() * 2);
+    for cand in candidates {
+        let commit = cand
+            .steps
+            .iter()
+            .position(|s| matches!(s, Step::DbCommit { outbox: true, .. }))
+            .filter(|_| dispatch);
+        let relay = aged && cand.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
+        for (with_dispatch, with_aged) in [(true, false), (false, true), (true, true)] {
+            if (with_dispatch && commit.is_none()) || (with_aged && !relay) {
+                continue;
+            }
+            let mut v = cand.clone();
+            if let Some(i) = commit.filter(|_| with_dispatch) {
+                v.steps.insert(i + 1, Step::Dispatch);
+            }
+            if with_aged {
+                for w in &mut v.workers {
+                    if let Worker::OutboxRelay { skips_aged, .. } = w {
+                        *skips_aged = true;
+                    }
+                }
+            }
+            v.id = candidate_id(v.authority, &v.steps, &v.workers, v.dedup);
+            if v.validate().is_ok() {
+                out.push(v);
+            }
+        }
+        out.push(cand);
+    }
+    out
 }
 
 type Ranked = (usize, String, Option<u64>, Vec<Edit>, Protocol);

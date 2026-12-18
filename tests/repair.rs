@@ -40,6 +40,7 @@ const RELAY: Worker = Worker::OutboxRelay {
     positional: false,
     unconfirmed: false,
     gives_up: false,
+    skips_aged: false,
 };
 
 /// Scheduled jobs: the job row is committed in the database, a worker runs an external
@@ -228,5 +229,56 @@ fn a_repair_keeps_the_mechanisms_outside_the_model() {
     );
     for x in r.verified.iter().chain(&r.conditional) {
         assert_eq!(x.report.protocol.outside_model, current.outside_model);
+    }
+}
+
+/// A design with a `dispatch` whose defect is elsewhere (a cleanup that may delete an unsent
+/// row): the closest repair fixes the cleanup and keeps the dispatch. Removing the dispatch
+/// is still a scored repair, one change farther. With a relay that also skips aged rows,
+/// the flag and the dispatch are carried over independently.
+#[test]
+fn a_repair_keeps_a_dispatch_the_defect_does_not_involve() {
+    let p = catalog::db_first_problem();
+    let mut current = proto("outbox-unsafe-cleanup");
+    current.steps.push(Step::Dispatch);
+    current.id = "outbox-unsafe-cleanup+dispatch".into();
+    let r = repair(&p, &current, 1);
+    assert_eq!(r.current.verdict, Verdict::Rejected);
+    assert_eq!(r.outcome, RepairOutcome::VerifiedRepair);
+    let dispatch_removed = |x: &keel::repair::Repair| {
+        x.edits
+            .iter()
+            .any(|e| matches!(e, Edit::RemoveStep { step, .. } if step.starts_with("DISPATCH")))
+    };
+    let best = &r.verified[0];
+    assert_eq!(best.distance, 1, "{:?}", best.edits);
+    assert!(best.report.protocol.steps.contains(&Step::Dispatch));
+    assert!(
+        r.verified
+            .iter()
+            .filter(|x| x.distance == 1)
+            .all(|x| !dispatch_removed(x)),
+        "{:?}",
+        r.verified.iter().map(|x| &x.edits).collect::<Vec<_>>()
+    );
+    assert!(
+        r.verified
+            .iter()
+            .any(|x| x.distance == 2 && dispatch_removed(x)),
+        "{:?}",
+        r.verified.iter().map(|x| &x.edits).collect::<Vec<_>>()
+    );
+
+    // The same design whose relay skips aged rows: the flag is one change of its own.
+    let mut aging = current.clone();
+    for w in &mut aging.workers {
+        if let Worker::OutboxRelay { skips_aged, .. } = w {
+            *skips_aged = true;
+        }
+    }
+    let r = repair(&p, &aging, 0);
+    assert_eq!(r.outcome, RepairOutcome::VerifiedRepair);
+    for x in &r.verified {
+        assert!(!dispatch_removed(x), "{:?}", x.edits);
     }
 }

@@ -95,6 +95,10 @@ pub fn recognize(p: &Protocol) -> Recognition {
         r.tactics
             .push("eager direct publish with durable fallback".into());
     }
+    if pos(|s| matches!(s, Step::Dispatch)).is_some() {
+        r.tactics
+            .push("eager dispatch of the outbox row after the commit".into());
+    }
     for w in &p.workers {
         let t = match w {
             Worker::OutboxCleanup { require_sent: true }

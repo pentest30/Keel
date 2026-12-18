@@ -450,11 +450,18 @@ pub struct CandidateReport {
 }
 
 /// Aggregate groups for this design: none when a relay can mark another aggregate's row
-/// (`relay_marks_only_sent_rows` not assumed), since operations then interact.
+/// (`relay_marks_only_sent_rows` not assumed), or a message can take another operation's
+/// id (`message_ids_unique` not assumed), since operations then interact.
 fn groups_for(p: &Problem, proto: &Protocol) -> Option<Vec<Vec<usize>>> {
     let crosses = !p.assumes(Hypothesis::RelayMarksOnlySentRows)
         && proto.has_worker(|w| matches!(w, Worker::OutboxRelay { .. }));
-    if crosses { None } else { aggregate_groups(p) }
+    let ids_collide =
+        !p.assumes(Hypothesis::MessageIdsUnique) && Hypothesis::MessageIdsUnique.applies(p, proto);
+    if crosses || ids_collide {
+        None
+    } else {
+        aggregate_groups(p)
+    }
 }
 
 /// The problem at one initial stock, when the stock ranges over several values.
@@ -1318,6 +1325,7 @@ fn weaker_assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
         let Worker::OutboxRelay {
             unconfirmed,
             gives_up,
+            skips_aged,
             ..
         } = *w
         else {
@@ -1336,6 +1344,10 @@ fn weaker_assumptions(p: &Problem, proto: &Protocol) -> Vec<String> {
             } else {
                 "The relay gives up after failed retries, but the broker is always available here (broker unavailable is off): it never gives up."
             }.into());
+        }
+        // Aging needs no failure: time passes whatever the model turns on.
+        if skips_aged {
+            a.push("The relay leaves out of its read the rows older than an age: time is not modeled, so a pending row may age out at any moment, and eventually does if it stays pending; it stays in the outbox and the relay never sends it (a DISPATCH of the operation's own row, which reads it by id, still does). A record that stops or stalls the relay's batch ages out too, which ends the stop (once per run).".into());
         }
     }
     if proto.acks_failures {

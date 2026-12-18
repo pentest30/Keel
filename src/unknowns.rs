@@ -113,6 +113,9 @@ impl Fact {
                 .ok_or_else(|| format!("unknown failure '{name}'"));
         }
         if let Some(name) = s.strip_prefix("assumes.") {
+            if let Some(why) = crate::hypotheses::retired(name) {
+                return Err(why.to_string());
+            }
             return Hypothesis::parse(name)
                 .map(Fact::Assumes)
                 .ok_or_else(|| format!("unknown hypothesis '{name}'"));

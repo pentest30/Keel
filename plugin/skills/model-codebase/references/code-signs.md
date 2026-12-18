@@ -102,13 +102,18 @@ For each relay, read: which rows it selects and in what order; when it marks a r
 steps; what it does when a send fails, and whether it gives up (a row marked failed and
 never selected again: `gives_up: true`), on which errors, and what else it does then
 (undo the partners' effects, release what the request reserved); whether one failing row
-stops the whole pass, and what else the same job runs before it; whether it checks the
+stops the whole pass, and where: a row that cannot be read (mapped, deserialized) and fails
+the read of its whole batch contradicts `batch_read_isolated`, an item whose send or
+processing throws out of the loop contradicts `batch_process_isolated`; what else the same
+job runs before it; whether its query leaves out rows older than an age (a maximum age, an
+expiry filter in the `WHERE` clause), the sign of `skips_aged`; whether it checks the
 decision again before sending; whether each attempt reuses the row's identity; whether
 two instances can run at once, and whether they claim a row with a lock or a conditional
 update. For each purge job, read its `WHERE` clause.
 
-A handler that publishes its own outbox rows right after the commit is not a relay: look
-for a job that reads the rows it left unpublished.
+A handler that publishes its own outbox rows right after the commit is not a relay: it is
+a `dispatch` step after the commit (CAP's immediate publish, Brighter's `ClearOutbox`); look
+also for a job that reads the rows it left unpublished.
 
 Jobs registered by configuration (a recurring-job list, a cron table) run only if the
 configuration says so: whether and how often they run is a question.
