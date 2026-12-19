@@ -26,6 +26,7 @@ pub mod report;
 pub mod server;
 pub mod sim;
 pub mod sketch;
+pub mod sketch_lang;
 pub mod sketch_presence;
 pub mod sketch_saga;
 pub mod sourcing;
