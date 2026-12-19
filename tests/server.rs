@@ -24,6 +24,7 @@ fn serve(dir: &std::path::Path) -> Handle {
         data_dir: dir.to_path_buf(),
         jobs: 1,
         max_queued: 8,
+        dossiers: None,
     })
     .unwrap()
 }
@@ -138,18 +139,102 @@ fn enc(s: &str) -> String {
         .collect()
 }
 
+fn csp(r: &Resp) -> String {
+    r.headers
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Security-Policy: "))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A page's text, its nonce (the one its CSP gives) put back to the placeholder.
+fn page(r: &Resp) -> String {
+    let policy = csp(r);
+    match policy
+        .split("'nonce-")
+        .nth(1)
+        .and_then(|n| n.split('\'').next())
+    {
+        Some(nonce) => r.text().replace(nonce, keel::web::NONCE_PLACEHOLDER),
+        None => r.text(),
+    }
+}
+
+/// The routes of the web interface (D6): the interface at `/`, its files under `/assets/`,
+/// a deep link `/d/…` rendering its page, the previous interface under `/classic/` with
+/// its API calls unchanged. A binary built without `web/dist` shows at `/` how to build it.
+#[test]
+fn web_interface_routes() {
+    let dir = temp_dir("web");
+    let h = serve(&dir);
+
+    let index = get(&h, "/");
+    assert_eq!(index.status, 200);
+    assert!(index.headers.contains("text/html"));
+    let deep = get(&h, "/d/presence-2/cex/a%2Bb/conv%2Fnone");
+    assert_eq!(page(&deep), page(&index));
+    if keel::web::embedded() {
+        assert!(index.text().contains(r#"<div id="root">"#));
+        // Each page gets its own nonce, the one its CSP allows for the interface's styles.
+        assert!(!index.text().contains(keel::web::NONCE_PLACEHOLDER));
+        let again = get(&h, "/d/presence-2/matrix");
+        let (a, b) = (csp(&index), csp(&again));
+        assert!(a.contains("style-src 'self' 'nonce-"), "{a}");
+        assert_ne!(a, b);
+        let nonce = a
+            .split("'nonce-")
+            .nth(1)
+            .unwrap()
+            .split('\'')
+            .next()
+            .unwrap();
+        assert!(index.text().contains(&format!(r#"content="{nonce}""#)));
+        for (path, bytes) in keel::web::WEB_FILES {
+            let f = get(&h, &format!("/{path}"));
+            if path.starts_with("assets/") {
+                assert_eq!(f.status, 200, "{path}");
+                assert_eq!(&f.body[..], *bytes, "{path}");
+            }
+            if path.ends_with(".js") {
+                assert!(f.headers.contains("text/javascript"), "{path}");
+            }
+        }
+    } else {
+        assert!(index.text().contains("built without its web interface"));
+        assert!(csp(&index).contains("style-src 'self';"));
+    }
+    assert_eq!(get(&h, "/assets/missing.js").status, 404);
+
+    let classic = get(&h, "/classic/");
+    assert_eq!(classic.status, 200);
+    assert!(classic.text().contains(r#"href="/classic/style.css""#));
+    assert!(classic.text().contains(r#"src="/classic/app.js""#));
+    assert!(get(&h, "/classic/style.css").headers.contains("text/css"));
+    assert!(
+        get(&h, "/classic/app.js")
+            .headers
+            .contains("text/javascript")
+    );
+    // The previous interface calls the API at the root, where it stays.
+    assert_eq!(get(&h, "/meta").status, 200);
+    assert_eq!(get(&h, "/runs").status, 200);
+    assert_eq!(get(&h, "/app.js").status, 404);
+    assert_eq!(get(&h, "/favicon.ico").status, 204);
+    h.shutdown();
+}
+
 /// FR-08 / FR-09 / §6: the complete decision workflow through the API.
 #[test]
 fn decision_workflow_end_to_end() {
     let dir = temp_dir("workflow");
     let h = serve(&dir);
 
-    // The UI and its assets are served.
-    let index = get(&h, "/");
+    // The previous UI and its assets are served under /classic/.
+    let index = get(&h, "/classic/");
     assert_eq!(index.status, 200);
-    assert!(index.text().contains("/app.js"));
+    assert!(index.text().contains("/classic/app.js"));
     assert!(index.headers.contains("Content-Security-Policy"));
-    assert_eq!(get(&h, "/app.js").status, 200);
+    assert_eq!(get(&h, "/classic/app.js").status, 200);
 
     // POST /problems validates and stores the problem.
     let p = post(&h, "/problems", &json!(event_first_problem()));

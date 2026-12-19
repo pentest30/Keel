@@ -1,0 +1,112 @@
+// The journeys in the real binary: from the dossiers to the code a step cites with the
+// keyboard alone (A3); every overlay opened under the Content-Security-Policy; a deep link;
+// the previous interface under /classic/ (A6); no request off the origin anywhere (A5).
+import { expect, foreign, tabUntil, test } from "./fixtures";
+
+const AS_BUILT_CRASH = "/d/presence-1/cex/separate%2Bloaded/conv%2Fcrash";
+const ANNOTATED = "/d/presence-1/cex/separate%2Bloaded/manual";
+const NARROW_WIDTH = 760;
+const NARROW_HEIGHT = 900;
+const HTTP_OK = 200;
+
+test("goes from the dossiers to the code a step cites, with the keyboard alone (A3)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Presence, 1 connection (demo)" }).waitFor();
+  await tabUntil(page, 'a[href="/d/presence-1/matrix"]');
+  await page.keyboard.press("Enter");
+  await page.getByRole("grid").waitFor();
+  await tabUntil(page, "[data-verdict]");
+  // The as-built row fails under conv/crash, its third column: two steps right.
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === AS_BUILT_CRASH);
+
+  await tabUntil(page, "[data-step]");
+  await expect(page.locator(":focus")).toHaveAttribute("data-step", "1");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(":focus")).toHaveAttribute("data-step", "4");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(":focus")).toHaveText("Step 4 of 6");
+
+  await tabUntil(page, '[role="region"][aria-label^="Code of "]');
+  await expect(page.locator(":focus [data-cited]").first()).toBeVisible();
+});
+
+test("opens the palette, the popovers, the hover cards, the tooltips and the sheet under the CSP", async ({
+  page,
+}) => {
+  await page.goto("/d/presence-2/matrix");
+  await page.getByRole("grid").waitFor();
+
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await page.locator('button[data-verdict="holds"]').first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // A hover card opens on focus as on hover; focus does not depend on where the pointer was.
+  await page.getByRole("button", { name: "heartbeat_write_before_close" }).first().focus();
+  await expect(page.getByText("Supported by the sources · assumed").first()).toBeVisible();
+
+  await page.locator('a[data-verdict="fails"]').first().hover();
+  await expect(page.getByRole("tooltip").first()).toBeVisible();
+
+  await page.setViewportSize({ width: NARROW_WIDTH, height: NARROW_HEIGHT });
+  await page.goto(`${ANNOTATED}?set=none`);
+  await page.locator('[data-step="3"]').click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(
+    page.getByRole("dialog").getByRole("complementary", { name: "Analyst's note" }),
+  ).toBeVisible();
+});
+
+test("renders the interface at a deep link", async ({ page }) => {
+  await page.goto("/d/presence-2/hypotheses?set=combined");
+  await expect(page.getByRole("heading", { level: 1, name: "Hypotheses" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Combined", exact: false })).toBeChecked();
+});
+
+test("keeps the previous interface under /classic/, linked from the new one (A6)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Decision workflow (previous interface)" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/classic/");
+  const response = await page.goto("/classic/");
+  expect(response?.status()).toBe(HTTP_OK);
+  await expect(page.locator("#new-run")).toBeVisible();
+  await expect(page.locator("#engine-version")).not.toBeEmpty();
+});
+
+test("makes no request off the origin, through every screen and the download (A5)", async ({
+  page,
+  watched,
+  baseURL,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Presence, 2 connections (demo)" }).click();
+  await page.getByRole("grid").waitFor();
+  await page.locator('a[data-verdict="fails"]').first().click();
+  await page.locator('[data-step="2"]').click();
+  await page.locator("[data-cited]").first().waitFor();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download the JSON export" }).click();
+  await download;
+  await page.getByRole("link", { name: "Hypotheses" }).first().click();
+  await page.getByRole("radio", { name: "Combined", exact: false }).click();
+  await page.getByRole("link", { name: "Counterexamples" }).first().click();
+  await page.getByRole("table").waitFor();
+  await page.goto("/classic/");
+  await page.locator("#new-run").waitFor();
+
+  expect(watched.requests.length).toBeGreaterThan(0);
+  expect(foreign(watched.requests, new URL(baseURL ?? "").origin)).toEqual([]);
+});

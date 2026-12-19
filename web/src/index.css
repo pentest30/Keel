@@ -1,0 +1,282 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* shadcn/ui's neutral theme. The muted text is darker than shadcn's (0.5 against 0.556)
+   to keep 4.5:1 on the muted backgrounds. System fonts only: no font is fetched. */
+:root {
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: oklch(0.95 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.505 0.213 27.518);
+  --border: oklch(0.885 0 0);
+  --input: oklch(0.885 0 0);
+  --ring: oklch(0.556 0 0);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.94 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.885 0 0);
+  --sidebar-ring: oklch(0.556 0 0);
+
+  /* Verdicts (section 4 of the specification): told apart by shape, colour and
+     lightness, not by hue alone. Each foreground keeps 4.5:1 on its background. */
+  --v-holds-bg: #dbeafe;
+  --v-holds-fg: #1e40af;
+  --v-holds-border: #93c5fd;
+  --v-fails-bg: #c2410c;
+  --v-fails-fg: #ffffff;
+  --v-fails-border: #9a3412;
+  --v-cond-bg: #fef3c7;
+  --v-cond-bg2: #fde68a;
+  --v-cond-fg: #92400e;
+  --v-cond-border: #d97706;
+  --v-inc-bg: #e5e7eb;
+  --v-inc-fg: #374151;
+  --v-inc-border: #9ca3af;
+  --v-none-bg: #f3f4f6;
+  --v-none-fg: #4b5563;
+  --v-none-border: #d1d5db;
+  /* A cell that differs from the reference set. */
+  --v-changed: #7c3aed;
+  /* The highlighted lines of an excerpt, and a changed field of a step. */
+  --mark-bg: #fef9c3;
+  --mark-fg: #422006;
+  /* Code excerpts (highlight.js tokens), 4.5:1 at least on the page and on a cited line. */
+  --code-keyword: #b3261e;
+  --code-string: #0a3069;
+  --code-comment: #57606a;
+  --code-number: #0550ae;
+  --code-title: #6f42c1;
+  --code-type: #953800;
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.738 0 0);
+  --accent: oklch(0.3 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(0.4 0 0);
+  --input: oklch(0.4 0 0);
+  --ring: oklch(0.6 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.3 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.4 0 0);
+  --sidebar-ring: oklch(0.6 0 0);
+
+  --v-holds-bg: #172554;
+  --v-holds-fg: #bfdbfe;
+  --v-holds-border: #3b82f6;
+  --v-fails-bg: #c2410c;
+  --v-fails-fg: #ffffff;
+  --v-fails-border: #fb923c;
+  --v-cond-bg: #451a03;
+  --v-cond-bg2: #78350f;
+  --v-cond-fg: #fcd34d;
+  --v-cond-border: #f59e0b;
+  --v-inc-bg: #374151;
+  --v-inc-fg: #e5e7eb;
+  --v-inc-border: #6b7280;
+  --v-none-bg: #1f2937;
+  --v-none-fg: #9ca3af;
+  --v-none-border: #4b5563;
+  --v-changed: #c4b5fd;
+  --mark-bg: #422006;
+  --mark-fg: #fef9c3;
+  --code-keyword: #ff7b72;
+  --code-string: #a5d6ff;
+  --code-comment: #9ca3af;
+  --code-number: #79c0ff;
+  --code-title: #d2a8ff;
+  --code-type: #ffa657;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-mark: var(--mark-bg);
+  --color-mark-foreground: var(--mark-fg);
+  --color-changed: var(--v-changed);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer components {
+  .verdict {
+    border-width: 1px;
+    border-style: solid;
+  }
+  .verdict-holds {
+    background-color: var(--v-holds-bg);
+    color: var(--v-holds-fg);
+    border-color: var(--v-holds-border);
+  }
+  .verdict-fails {
+    background-color: var(--v-fails-bg);
+    color: var(--v-fails-fg);
+    border-color: var(--v-fails-border);
+  }
+  .verdict-conditional {
+    background-color: var(--v-cond-bg);
+    background-image: repeating-linear-gradient(
+      135deg,
+      var(--v-cond-bg) 0 4px,
+      var(--v-cond-bg2) 4px 8px
+    );
+    color: var(--v-cond-fg);
+    border-color: var(--v-cond-border);
+  }
+  .verdict-inconclusive {
+    background-color: var(--v-inc-bg);
+    color: var(--v-inc-fg);
+    border-color: var(--v-inc-border);
+  }
+  .verdict-none {
+    background-color: var(--v-none-bg);
+    color: var(--v-none-fg);
+    border-color: var(--v-none-border);
+    border-style: dashed;
+  }
+  .verdict-changed {
+    outline: 2px solid var(--v-changed);
+    outline-offset: 1px;
+  }
+
+  /* A code excerpt: a line per row, its number, the cited lines marked. */
+  .code-line {
+    display: grid;
+    grid-template-columns: 5ch 1fr;
+    column-gap: 1.5ch;
+    padding-inline: 0.5rem 1rem;
+    white-space: pre;
+  }
+  .code-no {
+    text-align: right;
+    color: var(--muted-foreground);
+    user-select: none;
+  }
+  .code-cited {
+    background-color: var(--mark-bg);
+    color: var(--mark-fg);
+    box-shadow: inset 3px 0 0 var(--v-cond-border);
+  }
+  .code-cited .code-no {
+    color: var(--mark-fg);
+    font-weight: 600;
+  }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-built_in,
+  .hljs-literal {
+    color: var(--code-keyword);
+  }
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-template-tag,
+  .hljs-template-variable {
+    color: var(--code-string);
+  }
+  .hljs-comment,
+  .hljs-quote,
+  .hljs-meta {
+    color: var(--code-comment);
+    font-style: italic;
+  }
+  .hljs-number,
+  .hljs-attr,
+  .hljs-attribute,
+  .hljs-property,
+  .hljs-symbol {
+    color: var(--code-number);
+  }
+  .hljs-title,
+  .hljs-title.function_,
+  .hljs-section {
+    color: var(--code-title);
+  }
+  .hljs-type,
+  .hljs-title.class_,
+  .hljs-variable,
+  .hljs-params {
+    color: var(--code-type);
+  }
+}
+
+/* Transitions get 0s, not a short duration: `transition-property` is `all` unless set, so
+ * any duration would give every element a transition, and an element would keep the colour
+ * it had (the light theme's, before the theme is applied) until the page draws a frame. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

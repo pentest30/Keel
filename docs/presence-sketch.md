@@ -183,6 +183,23 @@ not there, and says where in the file it is when it moved.
   that repeat forever, the kinds no source cites, and the hypotheses assumed and withdrawn.
 - `--every-end` (with `--design`): for `converge`, one counterexample per kind of wrong end
   (the row's status against the expected one), the shortest of each kind.
+- Each step of the export gives its state twice: `state`, the line the text shows, and
+  `fields`, the same state part by part (`row`, `row version`, `registry c1`,
+  `connected`), so that a reader can tell what a step changed.
+- `--report <file>` (the matrix, without `--design`): the same run also writes its run
+  report, a JSON document the web interface reads (schema 1, printed by `keel schema
+  report`; the format is the same for every sketch). It holds the identity of the run
+  (the sketch's digest, the bounds, the state budget, the Keel and the command, the
+  sources file's digest), the hypotheses by key with how the run used them and their
+  citations by id (`step.close.read/0`), the scenarios (`conv/none`... `manual`) and the
+  designs, one matrix per set of values of the hypotheses, the verdicts over them
+  (CONDITIONAL computed by Keel), the minimal designs, and each counterexample in the
+  export's format, referenced from its cell. The text output does not change.
+- `--every-value` (the matrix): also runs the values of the hypotheses that the sources or
+  the command line rule out, one set at a time, and prints their matrices after the usual
+  output, for comparison. In the report, they are `compared` sets; the set the sources
+  settle is the `reference`, and `combined` gives the verdicts over every set, which says
+  which cells would rest on the hypotheses if nothing settled them.
 - `keel predictions freeze <file>` records the file's SHA-256 and the time before the
   calculation. `--predictions <file>` then refuses predictions that are not frozen or
   have changed since, computes each predicted verdict, and prints the hits, the misses,
