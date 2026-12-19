@@ -3,7 +3,7 @@
 
 use keel::explore::{System, explore_system};
 use keel::sketch_file::{Design, Sketch, compile, load};
-use keel::sketch_interp::{RunConfig, Succ, config, describe, instance};
+use keel::sketch_interp::{RunConfig, Succ, check, config, describe, instance, render_check};
 use keel::sketch_presence as native;
 use serde_json::{Value, json};
 
@@ -251,4 +251,196 @@ fn lowest_takes_the_lowest_eligible_index() {
         .map(|s| s.label)
         .collect();
     assert_eq!(goes, ["x1 goes"]);
+}
+
+// ---------------------------------------------------------------- check (Task 5)
+
+fn native_cfg(faults: &[native::Fault], manual: bool, hyp: (bool, bool)) -> native::Config {
+    native::Config {
+        connections: 1,
+        faults: faults.to_vec(),
+        manual,
+        heartbeat_before_close: hyp.0,
+        heartbeat_write_before_close: hyp.1,
+        ..native::Config::default()
+    }
+}
+
+#[test]
+fn check_is_native_check() {
+    let sk = presence();
+    let d = design(&sk, "separate+loaded");
+    let nd = native::Design::parse("separate+loaded").unwrap();
+    for (hname, before, write) in HYPS {
+        let n = native::check(
+            &nd,
+            &native_cfg(&[], false, (before, write)),
+            native::Prop::Converge,
+        );
+        let cfg = presence_cfg(&sk, &[], (before, write));
+        let f = check(&sk, &d, &cfg, "converge").unwrap();
+        assert_eq!(
+            serde_json::to_value(f.verdict).unwrap(),
+            serde_json::to_value(n.verdict).unwrap(),
+            "{hname}"
+        );
+        assert_eq!(f.states, n.states, "{hname}");
+        let (fx, nx) = (f.counterexample, n.counterexample);
+        assert_eq!(fx.is_some(), nx.is_some(), "{hname}");
+        if let (Some(fx), Some(nx)) = (fx, nx) {
+            for (a, b) in [(&fx.prefix, &nx.prefix), (&fx.cycle, &nx.cycle)] {
+                assert_eq!(a.len(), b.len(), "{hname}");
+                for (x, y) in a.iter().zip(b.iter()) {
+                    assert_eq!(
+                        (&x.action, &x.state, &x.actor, x.kind.as_str()),
+                        (&y.action, &y.state, &y.actor, y.kind),
+                        "{hname}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn json_has_the_native_keys() {
+    let sk = presence();
+    let d = design(&sk, "separate+loaded");
+    let nd = native::Design::parse("separate+loaded").unwrap();
+    let n = native::check(
+        &nd,
+        &native_cfg(&[], false, (false, false)),
+        native::Prop::Converge,
+    );
+    let f = check(&sk, &d, &presence_cfg(&sk, &[], (false, false)), "converge").unwrap();
+    let (n, f) = (
+        serde_json::to_value(&n).unwrap(),
+        serde_json::to_value(&f).unwrap(),
+    );
+    let keys = |v: &Value| {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&f), keys(&n));
+    for k in [
+        "design",
+        "prop",
+        "faults",
+        "manual",
+        "connections",
+        "verdict",
+        "states",
+    ] {
+        assert_eq!(f[k], n[k], "{k}");
+    }
+}
+
+#[test]
+fn text_is_the_native_text() {
+    let sk = presence();
+    // converge, no fault, neither hypothesis.
+    let n = native::check(
+        &native::Design::parse("separate+loaded").unwrap(),
+        &native_cfg(&[], false, (false, false)),
+        native::Prop::Converge,
+    );
+    let d = design(&sk, "separate+loaded");
+    let f = check(&sk, &d, &presence_cfg(&sk, &[], (false, false)), "converge").unwrap();
+    assert_eq!(render_check(&sk, &f), native::render_check(&n));
+    // manual, with the user.
+    let n = native::check(
+        &native::Design::parse("atomic+loaded").unwrap(),
+        &native_cfg(&[], true, (false, false)),
+        native::Prop::Manual,
+    );
+    let d = design(&sk, "atomic+loaded");
+    let cfg = config(
+        &sk,
+        &[("connections".into(), 1)],
+        &[],
+        &["manual".into()],
+        &[],
+        &[],
+        None,
+    )
+    .unwrap();
+    let f = check(&sk, &d, &cfg, "manual").unwrap();
+    assert_eq!(render_check(&sk, &f), native::render_check(&n));
+}
+
+fn keel(args: &[&str]) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_keel"))
+        .args(args)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+#[test]
+fn cli_runs_a_design() {
+    let (ok, out) = keel(&[
+        "sketch",
+        PRESENCE,
+        "--design",
+        "separate+loaded",
+        "--connections",
+        "1",
+    ]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("separate+loaded converge with faults none (1 connections,"),
+        "{out}"
+    );
+    assert!(out.contains("FAILS"), "{out}");
+    assert!(out.contains("Hypotheses:"), "{out}");
+}
+
+#[test]
+fn cli_input_errors() {
+    let base = ["sketch", PRESENCE, "--design", "separate+loaded"];
+    for (extra, want) in [
+        (&["--connections", "4"][..], "connections must be 1 to 3"),
+        (&["--design", "bogus"][..], "unknown design 'bogus'"),
+        (
+            &["--faults", "nope"][..],
+            "unknown fault 'nope': lapse, crash",
+        ),
+        (
+            &[
+                "--assume",
+                "heartbeat_before_close",
+                "--withdraw",
+                "heartbeat_write_before_close",
+            ][..],
+            "the first implies the second",
+        ),
+    ] {
+        let args: Vec<&str> = base.iter().chain(extra).copied().collect();
+        let (ok, out) = keel(&args);
+        assert!(!ok, "{extra:?}: {out}");
+        assert!(out.contains(want), "{extra:?}: {out}");
+    }
+}
+
+#[test]
+fn budget_cut_is_inconclusive() {
+    let (ok, out) = keel(&[
+        "sketch",
+        PRESENCE,
+        "--design",
+        "separate+loaded+rec",
+        "--connections",
+        "1",
+        "--max-states",
+        "5",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("inconclusive"), "{out}");
+    assert!(!out.contains("holds"), "{out}");
 }

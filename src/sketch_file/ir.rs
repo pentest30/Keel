@@ -245,26 +245,24 @@ pub(crate) enum Rule {
 #[derive(Clone, Debug)]
 pub(crate) struct Hypothesis {
     pub key: String,
-    // Read by `check` and its report (Task 5 of the M1 plan).
+    // Shown with verdicts that depend on the hypothesis (M4).
     #[allow(dead_code)]
     pub statement: String,
     pub rule: Rule,
     pub implies: Vec<usize>,
 }
 
-// Read by `check` (Task 5 of the M1 plan).
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) enum PropKind {
     Always(CExpr),
     Converge {
         holds: CExpr,
+        // Sorts wrong ends into kinds for `--every-end` (after M1).
+        #[allow(dead_code)]
         ends_by: Vec<(String, CExpr, Ty)>,
     },
 }
 
-// Read by `check` (Task 5 of the M1 plan).
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct Property {
     pub name: String,

@@ -114,8 +114,6 @@ pub(crate) struct Actor {
     pub title: String,
     pub optional: bool,
     pub flag: Option<String>,
-    // Read by `check` and its report (Task 5 of the M1 plan).
-    #[allow(dead_code)]
     pub phrase: String,
 }
 

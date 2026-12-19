@@ -6,14 +6,17 @@
 //! steadiness, `lowest` over indices that differ) is recorded on the instance, which then
 //! produces no more successors: the explorer never panics on a sketch file.
 
-use crate::explore::{self, System};
+use crate::explore::{self, Graph, System};
+use crate::liveness::{bottom_components, fair_cycle_in};
 use crate::sketch_file::ir::{
     Action, ActionItem, ActorAt, Body, CExpr, CPiece, CStmt, CStr, CTemplate, Cmp, Fault, Item,
-    Program, Rule, RunAt, Target,
+    Program, PropKind, Rule, RunAt, Target,
 };
 use crate::sketch_file::{Design, Sketch, Ty};
+use serde::Serialize;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
 
@@ -1009,4 +1012,279 @@ impl System for Instance<'_> {
 /// The description of a state, as `describe` renders it.
 pub fn describe(sk: &Sketch, d: &Design, cfg: &RunConfig, state: &[u8]) -> R<String> {
     Ev::new(sk, d, cfg).describe(state)
+}
+
+// ---------------------------------------------------------------- checking properties
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Verdict {
+    Holds,
+    Fails,
+    /// The state budget ran out first.
+    Inconclusive,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Step {
+    pub action: String,
+    pub state: String,
+    /// Who takes it.
+    pub actor: String,
+    /// Its kind (the step's key).
+    pub kind: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Counterexample {
+    /// From the initial state to a state that is wrong.
+    pub prefix: Vec<Step>,
+    /// For `converge`: steady steps that come back to that state; empty when no steady
+    /// step is left there.
+    pub cycle: Vec<Step>,
+}
+
+/// One property checked on one design. Its JSON has the keys of the native `Check` for
+/// presence: the optional actors' flags, the hypotheses and the parameters are flattened.
+#[derive(Clone, Debug, Serialize)]
+pub struct FileCheck {
+    pub design: String,
+    pub prop: String,
+    pub faults: Vec<String>,
+    #[serde(flatten)]
+    pub flags: BTreeMap<String, bool>,
+    #[serde(flatten)]
+    pub hypotheses: BTreeMap<String, bool>,
+    #[serde(flatten)]
+    pub params: BTreeMap<String, usize>,
+    pub verdict: Verdict,
+    pub states: usize,
+    pub counterexample: Option<Counterexample>,
+}
+
+/// Rebuilds a path of the graph as steps: from `at`, each step takes the first successor
+/// that reaches the next state, as native `replay` does.
+fn replay(
+    inst: &Instance,
+    g: &Graph<Box<[u8]>, String>,
+    mut at: Box<[u8]>,
+    path: &[(u32, u32)],
+) -> R<(Vec<Step>, Box<[u8]>)> {
+    let mut steps = Vec::new();
+    for &(_, t) in path {
+        let want = &g.states[t as usize];
+        let x = inst
+            .successors(&at)?
+            .into_iter()
+            .find(|x| &x.next == want)
+            .ok_or("a step of the path has no successor")?;
+        steps.push(Step {
+            action: x.label,
+            state: inst.describe(&x.next)?,
+            actor: x.actor,
+            kind: x.key,
+            sources: Vec::new(),
+        });
+        at = x.next;
+    }
+    Ok((steps, at))
+}
+
+/// Checks one property of the sketch on design `d`.
+pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileCheck> {
+    let p = &sk.program;
+    let Some(property) = p.properties.iter().find(|x| x.name == prop) else {
+        let all: Vec<&str> = p.properties.iter().map(|x| x.name.as_str()).collect();
+        return Err(format!("unknown property '{prop}': {}", all.join(", ")));
+    };
+    let inst = instance(sk, d, cfg);
+    let g = explore::explore_system(&inst, cfg.max_states, &|_| false);
+    if let Some(e) = inst.error() {
+        return Err(e);
+    }
+    let holds =
+        |s: &[u8], e: &CExpr| -> R<bool> { Ok(inst.ev.eval(e, s, &mut Cx::default())? != 0) };
+    let mut wrong = None;
+    let mut ends = None;
+    match &property.kind {
+        PropKind::Always(e) => {
+            for (k, s) in g.states.iter().enumerate() {
+                if !holds(s, e)? {
+                    wrong = Some(k as u32);
+                    break;
+                }
+            }
+        }
+        PropKind::Converge { holds: e, .. } => {
+            // A component is known to be bottom only if none of its states lost a
+            // successor at the state budget.
+            let b = bottom_components(&g);
+            for (k, s) in g.states.iter().enumerate() {
+                if b.ends_in(k as u32) && !holds(s, e)? {
+                    wrong = Some(k as u32);
+                    break;
+                }
+            }
+            ends = Some(b);
+        }
+    }
+    let counterexample = match wrong {
+        Some(s) => {
+            let (prefix, at) = replay(&inst, &g, inst.initial(), &g.path_to(s))?;
+            let cycle = match &ends {
+                Some(b) => replay(&inst, &g, at, &fair_cycle_in(&g, b, s))?.0,
+                None => Vec::new(),
+            };
+            Some(Counterexample { prefix, cycle })
+        }
+        None => None,
+    };
+    let verdict = match (wrong, g.complete) {
+        (Some(_), _) => Verdict::Fails,
+        (None, false) => Verdict::Inconclusive,
+        (None, true) => Verdict::Holds,
+    };
+    Ok(FileCheck {
+        design: sk.code(d),
+        prop: prop.to_string(),
+        faults: cfg
+            .faults
+            .iter()
+            .map(|&k| sk.faults[k].name.clone())
+            .collect(),
+        flags: sk
+            .actors
+            .iter()
+            .enumerate()
+            .filter_map(|(k, a)| {
+                a.flag
+                    .as_ref()
+                    .map(|f| (f.clone(), cfg.actors.contains(&k)))
+            })
+            .collect(),
+        hypotheses: p
+            .hypotheses
+            .iter()
+            .zip(&cfg.hypotheses)
+            .map(|(h, &on)| (h.key.clone(), on))
+            .collect(),
+        params: sk
+            .params
+            .iter()
+            .zip(&cfg.params)
+            .map(|(x, &v)| (x.name.clone(), v))
+            .collect(),
+        verdict,
+        states: g.states.len(),
+        counterexample,
+    })
+}
+
+/// The properties to check for a configuration: those whose optional actors are present,
+/// in declaration order.
+pub fn properties_for(sk: &Sketch, cfg: &RunConfig) -> Vec<String> {
+    sk.program
+        .properties
+        .iter()
+        .filter(|x| x.needs.iter().all(|a| cfg.actors.contains(a)))
+        .map(|x| x.name.clone())
+        .collect()
+}
+
+/// A check as text: the native `render_check`, with the case's words from `report` and
+/// the optional actors' `phrase`.
+pub fn render_check(sk: &Sketch, c: &FileCheck) -> String {
+    let p = &sk.program;
+    let faults = if c.faults.is_empty() {
+        "none".to_string()
+    } else {
+        c.faults.join("+")
+    };
+    let phrases: String = sk
+        .actors
+        .iter()
+        .filter(|a| {
+            a.flag
+                .as_ref()
+                .is_some_and(|f| c.flags.get(f) == Some(&true))
+        })
+        .map(|a| a.phrase.as_str())
+        .collect();
+    // The strongest assumed hypotheses: those no other assumed one implies.
+    let on = |k: usize| c.hypotheses.get(&p.hypotheses[k].key) == Some(&true);
+    let implied_by = |k: usize, by: usize| {
+        let mut stack = vec![by];
+        let mut seen = vec![false; p.hypotheses.len()];
+        while let Some(h) = stack.pop() {
+            for &t in &p.hypotheses[h].implies {
+                if t == k {
+                    return true;
+                }
+                if !seen[t] {
+                    seen[t] = true;
+                    stack.push(t);
+                }
+            }
+        }
+        false
+    };
+    let hyps: String = (0..p.hypotheses.len())
+        .filter(|&k| on(k) && !(0..p.hypotheses.len()).any(|b| b != k && on(b) && implied_by(k, b)))
+        .map(|k| format!(", {}", p.hypotheses[k].key))
+        .collect();
+    let mut size = String::new();
+    for piece in &p.report_size.0 {
+        match piece {
+            CPiece::Text(x) => size.push_str(x),
+            CPiece::Param(k) => {
+                let v = c
+                    .params
+                    .get(&sk.params[*k].name)
+                    .copied()
+                    .unwrap_or_default();
+                size.push_str(&v.to_string());
+            }
+            _ => {}
+        }
+    }
+    let verdict = match c.verdict {
+        Verdict::Holds => "holds",
+        Verdict::Fails => "FAILS",
+        Verdict::Inconclusive => "inconclusive",
+    };
+    let mut out = format!(
+        "{} {} with faults {faults}{phrases}{hyps} ({size}, {} states): {verdict}\n",
+        c.design, c.prop, c.states
+    );
+    let converge = p
+        .properties
+        .iter()
+        .any(|x| x.name == c.prop && matches!(x.kind, PropKind::Converge { .. }));
+    let stays = &sk.report.stays_wrong;
+    if let Some(cx) = &c.counterexample {
+        for s in &cx.prefix {
+            let _ = writeln!(out, "    - {}\n        [{}]", s.action, s.state);
+            cited(&mut out, s);
+        }
+        if converge {
+            if cx.cycle.is_empty() {
+                let _ = writeln!(out, "    then no steady step is left: {stays}");
+            } else {
+                let _ = writeln!(out, "    then these steady steps repeat, and {stays}:");
+                for s in &cx.cycle {
+                    let _ = writeln!(out, "    ~ {}\n        [{}]", s.action, s.state);
+                    cited(&mut out, s);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn cited(out: &mut String, s: &Step) {
+    if !s.sources.is_empty() {
+        let _ = writeln!(out, "        source: {}", s.sources.join(", "));
+    }
 }

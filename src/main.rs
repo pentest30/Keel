@@ -64,6 +64,13 @@ USAGE:
                                     that make it hold, and how the runs of each design end;
                                     with --sources (a JSON file citing the code of each kind
                                     of step, step.<kind>), each step of its traces cites it
+  keel sketch <file> --design <code> [--<param> <n>]... [--faults <list>] [--<flag>]...
+                     [--assume <h>]... [--withdraw <h>]... [--max-states <n>] [--json]
+                                    Checks one design of a sketch file: every property whose
+                                    optional actors are present (--<flag>, e.g. --manual), in
+                                    the file's order. A hypothesis not assumed is withdrawn.
+                                    --json: the checks as JSON, with the keys of the native
+                                    sketch's checks.
   keel sketch check <file>          Reads a sketch file (docs/sketch-format.md) and lists
                                     every error with the path of its field, or says how many
                                     designs, kinds of step and hypotheses it has.
@@ -162,6 +169,9 @@ fn main() -> ExitCode {
         Some("ablate") => ablate(&args[1..]),
         Some("sketch") if args.get(1).map(String::as_str) == Some("check") => {
             sketch_check(&args[2..])
+        }
+        Some("sketch") if args.get(1).is_some_and(|a| a.ends_with(".json")) => {
+            sketch_file_run(&args[1..])
         }
         Some("sketch") if args[1..].iter().any(|a| a == "--saga") => sketch_saga(&args[1..]),
         Some("sketch") if args[1..].iter().any(|a| a == "--presence") => {
@@ -1085,6 +1095,103 @@ fn sketch_check(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `keel sketch <file> --design <code> ...`: checks one design of a sketch file.
+fn sketch_file_run(args: &[String]) -> ExitCode {
+    use keel::sketch_interp::{check, config, properties_for, render_check};
+    let fail = |msg: String| {
+        eprintln!("{msg}\n\n{USAGE}");
+        ExitCode::from(1)
+    };
+    let file = &args[0];
+    let sk = match keel::sketch_file::load(file) {
+        Ok(sk) => sk,
+        Err(errs) => {
+            for e in errs {
+                eprintln!("{file}: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let param_names: Vec<String> = sk.params().iter().map(|p| p.name.clone()).collect();
+    let flag_names: Vec<String> = sk.actor_flags().iter().map(|f| f.to_string()).collect();
+    let (mut design, mut json, mut max_states) = (None, false, None);
+    let (mut params, mut faults, mut flags) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut assume, mut withdraw) = (Vec::new(), Vec::new());
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        let name = a.strip_prefix("--").unwrap_or("");
+        match a.as_str() {
+            "--json" => json = true,
+            "--design" | "--faults" | "--assume" | "--withdraw" | "--max-states" => {
+                let Some(v) = it.next() else {
+                    return fail(format!("{a} expects a value"));
+                };
+                match a.as_str() {
+                    "--design" => design = Some(v.clone()),
+                    "--faults" => faults.extend(v.split(',').map(str::to_string)),
+                    "--assume" => assume.push(v.clone()),
+                    "--withdraw" => withdraw.push(v.clone()),
+                    _ => match v.parse::<usize>() {
+                        Ok(n) if n > 0 => max_states = Some(n),
+                        _ => return fail("--max-states expects a positive number".into()),
+                    },
+                }
+            }
+            _ if param_names.iter().any(|p| p == name) => {
+                match it.next().map(|v| v.parse::<usize>()) {
+                    Some(Ok(n)) => params.push((name.to_string(), n)),
+                    _ => return fail(format!("{a} expects a number")),
+                }
+            }
+            _ if flag_names.iter().any(|f| f == name) => flags.push(name.to_string()),
+            _ => return fail(format!("unknown option '{a}' for keel sketch {file}")),
+        }
+    }
+    let Some(code) = design else {
+        return fail(format!("keel sketch {file} needs --design <code>"));
+    };
+    let Some(d) = sk.parse_code(&code) else {
+        let codes: Vec<String> = sk.designs().iter().map(|d| sk.code(d)).collect();
+        let shown = if codes.len() > 12 {
+            format!("{}, ...", codes[..12].join(", "))
+        } else {
+            codes.join(", ")
+        };
+        return fail(format!(
+            "unknown design '{code}': {} designs, such as {shown}",
+            codes.len()
+        ));
+    };
+    let cfg = match config(
+        &sk, &params, &faults, &flags, &assume, &withdraw, max_states,
+    ) {
+        Ok(c) => c,
+        Err(e) => return fail(e),
+    };
+    let mut checks = Vec::new();
+    for prop in properties_for(&sk, &cfg) {
+        match check(&sk, &d, &cfg, &prop) {
+            Ok(c) => checks.push(c),
+            Err(e) => {
+                eprintln!("{file}: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&checks).unwrap());
+    } else {
+        println!("Hypotheses:");
+        for (key, on) in sk.hypotheses().iter().zip(&cfg.hypotheses) {
+            println!("  {key} {}", if *on { "assumed" } else { "withdrawn" });
+        }
+        for c in &checks {
+            println!("{}", render_check(&sk, c));
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn sketch(args: &[String]) -> ExitCode {
