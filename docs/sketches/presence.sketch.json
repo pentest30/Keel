@@ -1,0 +1,321 @@
+{
+  "format": 1,
+  "sketch": "presence",
+  "note": "The presence case of src/sketch_presence.rs, written in the sketch format (M0, on paper). Each connection has an entry in a cache registry; the user's status lives in a database row.",
+  "params": [
+    { "name": "connections", "min": 1, "max": 3, "default": 2 }
+  ],
+  "max_states": 4000000,
+  "index": [
+    { "name": "conn", "size": "connections", "symmetric": true, "show": "c{n}" }
+  ],
+  "enums": [
+    { "name": "Status", "values": ["offline", "online", "busy"] },
+    { "name": "Entry", "values": ["absent", "fresh", "expired"], "show": { "absent": "-" } },
+    { "name": "UserStep", "values": ["pending", "row_loaded", "busy_saved"] }
+  ],
+  "phases": [
+    { "name": "phase", "over": "conn", "values": ["unopened", "open", "idle", "close", "done", "dead"] }
+  ],
+  "state": [
+    { "name": "live", "type": "conn -> bool" },
+    { "name": "closed", "type": "conn -> bool" },
+    { "name": "entries", "type": "conn -> Entry" },
+    { "name": "status", "type": "Status" },
+    { "name": "ver", "type": "ordinal" },
+    { "name": "counter", "type": "ordinal" },
+    { "name": "user", "type": "UserStep" },
+    { "name": "user_loaded", "type": "Status" }
+  ],
+  "holes": [
+    { "name": "cache", "options": ["separate", "atomic"], "as_built": "separate" },
+    { "name": "write", "options": ["loaded", "guarded", "versioned"], "as_built": "loaded", "within": [["guarded", "versioned"]] },
+    { "name": "hb", "flag": true },
+    { "name": "rec", "flag": true },
+    { "name": "tomb", "flag": true },
+    { "name": "excl", "flag": true }
+  ],
+  "constraints": [
+    "write == versioned => cache == atomic",
+    "excl => cache == separate && !tomb"
+  ],
+  "actors": [
+    { "name": "client", "per": "conn", "title": "{self} client" },
+    { "name": "cache", "title": "cache" },
+    { "name": "user", "title": "user", "optional": true },
+    { "name": "server", "per": "conn", "title": "{self} server" }
+  ],
+  "runs": [
+    {
+      "name": "open", "per": "conn", "phase": "open", "title": "{self} open handler", "steady": true,
+      "locals": [
+        { "name": "fresh_seen", "type": "set conn" },
+        { "name": "loaded_status", "type": "Status" },
+        { "name": "v", "type": "ordinal?" }
+      ],
+      "steps": [
+        { "key": "open.entry", "text": "the open handler writes the connection's entry in the registry",
+          "if": "write != versioned",
+          "do": ["entries[self] = fresh"],
+          "label": "{run} writes its entry (fresh)" },
+        { "key": "open.script", "text": "the open handler's script: writes the entry, deletes the expired ones, reads the registry, takes a version",
+          "if": "write == versioned",
+          "do": ["entries[self] = fresh", "fresh_seen = {c in conn | entries[c] == fresh}", "let gone = {c in conn | entries[c] == expired}", "entries[gone] = absent", "counter = new", "v = counter"],
+          "label": "{run} runs the script: writes its entry (fresh), deletes expired {gone}, fresh {fresh_seen}, takes a new version" },
+        { "key": "open.load", "text": "the open handler loads the status row",
+          "if": "write == loaded",
+          "do": ["loaded_status = status"],
+          "label": "{run} loads the row ({status})" },
+        { "key": "open.save", "text": "the open handler saves the status it decided, unless the value loaded is busy or unchanged",
+          "if": "write == loaded",
+          "do": ["let want = online"],
+          "cases": [
+            { "when": "loaded_status == busy", "label": "{run} saves nothing (busy loaded)" },
+            { "when": "loaded_status == want", "label": "{run} saves nothing ({want} loaded, unchanged)" },
+            { "do": ["status = want"], "label": "{run} saves {want}" }
+          ] },
+        { "key": "open.write", "text": "the open handler updates the status row with a condition the update checks",
+          "if": "write != loaded",
+          "do": ["let want = online"],
+          "cases": [
+            { "when": "v != none && ver >= v", "label": "{run}: update to {want} skipped (the row's version is not older)" },
+            { "when": "status == busy", "label": "{run}: update to {want} skipped (the row is busy)" },
+            { "do": ["status = want", "if v != none: ver = v"], "label": "{run}: update to {want} applied" }
+          ] }
+      ],
+      "end": ["phase[self] = live[self] ? idle : close"]
+    },
+    {
+      "name": "close", "per": "conn", "phase": "close", "title": "{self} close handler", "steady": true,
+      "locals": [
+        { "name": "fresh_seen", "type": "set conn" },
+        { "name": "expired_seen", "type": "set conn" },
+        { "name": "loaded_status", "type": "Status" },
+        { "name": "v", "type": "ordinal?" }
+      ],
+      "steps": [
+        { "key": "close.entry", "text": "the close handler removes the connection's entry",
+          "if": "cache == separate",
+          "do": ["entries[self] = absent", "if tomb: closed[self] = true"],
+          "label": "{run} {tomb ? 'removes its entry and marks the connection closed' : 'removes its entry'}" },
+        { "key": "close.read", "text": "the close handler reads the registry",
+          "if": "cache == separate",
+          "do": ["let all = {c in conn | entries[c] == fresh}", "fresh_seen = all - (excl ? {self} : {})", "expired_seen = {c in conn | entries[c] == expired}"],
+          "label": "{run} reads the registry: fresh {fresh_seen}{excl && self in all ? ' (its own {{self}} left out)' : ''}, expired {expired_seen}" },
+        { "key": "close.purge", "text": "the close handler deletes the entries it read as expired",
+          "if": "expired_seen != {}",
+          "do": ["let gone = expired_seen", "entries[gone] = absent", "expired_seen = {}"],
+          "label": "{run} deletes the entries it read as expired {gone}" },
+        { "key": "close.script", "text": "the close handler's script: removes the entry, deletes the expired ones, reads the registry",
+          "if": "cache == atomic",
+          "do": ["entries[self] = absent", "if tomb: closed[self] = true", "let all = {c in conn | entries[c] == fresh}", "fresh_seen = all - (excl ? {self} : {})", "let gone = {c in conn | entries[c] == expired}", "entries[gone] = absent", "if write == versioned: counter = new", "if write == versioned: v = counter"],
+          "label": "{run} runs the script: {tomb ? 'removes its entry and marks the connection closed' : 'removes its entry'}, deletes expired {gone}, fresh {fresh_seen}{write == versioned ? ', takes a new version' : ''}" },
+        { "end_if": "fresh_seen != {} && write != versioned" },
+        { "key": "close.load", "text": "the close handler loads the status row",
+          "if": "write == loaded",
+          "do": ["loaded_status = status"],
+          "label": "{run} loads the row ({status})" },
+        { "key": "close.save", "text": "the close handler saves the status it decided, unless the value loaded is busy or unchanged",
+          "if": "write == loaded",
+          "do": ["let want = fresh_seen != {} ? online : offline"],
+          "cases": [
+            { "when": "loaded_status == busy", "label": "{run} saves nothing (busy loaded)" },
+            { "when": "loaded_status == want", "label": "{run} saves nothing ({want} loaded, unchanged)" },
+            { "do": ["status = want"], "label": "{run} saves {want}" }
+          ] },
+        { "key": "close.write", "text": "the close handler updates the status row with a condition the update checks",
+          "if": "write != loaded",
+          "do": ["let want = fresh_seen != {} ? online : offline"],
+          "cases": [
+            { "when": "v != none && ver >= v", "label": "{run}: update to {want} skipped (the row's version is not older)" },
+            { "when": "status == busy", "label": "{run}: update to {want} skipped (the row is busy)" },
+            { "do": ["status = want", "if v != none: ver = v"], "label": "{run}: update to {want} applied" }
+          ] }
+      ],
+      "end": ["phase[self] = done"]
+    },
+    {
+      "name": "heartbeat", "per": "conn", "title": "{self} heartbeat", "steady": true,
+      "locals": [
+        { "name": "fresh_seen", "type": "set conn" },
+        { "name": "expired_seen", "type": "set conn" },
+        { "name": "loaded_status", "type": "Status" },
+        { "name": "v", "type": "ordinal?" }
+      ],
+      "steps": [
+        { "key": "heartbeat.entry", "text": "the server handles a heartbeat: writes the connection's entry",
+          "if": "!hb || cache == separate",
+          "cases": [
+            { "when": "tomb && closed[self]", "label": "{run} leaves the entry alone (connection marked closed)" },
+            { "do": ["entries[self] = fresh"], "label": "{run} writes its entry (fresh)" }
+          ] },
+        { "end_if": "!hb" },
+        { "key": "heartbeat.read", "text": "the heartbeat reads the registry",
+          "if": "cache == separate",
+          "do": ["fresh_seen = {c in conn | entries[c] == fresh}", "expired_seen = {c in conn | entries[c] == expired}"],
+          "label": "{run} reads the registry: fresh {fresh_seen}, expired {expired_seen}" },
+        { "key": "heartbeat.purge", "text": "the heartbeat deletes the entries it read as expired",
+          "if": "expired_seen != {}",
+          "do": ["let gone = expired_seen", "entries[gone] = absent", "expired_seen = {}"],
+          "label": "{run} deletes the entries it read as expired {gone}" },
+        { "key": "heartbeat.script", "text": "the heartbeat's script: writes the entry, deletes the expired ones, reads the registry",
+          "if": "cache == atomic",
+          "do": ["if !(tomb && closed[self]): entries[self] = fresh", "fresh_seen = {c in conn | entries[c] == fresh}", "let gone = {c in conn | entries[c] == expired}", "entries[gone] = absent", "if write == versioned: counter = new", "if write == versioned: v = counter"],
+          "label": "{run} runs the script: {tomb && closed[self] ? 'leaves the entry alone (connection marked closed)' : 'writes its entry (fresh)'}, deletes expired {gone}, fresh {fresh_seen}{write == versioned ? ', takes a new version' : ''}" },
+        { "key": "heartbeat.load", "text": "the heartbeat loads the status row",
+          "if": "write == loaded",
+          "do": ["loaded_status = status"],
+          "label": "{run} loads the row ({status})" },
+        { "key": "heartbeat.save", "text": "the heartbeat saves the status it decided, unless the value loaded is busy or unchanged",
+          "if": "write == loaded",
+          "do": ["let want = fresh_seen != {} ? online : offline"],
+          "cases": [
+            { "when": "loaded_status == busy", "label": "{run} saves nothing (busy loaded)" },
+            { "when": "loaded_status == want", "label": "{run} saves nothing ({want} loaded, unchanged)" },
+            { "do": ["status = want"], "label": "{run} saves {want}" }
+          ] },
+        { "key": "heartbeat.write", "text": "the heartbeat updates the status row with a condition the update checks",
+          "if": "write != loaded",
+          "do": ["let want = fresh_seen != {} ? online : offline"],
+          "cases": [
+            { "when": "v != none && ver >= v", "label": "{run}: update to {want} skipped (the row's version is not older)" },
+            { "when": "status == busy", "label": "{run}: update to {want} skipped (the row is busy)" },
+            { "do": ["status = want", "if v != none: ver = v"], "label": "{run}: update to {want} applied" }
+          ] }
+      ]
+    },
+    {
+      "name": "reconciler", "title": "reconciler", "steady": true,
+      "locals": [
+        { "name": "fresh_seen", "type": "set conn" },
+        { "name": "expired_seen", "type": "set conn" },
+        { "name": "loaded_status", "type": "Status" },
+        { "name": "v", "type": "ordinal?" }
+      ],
+      "steps": [
+        { "key": "reconciler.read", "text": "the reconciler reads the registry",
+          "if": "cache == separate",
+          "do": ["fresh_seen = {c in conn | entries[c] == fresh}", "expired_seen = {c in conn | entries[c] == expired}"],
+          "label": "{run} reads the registry: fresh {fresh_seen}, expired {expired_seen}" },
+        { "key": "reconciler.purge", "text": "the reconciler deletes the entries it read as expired",
+          "if": "expired_seen != {}",
+          "do": ["let gone = expired_seen", "entries[gone] = absent", "expired_seen = {}"],
+          "label": "{run} deletes the entries it read as expired {gone}" },
+        { "key": "reconciler.script", "text": "the reconciler's script: deletes the expired entries, reads the registry",
+          "if": "cache == atomic",
+          "do": ["fresh_seen = {c in conn | entries[c] == fresh}", "let gone = {c in conn | entries[c] == expired}", "entries[gone] = absent", "if write == versioned: counter = new", "if write == versioned: v = counter"],
+          "label": "{run} runs the script: deletes expired {gone}, fresh {fresh_seen}{write == versioned ? ', takes a new version' : ''}" },
+        { "key": "reconciler.load", "text": "the reconciler loads the status row",
+          "if": "write == loaded",
+          "do": ["loaded_status = status"],
+          "label": "{run} loads the row ({status})" },
+        { "key": "reconciler.save", "text": "the reconciler saves the status it decided, unless the value loaded is busy or unchanged",
+          "if": "write == loaded",
+          "do": ["let want = fresh_seen != {} ? online : offline"],
+          "cases": [
+            { "when": "loaded_status == busy", "label": "{run} saves nothing (busy loaded)" },
+            { "when": "loaded_status == want", "label": "{run} saves nothing ({want} loaded, unchanged)" },
+            { "do": ["status = want"], "label": "{run} saves {want}" }
+          ] },
+        { "key": "reconciler.write", "text": "the reconciler updates the status row with a condition the update checks",
+          "if": "write != loaded",
+          "do": ["let want = fresh_seen != {} ? online : offline"],
+          "cases": [
+            { "when": "v != none && ver >= v", "label": "{run}: update to {want} skipped (the row's version is not older)" },
+            { "when": "status == busy", "label": "{run}: update to {want} skipped (the row is busy)" },
+            { "do": ["status = want", "if v != none: ver = v"], "label": "{run}: update to {want} applied" }
+          ] }
+      ]
+    }
+  ],
+  "actions": [
+    { "key": "client.heartbeat", "text": "a connected client sends a heartbeat",
+      "for": "c in conn", "actor": "client(c)", "steady": true,
+      "guard": "live[c] && phase[c] == idle && !running(heartbeat(c))",
+      "do": ["start heartbeat(c)"],
+      "label": "{c} client sends a heartbeat" },
+    { "spawn": "reconciler", "guard": "rec" },
+    { "key": "cache.expiry", "text": "the entry of a connection no client refreshes expires",
+      "for": "c in conn", "actor": "cache", "steady": true,
+      "guard": "!live[c] && entries[c] == fresh",
+      "do": ["entries[c] = expired"],
+      "label": "{c}'s entry expires (no refresh)" },
+    { "key": "user.save", "text": "the user's busy status is saved",
+      "actor": "user", "steady": true,
+      "guard": "user == row_loaded",
+      "do": ["user = busy_saved", "let had = user_loaded", "user_loaded = offline"],
+      "cases": [
+        { "when": "had == busy", "label": "the user's save: nothing (busy loaded)" },
+        { "do": ["status = busy"], "label": "the user saves busy" }
+      ] },
+    { "for": "c in conn", "actions": [
+      { "key": "client.open", "text": "a client opens a connection; the server runs the open handler",
+        "actor": "client(c)", "steady": false,
+        "guard": "phase[c] == unopened && (c == first(conn) || phase[prev(c)] != unopened)",
+        "do": ["live[c] = true", "phase[c] = open"],
+        "label": "{c} opens" },
+      { "key": "client.close", "text": "a client closes its connection; the server runs the close handler",
+        "actor": "client(c)", "steady": false,
+        "guard": "live[c]",
+        "do": ["live[c] = false", "if phase[c] == idle: phase[c] = close"],
+        "label": "{c} closes" }
+    ] },
+    { "key": "user.load", "text": "the user sets busy: the row is loaded",
+      "actor": "user", "steady": false,
+      "guard": "user == pending",
+      "do": ["user = row_loaded", "user_loaded = status"],
+      "label": "the user sets busy: loads the row ({status})" }
+  ],
+  "faults": [
+    { "name": "lapse", "key": "fault.lapse", "text": "a live connection's heartbeats are missed and its entry expires",
+      "budget": 1,
+      "actions": [
+        { "for": "c in conn", "actor": "client(c)",
+          "guard": "live[c] && entries[c] == fresh",
+          "do": ["entries[c] = expired"],
+          "label": "FAULT lapse: {c}'s heartbeats are missed, its entry expires" }
+      ] },
+    { "name": "crash", "key": "fault.crash", "text": "a server stops: a handler, a heartbeat or a reconciler run stops between two steps, or a connection dies with no close handler",
+      "budget": 1,
+      "actions": [
+        { "for": "c in conn", "actor": "server(c)",
+          "guard": "phase[c] == open || phase[c] == close || phase[c] == idle || running(heartbeat(c))",
+          "do": ["let was = phase[c]", "live[c] = false", "stop heartbeat(c)", "if phase[c] != done: phase[c] = dead"],
+          "cases": [
+            { "when": "was == open", "label": "FAULT crash: {c}'s server stops, its open handler stops" },
+            { "when": "was == close", "label": "FAULT crash: {c}'s server stops, its close handler stops" },
+            { "when": "was == idle", "label": "FAULT crash: {c}'s server stops, it dies with no close handler" },
+            { "label": "FAULT crash: {c}'s server stops, its heartbeat run stops" }
+          ] },
+        { "actor": "reconciler",
+          "guard": "running(reconciler)",
+          "do": ["stop reconciler"],
+          "label": "FAULT crash: the reconciler run stops" }
+      ] }
+  ],
+  "hypotheses": [
+    { "key": "heartbeat_write_before_close",
+      "statement": "a connection's heartbeat writes its entry (its first step) before its close handler starts; the rest of a heartbeat that recomputes may come after",
+      "blocks": "close", "while": "at_first(heartbeat(self))" },
+    { "key": "heartbeat_before_close",
+      "statement": "a connection's heartbeat (a call on the connection) is done before its close handler starts",
+      "blocks": "close", "while": "running(heartbeat(self))",
+      "implies": ["heartbeat_write_before_close"] }
+  ],
+  "derived": [
+    { "name": "expected", "value": "user == busy_saved ? busy : (exists c in conn: live[c]) ? online : offline" }
+  ],
+  "properties": [
+    { "name": "converge", "converge": "status == expected",
+      "ends_by": [ { "name": "row", "value": "status" }, { "name": "expected", "value": "expected" } ] },
+    { "name": "manual", "always": "user == busy_saved => status == busy" }
+  ],
+  "scenarios": [
+    { "name": "conv/none", "property": "converge", "faults": [] },
+    { "name": "conv/lapse", "property": "converge", "faults": ["lapse"] },
+    { "name": "conv/crash", "property": "converge", "faults": ["crash"] },
+    { "name": "conv/lapse+crash", "property": "converge", "faults": ["lapse", "crash"] },
+    { "name": "manual", "property": "manual", "faults": [], "actors": ["user"] }
+  ],
+  "describe": "row {status}{write == versioned ? (ver == counter ? ' (latest version)' : ' (older version)') : ''} | registry: {for c in conn: '{c} {entries[c]}' sep ', '} | connected: {for c in conn if live[c]: '{c}' sep ', ' else 'none'}"
+}

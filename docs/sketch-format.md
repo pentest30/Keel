@@ -1,0 +1,471 @@
+# The sketch format (milestone M0, on paper)
+
+**Status:** this is a proposal on paper. No code reads it yet. It covers milestone M0 of the
+declarative sketches: the format, and two cases written in it:
+
+- [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of
+  `src/sketch_presence.rs`;
+- [`sketches/cache-aside.sketch.json`](sketches/cache-aside.sketch.json), the new case (A3).
+
+The decisions behind it, as validated on 19/12/2026:
+
+- **D1.** The file is JSON. Guards and effects are short expressions in strings, read by a
+  small hand-written parser.
+- **D2.** Step 1 covers sketches shaped like presence: fixed programs, and holes that choose
+  between variants. The saga and outbox sketches stay in Rust.
+- **D3.** The language is closed. A file holds no Rust. A missing construct is added to the
+  language, with its tests.
+
+The last section maps every construct of `advance` and `successors` in
+`src/sketch_presence.rs` to a line of the presence file.
+
+## 1. The file, field by field
+
+**Arrays wherever order matters.** Keel's `serde_json` is built without `preserve_order`, so
+the keys of a JSON object come back sorted, and a duplicate key silently replaces the first.
+Every collection whose order means something is therefore an array of objects, each with a
+`name` or `key`. These collections are holes, runs, steps, actions, faults, scenarios,
+hypotheses and state. Objects appear only as records, where order does not matter.
+
+**Notes.** Any object may carry a `note` field, which the interpreter ignores. JSON has no
+comments.
+
+| Field | Content |
+|---|---|
+| `format` | `1` |
+| `sketch` | the sketch's name. It is the `sketch` field of the export, and the name predictions refer to |
+| `params` | `{name, min, max, default}`. A size given on the command line must fall between `min` and `max` |
+| `max_states` | the default state budget. The command line can override it |
+| `index` | the sets of indices: `{name, size, symmetric, show}`. `size` names a parameter. `show` is the display name, with `{n}` counting from 1 (`c{n}` gives `c1`, `c2`) |
+| `enums` | `{name, values, show?}`. The first value is the initial one. `show` maps a value to another display text (`absent` → `-`) |
+| `phases` | per-index life cycles: `{name, over, values}`. This declares a variable `name: over -> phase`, whose initial value is the first value. A run can be bound to a phase (section 4) |
+| `state` | the shared variables: `{name, type}`. Each starts at the initial value of its type |
+| `holes` | the design's choices, in order: `{name, options, as_built, within?}` for a choice between options, `{name, flag: true}` for a flag that is off as built |
+| `constraints` | expressions over the holes. A design is valid when every constraint holds |
+| `actors` | who takes a step, as shown in traces and in the export: `{name, per?, title, optional?}`. An optional actor acts only in the scenarios that list it |
+| `runs` | the programs, in order (section 4) |
+| `actions` | the environment's moves, in order (section 5) |
+| `faults` | faults with a budget, in order (section 5) |
+| `hypotheses` | named restrictions on the interleaving (section 7) |
+| `derived` | named values computed from the state: `{name, value}` |
+| `properties` | `{name, always: P}` or `{name, converge: P, ends_by?}` (section 8) |
+| `scenarios` | the matrix's columns: `{name, property, faults, actors?}` |
+| `describe` | the template that describes a state in traces |
+
+## 2. Types and values
+
+| Type | Values | Initial value | Display |
+|---|---|---|---|
+| `bool` | `true`, `false` | `false` | `true`, `false` |
+| an enum `E` | its values | the first value | the value's name, or its `show` text |
+| an index `I` | `1` to `size(I)` | (none: only bound variables have this type) | the index's `show` text |
+| `set I` | sets of indices of `I` | `{}` | `{c1, c2}`, in index order |
+| `ordinal` | ordered values that are only compared | all ordinals equal | none: displaying an ordinal is an error |
+| `T?` (`ordinal?`, `E?`) | a value of `T`, or `none` | `none` | as `T`; displaying `none` is an error |
+| `I -> T` | one `T` per index | the initial `T` everywhere | not displayed whole |
+
+**Ordinals.** An ordinal is never displayed and never computed with. It is compared
+(`==`, `!=`, `<`, `<=`, `>`, `>=`), copied (`ver = v`), or given a new value with `new`, which
+is a value greater than every ordinal in the state. After each step, the interpreter
+renumbers ordinals densely and keeps their order, as `renumbered` does. A `none` takes no
+part in the renumbering. This keeps the state space finite.
+
+## 3. Expressions, statements and templates
+
+### Expressions
+
+```
+expr     := cond
+cond     := implies ( '?' expr ':' expr )?
+implies  := or ( '=>' implies )?
+or       := and ( '||' and )*
+and      := not ( '&&' not )*
+not      := '!' not | cmp
+cmp      := sum ( ( '==' | '!=' | '<' | '<=' | '>' | '>=' | 'in' ) sum )?
+sum      := atom ( ( '+' | '-' ) atom )*            -- set union and difference only
+atom     := 'true' | 'false' | 'none' | 'new' | 'self'
+          | name | name '[' expr ']'
+          | '(' expr ')'
+          | '{' '}' | '{' expr ( ',' expr )* '}'     -- set literal
+          | '{' var 'in' INDEX '|' expr '}'          -- set comprehension
+          | ( 'exists' | 'forall' ) var 'in' INDEX ':' expr
+          | 'running' '(' run ')' | 'at_first' '(' run ')' | 'at' '(' run ',' KEY ')'
+          | 'first' '(' INDEX ')' | 'prev' '(' expr ')'
+          | STRING                                   -- only inside templates
+run      := RUN | RUN '(' expr ')'
+```
+
+- `&&`, `||`, `=>` and `? :` evaluate only what they need. `prev(first(I))` is an error, so
+  guard it with `c == first(conn) || …`.
+- A quantifier's body runs as far right as it can, so put it in parentheses inside a larger
+  expression.
+- A quantifier or a comprehension ranges over an index set only, never over the state.
+- **Names.** A name resolves, in this order, to:
+  - a variable bound by `for`, `exists`, `forall` or a comprehension;
+  - `let`;
+  - a local of the run;
+  - a derived value;
+  - a state variable or a phase;
+  - a hole.
+
+  An enum value (`fresh`, `busy`, `close`) is read according to the type the expression
+  expects. A variable and an enum value with the same name is an error. Run names have
+  their own namespace: they appear only in `running`, `at_first`, `at`, `start`, `stop`,
+  `spawn`, `blocks` and `actor`.
+- **Run predicates.**
+  - `running(r)`: the run is in progress.
+  - `at_first(r)`: it is in progress and has not taken a step yet.
+  - `at(r, key)`: it is in progress and its next step is `key`.
+
+### Statements
+
+Statements are the strings of a `do`, applied in order. Each one sees the state left by the
+one before.
+
+```
+stmt := 'let' name '=' expr                  -- a value for the rest of the step and its label
+      | name '=' expr                        -- a variable or a local
+      | name '[' expr ']' '=' expr           -- one element; with a set index, every element of the set
+      | 'if' expr ':' stmt
+      | 'start' run | 'stop' run
+```
+
+- Assigning a phase starts or stops the run bound to it (section 4).
+- `start` and `stop` act only on runs that are not bound to a phase.
+- `stop` ends a run without its `end`, and resets its locals.
+
+### Templates
+
+Labels, run and actor titles, and `describe` are templates. A template is text with holes:
+
+- `{expr}` displays a value (section 2).
+- `{for v in I [if P]: 'item' sep 'text' [else 'text']}` displays `item` for each index that
+  satisfies `P`, separated by `sep`. If no index satisfies `P`, it displays the `else` text.
+- In a template, `{` always opens a hole. A hole ends at its matching `}`, so `{{self}}` is
+  the hole of the set literal `{self}` and displays `{c1}`.
+- A string in single quotes inside a hole is itself a template.
+- `{run}` is the title of the current run, and `{self}` the index it serves.
+
+**A label also identifies its transition.** The explorer interns labels by their text, and
+a label that is under strong fairness in one step and not in another trips a `debug_assert`
+(`explore.rs`). Two steps whose labels can render the same text must therefore have the
+same `steady` value.
+
+- **Effect on verdicts.** For `converge`, `bottom_components` and `fair_cycle_in` use only
+  the `steady` flag (`g.fair`), not the fairness class. The wording of labels does not
+  change presence verdicts.
+- **Labels in this file.** The presence file still copies the native labels word for word,
+  so that traces read the same and the step keys of a trace can be compared directly.
+
+## 4. Runs, steps and the flow of control
+
+**A run** is a program with a position and locals: `{name, per?, phase?, title, steady,
+locals, steps, end?}`.
+
+- With `per`, there is at most one run of that kind per index, and `self` is that index.
+  Without `per`, the run is unique.
+- **Locals.** The locals start at their initial values and are reset when the run ends.
+- **`end`.** Statements applied in the same transition, once the last step is done.
+- **Steadiness.** Every step of a run is steady when the run's `steady` is true.
+
+**A step** is `{key, text, if?, do?, label}`, or `{key, text, if?, do?, cases}`. A `cases`
+entry is `{when?, do?, label}`.
+
+- The step applies its `do`.
+- It then takes the first case whose `when` holds, evaluated on the state the `do` left. A
+  case without `when` comes last.
+- It applies that case's `do`.
+- The label is rendered at the end, on the final state, with every `let` visible.
+- One step is one transition: one real wait, or one atomic operation of the store
+  (fidelity rules 1 and 2).
+
+**`if` skips a step; it never makes the run wait.** The next step is chosen as soon as the
+previous step ends, in the same transition, on the state that step left. It is the first
+following step whose `if` holds.
+
+- **End marker.** An `{end_if: P}` element ends the run there when `P` holds.
+- **Last step.** When no step is left, the run ends.
+- **Scope of `if` and `end_if`.** Both read only holes, locals and `self`. A condition on
+  shared state would be a hidden restriction on the order (section 6 of the spec).
+  `keel sketch check` rejects it. The only ways to make a run wait are hypotheses
+  (section 7).
+
+**A run starts in one of three ways:**
+
+1. **Bound to a phase** (`"phase": "close"`). The run is in progress exactly while its index
+   is in that phase.
+   - Setting the phase starts the run at its first step. Setting it to the same value does
+     nothing.
+   - Leaving the phase stops the run, as a crash does.
+   - Its `end` must leave the phase. The open handler's `end` sets `idle`, or `close` when
+     the client has gone, which starts the close handler in the same transition (`finish`).
+2. **By `start r(i)`** in an action. The run is placed at its first step. `client.heartbeat`
+   does this and takes no step itself.
+3. **By `spawn`** in the action list: `{spawn: r, guard}`. When `r` is not running and the
+   guard holds, the run starts and takes its first step in the same transition. That
+   transition has the key, label, actor and steadiness of that first step. The reconciler
+   starts this way. `spawn` has no key of its own, and applies only to a run without `per`.
+
+## 5. Actions, faults and actors
+
+**An action** is the environment's move: `{key, text, for?, actor, steady, guard, do,
+label}`, or the same with `cases`.
+
+- `for: "c in conn"` produces one action per index.
+- A group `{for, actions: [...]}` takes the indices in the outer loop and the actions in
+  the inner one. Clients use it: for each index, open, then close.
+
+**A fault** is `{name, key, text, budget, actions}`.
+
+- Its actions take the action form, without `steady`: a fault is never steady.
+- They share the fault's key and its budget, which the interpreter counts in the state.
+- A fault acts only in the scenarios that list it.
+- A program never contains a fault (section 6 of the spec).
+
+**Actors.** `actor` names a declared actor (`client(c)`, `cache`), or a run (`reconciler`,
+`write(w)`), whose title is then used. A run's steps have the run as their actor.
+
+## 6. The order of successors
+
+The successors of a state come in this order:
+
+1. **The steps of runs in progress.**
+   - For each index set, in declaration order, and for each index: the runs of that set,
+     in declaration order.
+   - Then the unique runs, in declaration order.
+   - A run blocked by an assumed hypothesis takes no step.
+2. **The actions,** in declaration order. An action with `for` goes through the indices; a
+   group interleaves its actions per index.
+3. **The faults,** in declaration order, while their budget lasts.
+
+For presence, this order gives the order of `successors`:
+
+1. for each connection, its handler (open or close, only one can run at a time, since they
+   are bound to phases), then its heartbeat;
+2. the reconciler in progress;
+3. heartbeat sends;
+4. the reconciler starting;
+5. expiries;
+6. the user's save;
+7. for each connection, open, then close;
+8. the user's load;
+9. lapse, then crash (per connection, then the reconciler).
+
+## 7. Holes, designs and hypotheses
+
+**Designs.**
+
+- **Order.** Designs are the product of the holes in declaration order: the first hole is
+  the outer loop, and options and flags follow their declared order. Designs that break a
+  constraint are dropped, and a stable sort by the number of changes puts the design as
+  built first. Hence the order of `cache, write, hb, rec, tomb, excl`: it gives the native
+  matrix's row order and design codes.
+- **The code.** The values of the choice holes joined with `+`, then `+name` for each flag
+  that is on (`separate+guarded+rec`). The native code writes `atomic+versioned` even for
+  `separate+versioned`, but that design breaks the constraint, so the two never differ.
+- **Changes.** The number of holes whose value differs from the design as built.
+- **`within`.** Option `a` is within option `b` when `a` is the value as built, when `a == b`,
+  or when the pair `(a, b)` is in the transitive closure of the hole's `within` pairs. A flag
+  that is off is within everything. One design is within another when this holds hole by
+  hole.
+  - `keel sketch check` rejects a cycle among the pairs.
+  - It computes the closure.
+
+**A hypothesis** is `{key, statement, blocks, steps?, while, implies?}`.
+
+- **Meaning when assumed.** The run named in `blocks` takes no step while `while` holds. With
+  `steps`, only those steps are blocked. `self` is the index of the blocked run.
+- **Withdrawn.** The restriction is lifted.
+- **`implies`.** `implies` lists the hypotheses this one makes true.
+  - The values explored, the deduplication, the weakest-first order and the error on a
+    contradictory combination follow `Values::effective` and `runs`.
+  - The error message: "A is assumed but B withdrawn: the first implies the second".
+- **Without a source.** A hypothesis with no source is explored both ways. A verdict that
+  depends on it is CONDITIONAL.
+
+## 8. Properties and scenarios
+
+- **`always: P`** is an invariant, as `manual` is. A counterexample stops at the first state
+  that breaks it.
+- **`converge: P`.** Every state of every bottom component of the graph of steady steps
+  satisfies `P`. This is the rule of `check` for `Prop::Converge`.
+  - `ends_by` names the values that sort wrong ends into kinds, for `--every-end`.
+  - For presence, these are `row` and `expected`: the same JSON keys as `WrongEnd`.
+- **A scenario** is a column of the matrix. It names the faults allowed, the optional actors
+  present, and the property checked.
+- **The minimal designs** are computed for each `converge` scenario, as `matrix` does for
+  each fault set.
+
+## 9. What `keel sketch check` rejects
+
+Each error gives the path of the field (`runs[1].steps[3].do[2]`). For an expression, it
+also gives the column within the string.
+
+The errors listed in section 4 of the spec:
+
+- an unknown variable, type, index, hole, option, hypothesis, run, step key, fault, actor or
+  scenario;
+- a step or an action without a key, or a key used twice (a key belongs to one step, one
+  action or one fault);
+- a constraint no design satisfies;
+- a step whose `if` no valid design satisfies, a static check that needs no exploration;
+- a hypothesis that names a run or a step that does not exist;
+- a property or a derived value that does not evaluate on the state (types, names).
+
+Added by writing the two files:
+
+- an `if` or an `end_if` that reads shared state;
+- a run whose program is empty in some valid design;
+- a phase-bound run whose `end` does not leave the phase;
+- the design as built breaking a constraint;
+- a cycle among `within` pairs, or among `implies`;
+- a variable and an enum value with the same name;
+- displaying an ordinal or a `none`;
+- `spawn` on a run that has `per`;
+- `start` or `stop` on a phase-bound run;
+- a template with an unbalanced hole.
+
+## 10. Where the file differs from the native sketch on purpose
+
+- **The order of keys.** A key's `text` is written on its step. The order of kinds (used for
+  "Kinds of step with no source") is the order of the file: the runs, then the actions,
+  then the faults. In `STEPS`, the client and user kinds come in another order
+  (`client.open` before `client.heartbeat`). The differential test compares these lists as
+  sets.
+- **A run's locals.** The open and close handlers have their own locals, where the native
+  sketch shares `Conn::run`. A run that is not in progress always has its initial values,
+  so the number of states is the same.
+- **`v: ordinal?`** replaces the pair `(v, versioned)`, and `UserStep` replaces
+  `manual: u8`. Both are bijections, so the counts are the same.
+- **Symmetry.** The representative of a class may differ from the native one, but the number
+  of states may not (section 4 of the spec).
+  - **The guard of `client.open`** (`prev`) is not symmetric. It stays exact because every
+    unopened connection is in the same state, with no entry and no bit in any set.
+  - **Its replacement.** A guard "any unopened connection" would give the same states, with
+    more transitions.
+  - **Proof.** `check` cannot prove this in general, so the guide will say so.
+
+## 11. What cache-aside added to the language
+
+Cache-aside was written after presence, against the grammar above. It needed:
+
+- two symmetric index sets (readers, writers), so the symmetry is the product of the
+  permutations of each set;
+- an optional ordinal in the shared state (`cache: ordinal?`, an entry that is absent);
+- `in`, and `+` with a singleton (`leases + {self}`);
+- `at(run, key)`, and a hypothesis limited to some `steps` of the blocked run;
+- a run as the actor of a fault (`write(w)`).
+
+Every one of these is in the grammar above. None needs new semantics.
+
+**Not modelled, as the file's `note` says:**
+
+- time, so there is no TTL, no lease expiry, and no delay between the two deletes of
+  `double`;
+- eviction, and a delete that fails (only a crash between two steps).
+
+**No verdict is stated.** The predictions for the variants will be frozen at M5, before the
+first run.
+
+## 12. Mapping: `advance` and `successors` → the presence file
+
+The left column cites `src/sketch_presence.rs` at `5778f39`. The right column gives lines of
+`sketches/presence.sketch.json`.
+
+### `advance` (lines 882-1012) and the functions it calls
+
+| Native construct | Lines | File lines | How |
+|---|---|---|---|
+| `t = s.clone()`, `r = run_of(s, w)`, `who = w.name()` | 883-885, 520-527, 736-742 | 50, 89, 138, 188 (`title`); `{run}` in every label | a run's title is a template on `self` |
+| `OWN`: the change `w.own()` makes to its entry | 887-889, 530-536 | 57-60, 97-100, 146-151 | one `*.entry` step per run that has one; the reconciler has none |
+| `own_change`, close: remove the entry, and with `tomb` mark the connection, two labels | 841-849 | 99-100 | `if tomb: closed[self] = true`, and a conditional label |
+| `own_change`, heartbeat with `tomb` and a marked connection: leave it | 850-852 | 149 | a case of `heartbeat.entry` |
+| `own_change`, otherwise write `fresh` | 853-856 | 59, 150 | |
+| The step after `OWN`: open with `guarded` → `WRITE`; open → `LOAD`; heartbeat without `hb` → end; otherwise `READ` | 890-895 | 66, 70, 78 (open); 152 (`end_if: !hb`); 102, 154 | the `if` of each following step; an `end_if` |
+| `READ`: `read()`, fresh and expired as sets | 899, 808-818 | 103, 155, 198 | comprehensions `{c in conn \| …}` |
+| `READ`: `left_out` (`excl`, the close handler's own entry) | 900-901, 775-780 | 103 | `fresh_seen = all - (excl ? {self} : {})` |
+| `READ`: the locals `fresh`, `expired` | 902-904 | 103, 155, 198 | assignments to `fresh_seen`, `expired_seen` |
+| `READ` → `PURGE` if something expired, else `after_read` | 905-909 | 106, 158, 201 | the `if` of `*.purge` |
+| `READ` label, with `left_out_name` | 910-917, 783-789 | 104, 156, 199 | `{excl && self in all ? ' (its own {{self}} left out)' : ''}` |
+| `PURGE`: `purge(r.expired)`, whatever the entries hold now | 921, 821-827 | 107, 159, 202 | `entries[gone] = absent`, where `gone` is the set read |
+| `PURGE`: `expired = 0` | 922 | 107, 159, 202 | `expired_seen = {}` |
+| `PURGE` label, and the step after it (`after_read`) | 923-929 | 108, 160, 203 | `let gone`; the `if` of the following steps |
+| `SCRIPT`: the run's own change first | 932-935 | 63, 111, 163 | the first statements of `do` |
+| `SCRIPT`: read after the change, `left_out`, purge | 936-938 | 63, 111, 163, 206 | comprehensions, then `entries[gone] = absent` |
+| `SCRIPT`: `counter += 1` with `versioned` | 939-943 | 63, 111, 163, 206 | `counter = new` (counter is always the largest ordinal) |
+| `SCRIPT`: `m.fresh`, `m.v`, `m.versioned` | 944-949 | 63, 111, 163, 206 | `fresh_seen = …`, `v = counter` |
+| `SCRIPT` label, with ", takes a new version" | 950-967 | 64, 112, 164, 207 | conditional fragments |
+| `SCRIPT` → `WRITE` with `versioned`, else `after_read` | 955-959 | 113 (`write != versioned`); 78, 127, 178, 221 | `end_if` and `if` |
+| `LOAD` | 969-973 | 65-68, 114-117, 165-168, 208-211 | `loaded_status = status` |
+| `SAVE`: `target(w, fresh)`, `recomputed` | 975, 791-806 | 71, 120, 171, 214 | `let want = online`, or `fresh_seen != {} ? online : offline` |
+| `SAVE`: three branches (busy loaded; unchanged; saves) | 976-984 | 73-75, 122-124, 173-175, 216-218 | `cases` |
+| `WRITE`: three branches (version not older; busy; applied, `ver = v`) | 986-1002 | 81-83, 130-132, 181-183, 224-226 | `cases`; `if v != none: ver = v` |
+| `pc => unreachable!` | 1004 | none needed | a program is a list: no step number can be unknown |
+| `next == 0` → `finish`, else `pc = next` | 1006-1010 | section 4 of this document | the flow of control: `if`, `end_if`, end of list |
+| `finish`, open: `Idle` if the client is connected, else `Close` and its first step | 862-871 | 86 | `end: phase[self] = live[self] ? idle : close` |
+| `finish`, close: `Done` | 872-875 | 135 | `end: phase[self] = done` |
+| `finish`, heartbeat and reconciler: reset the run | 876-877 | 138, 188 | end of program: locals reset |
+| `first_pc`: open with `versioned` → `SCRIPT`, else `OWN` | 754-755 | 58, 62 | the `if` of the first steps |
+| `first_pc`: heartbeat without `hb` → `OWN`; `atomic` → `SCRIPT`; reconciler → `READ`; otherwise `OWN` | 756-759 | 147, 162; 110, 205; 197; 98 | likewise |
+| `after_read`: `versioned` → `WRITE`; close that saw a fresh entry → end; `guarded` → `WRITE`; `loaded` → `LOAD` | 765-772 | 113; 114, 118, 126 (and likewise for each run) | `end_if`, then the `if` of `load`, `save`, `write` |
+| `set(mask)`, the display of a set | 829-835 | section 2 | the display of `set conn` |
+
+### `successors` (lines 1094-1290) and `Presence::successors`
+
+| Native construct | Lines | File lines | How |
+|---|---|---|---|
+| `push`: `renumbered(next)` on every successor | 1100, 1015-1039 | 25-26, and the `v` locals (54, 94, 143, 193) | the `ordinal` type; renumbering by the interpreter |
+| `push`: `steady`, `kind`, `actor` | 1096-1105 | the `steady`, `key` and `actor` fields | |
+| `run(w, at)`: the step's kind and actor `Run(w)` | 1106, 686-734 | the `key` of each step | the actor of a run step is the run |
+| Runs in progress, for each connection: the handler, then the heartbeat | 1109-1129 | 49-187 (order of `runs`) | section 6, point 1 |
+| `waits`: the hypotheses that hold back the close handler | 1111-1116 | 297-303 | `blocks: close`, `while: at_first(heartbeat(self))` or `running(heartbeat(self))` |
+| `match c.handler`: `Open` → open, `Close` → close | 1117-1121 | 50, 89 (`phase`) | runs bound to phases |
+| Heartbeat in progress | 1125-1128 | 138 | |
+| Reconciler in progress | 1130-1133 | 188 | a unique run, after the runs per index |
+| A connected client sends a heartbeat | 1136-1148 | 232-236 | `start heartbeat(c)`, steady |
+| The reconciler starts and takes its first step in the same transition | 1149-1154 | 237 | `spawn`, `guard: rec` |
+| The entry of a disconnected client expires | 1156-1167 | 238-242 | |
+| The user's save: nothing if busy was loaded; `manual_loaded` reset | 1168-1179 | 243-250 | `let had`, `user_loaded = offline`, `cases` |
+| Open, in order (connection `i` after `i − 1`) | 1183-1195 | 251-256 | `first(conn)`, `prev(c)`; section 10 for symmetry |
+| Close: `live = false`; from `Idle`, starts the close handler | 1196-1209 | 257-261 | `if phase[c] == idle: phase[c] = close` |
+| The user's load | 1211-1224 | 263-267 | not steady |
+| `lapse` fault, budget `lapses` | 1226-1246 | 270-277 | |
+| `crash` fault per connection: four labels by phase, `live = false`, both runs stopped, `Dead` unless `Done` | 1247-1276 | 278-289 | `let was`, `stop heartbeat(c)`, a phase change that stops the handler, `cases` |
+| `crash` fault on the reconciler, same budget | 1277-1287 | 290-293 | the fault's second action |
+| `Presence::successors`: `symmetric` | 1354-1364, 1042-1084 | 10 (`symmetric: true`) | exact symmetry reduction by the interpreter |
+| `Presence::successors`: `fair: x.steady` | 1359-1360 | the `steady` fields | |
+
+### The rest, for completeness
+
+| Native construct | Lines | File lines |
+|---|---|---|
+| `State`, `Conn`, `Run`, `Handler`, `Entry`, `Status` | 415-496 | 12-29, 51-55, 90-95, 139-144, 189-194 |
+| `lapses`, `crashes` | 494-495 | 271, 279 (`budget`) |
+| `Design::all`, `changes`, `within`, `code`, `parse` | 113-221 | 30-41, section 7 |
+| `fault_sets`, `matrix` | 252-259, 1683-1735 | 313-319 |
+| `STEPS` (33 kinds) | 563-666 | the `text` of each step, action and fault |
+| `HYPOTHESES`, `Values::effective`, `runs` | 327-412, 674-683 | 296-304 |
+| `expected` | 1292-1300 | 306 |
+| `describe` | 1302-1336 | 320 |
+| `check`, `Prop::Manual`, `Prop::Converge` | 1575-1621 | 309-311 |
+| `wrong_ends` (`row`, `expected`) | 1635-1668 | 310 (`ends_by`) |
+
+Every construct of `advance` and `successors` has a line in the file.
+
+- **Unmapped native lines.** Only `unreachable!` (line 1004) has none, because a program in a
+  list cannot have an unknown step number.
+- **The 33 keys of `STEPS`.** Each appears exactly once in the file.
+
+## 13. Open points for M1
+
+- **Equivalence.** The differential test compares verdicts, state counts and counterexample
+  lengths. It also compares the sequence of step keys in each trace, and the sets of
+  kinds without a source.
+- **Labels and fairness.** Presence copies the native labels. Another sketch could have two
+  labels with the same text but different steadiness, which `check` cannot see statically.
+  The interpreter will report it as an error, not as a `debug_assert`.
+- **The compact state** (M3). The layout is computed from the declarations:
+  - one byte per enum value, phase or bool;
+  - a bitmask per `set I`;
+  - a rank per ordinal;
+  - per run: a position and its locals.
