@@ -1227,6 +1227,10 @@ src/sketch_presence.rs `keel sketch --presence`: a decision that reads a cache a
 src/sourcing.rs        Sketch steps and hypotheses cited from a sources file; structured counterexample export
 src/predictions.rs     Predictions frozen by SHA-256 before a calculation, and their comparison
 tests/sketch_presence.rs  The presence sketch's findings, one test each
+src/sketch_lang.rs     Sketch files: the expression, statement and template language (docs/sketch-format.md)
+src/sketch_file.rs     Sketch files: reading, typing and checking; `keel sketch check <file>` lists every error with its field path
+src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file> --design <code>` checks one design (a hypothesis not given is withdrawn until M4)
+tests/sketch_differential.rs  The presence file equals the native sketch at 1 connection (720 checks)
 docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
 ```
 
