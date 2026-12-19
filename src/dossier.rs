@@ -375,7 +375,7 @@ fn excerpt(f: &Found, q: &HashMap<String, String>) -> Result<Value, Failure> {
     let citation: Citation = citations(&s)
         .into_iter()
         .find(|c| c.id == *id)
-        .expect("a citation found by id is listed");
+        .ok_or_else(|| (404, format!("unknown citation '{id}'")))?;
     let at = locate(&e.source, s.commit.as_deref()).map_err(|m| (422, m))?;
     let Some(line) = e.line else {
         return Err((422, format!("citation '{id}' names no line")));

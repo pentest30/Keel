@@ -365,6 +365,15 @@ fn an_unknown_citation_is_refused() {
             "/api/dossiers/presence-2/excerpt?citation=step.nothing/0",
             404,
         ),
+        // A citation's index is written one way only.
+        (
+            "/api/dossiers/presence-2/excerpt?citation=step.close.read/00",
+            404,
+        ),
+        (
+            "/api/dossiers/presence-2/excerpt?citation=step.close.read/%2B0",
+            404,
+        ),
         (
             "/api/dossiers/presence-2/excerpt?citation=src%2Fhub.ts",
             404,

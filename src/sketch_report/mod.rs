@@ -442,8 +442,12 @@ pub fn find_citation<'a>(
     sources: &'a Sources,
     id: &str,
 ) -> Option<(String, &'a crate::evidence::Evidence)> {
-    let (fact, n) = id.rsplit_once('/')?;
-    let n: usize = n.parse().ok()?;
+    let (fact, digits) = id.rsplit_once('/')?;
+    let n: usize = digits.parse().ok()?;
+    // Only the ids `citations` writes: `0` names a citation, `00` and `+0` none.
+    if n.to_string() != digits {
+        return None;
+    }
     let items = match fact.strip_prefix("contradicted_by.") {
         Some(key) => sources.contradicted_by.get(key)?,
         None => sources.evidence.get(fact)?,
