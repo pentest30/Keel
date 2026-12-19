@@ -267,13 +267,16 @@
   }
 }
 
+/* Transitions get 0s, not a short duration: `transition-property` is `all` unless set, so
+ * any duration would give every element a transition, and an element would keep the colour
+ * it had (the light theme's, before the theme is applied) until the page draws a frame. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
   ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }
