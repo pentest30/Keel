@@ -24,6 +24,7 @@ fn serve(dir: &std::path::Path) -> Handle {
         data_dir: dir.to_path_buf(),
         jobs: 1,
         max_queued: 8,
+        dossiers: None,
     })
     .unwrap()
 }

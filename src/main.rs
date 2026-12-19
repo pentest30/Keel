@@ -138,8 +138,10 @@ USAGE:
   keel adr <bundle.json>             Render a bundle as a Markdown ADR
   keel reproduce <bundle.json | report.json>
                                     Re-run an exported bundle or comparison; check it is identical
-  keel serve [--addr 127.0.0.1:8080] [--data <dir>] [--jobs <n>]
-                                    Start the local web UI and HTTP API
+  keel serve [--addr 127.0.0.1:8080] [--data <dir>] [--jobs <n>] [--dossiers <dir>]
+                                    Start the local web UI and HTTP API. --dossiers: serve
+                                    the dossiers of <dir> (each a directory with a
+                                    dossier.json) under /api/dossiers, read-only
   keel mcp                           Serve the Model Context Protocol on stdin/stdout
                                     (tools for Claude and other MCP clients)
   keel workload <preset>             Print a workload preset as JSON (a template)
@@ -625,6 +627,7 @@ fn serve(args: &[String]) -> ExitCode {
         match a.as_str() {
             "--addr" => cfg.addr = v,
             "--data" => cfg.data_dir = v.into(),
+            "--dossiers" => cfg.dossiers = Some(v.into()),
             "--jobs" => match v.parse() {
                 Ok(n) if n >= 1 => cfg.jobs = n,
                 _ => {

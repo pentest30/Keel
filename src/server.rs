@@ -37,6 +37,8 @@ pub struct Config {
     pub jobs: usize,
     /// Most runs waiting in the queue; further submissions are refused (429).
     pub max_queued: usize,
+    /// The directory of dossiers served under `/api/dossiers` (`crate::dossier`).
+    pub dossiers: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -46,6 +48,7 @@ impl Default for Config {
             data_dir: PathBuf::from("keel-data"),
             jobs: 1,
             max_queued: 16,
+            dossiers: None,
         }
     }
 }
@@ -67,6 +70,7 @@ struct State {
     detail_cache: Mutex<HashMap<(String, String), Value>>,
     stopping: AtomicBool,
     allowed_hosts: Vec<String>,
+    dossiers: Option<crate::dossier::Dossiers>,
 }
 
 pub struct Handle {
@@ -296,6 +300,7 @@ pub fn start(cfg: Config) -> Result<Handle, String> {
         detail_cache: Mutex::new(HashMap::new()),
         stopping: AtomicBool::new(false),
         allowed_hosts,
+        dossiers: cfg.dossiers.map(|root| crate::dossier::Dossiers { root }),
     });
     state
         .load()
@@ -454,6 +459,18 @@ fn route(st: &State, req: &mut Request) -> Reply {
         (Method::Get, ["app.js"]) => text("text/javascript; charset=utf-8", APP_JS),
         (Method::Get, ["style.css"]) => text("text/css; charset=utf-8", STYLE_CSS),
         (Method::Get, ["meta"]) => meta(),
+        (Method::Get, ["api", "dossiers", rest @ ..]) => {
+            match crate::dossier::api(st.dossiers.as_ref(), rest, &query) {
+                Ok(crate::dossier::Body::Json(v)) => json_reply(200, &v),
+                Ok(crate::dossier::Body::File(body)) => Reply {
+                    status: 200,
+                    body,
+                    content_type: "application/json",
+                    disposition: None,
+                },
+                Err((code, e)) => err(code, e),
+            }
+        }
         (Method::Post, ["problems"]) => match read_body(req, MAX_BODY) {
             Ok(b) => post_problem(st, &b),
             Err(r) => r,

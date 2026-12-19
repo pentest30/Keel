@@ -7,6 +7,7 @@ pub mod bundle;
 pub mod catalog;
 pub mod compare;
 pub mod control;
+pub mod dossier;
 pub mod engine;
 pub mod evidence;
 pub mod exceptions;

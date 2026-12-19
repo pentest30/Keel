@@ -101,6 +101,31 @@ fn stable(mut r: Value) -> Value {
     r
 }
 
+/// The verdict tables of a text output, as it writes them: each from its `design` line to
+/// the blank line after it. The web interface's tests compare what it shows to them.
+fn table_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for l in text.lines() {
+        if l.starts_with("design ") {
+            inside = true;
+        }
+        if inside {
+            out.push_str(l.trim_end());
+            out.push('\n');
+            if l.trim().is_empty() {
+                inside = false;
+            }
+        }
+    }
+    out
+}
+
+/// `presence-1.report.json` -> `presence-1.tables.txt`.
+fn tables_file(f: &Fixture) -> PathBuf {
+    Path::new(DIR).join(f.file.replace(".report.json", ".tables.txt"))
+}
+
 #[test]
 fn the_fixtures_are_what_keel_writes() {
     let update = std::env::var_os("KEEL_UPDATE_FIXTURES").is_some();
@@ -111,12 +136,20 @@ fn the_fixtures_are_what_keel_writes() {
         } else {
             dir.join(f.file)
         };
-        let (_, written) = run(f, &out);
-        if !update {
+        let (text, written) = run(f, &out);
+        if update {
+            std::fs::write(tables_file(f), table_text(&text)).unwrap();
+        } else {
             assert!(
                 stable(written) == stable(fixture(f)),
                 "{} differs from what keel writes now: run the tests with KEEL_UPDATE_FIXTURES=1 and review the change",
                 f.file
+            );
+            let tables = std::fs::read_to_string(tables_file(f)).unwrap();
+            assert!(
+                tables.replace("\r\n", "\n") == table_text(&text),
+                "{} differs from the tables keel writes now",
+                tables_file(f).display()
             );
         }
     }

@@ -1219,6 +1219,9 @@ src/bundle.rs          Run request and input hash, execution, decisions, bundle,
 src/server.rs          HTTP API, job executor, file persistence (tiny_http)
 ui/                    index.html, app.js, style.css (embedded in the binary; no build step)
 tests/server.rs        M5: API workflow, persistence, cancellation, decisions, exports, re-import
+src/dossier.rs         Dossiers of `keel serve --dossiers`: reports, and code excerpts by citation id
+web/                   The web interface: matrix, counterexamples, hypotheses (docs/web-interface.md)
+tests/dossier_api.rs   The dossiers API: reports as written, excerpts at their revision, refusals
 src/mcp/mod.rs         MCP server on stdio: JSON-RPC framing, version negotiation, cancellation, resources
 src/mcp/tools.rs       MCP tools: definitions, argument checks, structured results
 src/mcp/schema.rs      keel_schema: problem and protocol shapes, derived from the types where possible
@@ -1231,7 +1234,8 @@ schema/                report.schema.json, the run report's JSON schema (`keel s
 tests/sketch_presence.rs  The presence sketch's findings, one test each
 tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and counterexamples as the CLI,
                        text outputs unchanged
-tests/fixtures/report/ Run reports of the presence sketch and the demo code bases their citations point to
+tests/fixtures/report/ Run reports of the presence sketch, the CLI's tables for them, and the demo code
+                       bases their citations point to
 docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
 ```
 
