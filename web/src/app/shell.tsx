@@ -75,11 +75,12 @@ function DossierSwitcher(): ReactElement {
       <SidebarMenuItem>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton size="lg" aria-label={`${en.dossiers.switch}: ${title}`}>
+            <SidebarMenuButton size="lg">
               <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
                 <Folder aria-hidden="true" className="size-4" />
               </span>
               <span className="grid flex-1 text-left text-sm leading-tight">
+                <span className="sr-only">{en.dossiers.switch}: </span>
                 <span className="truncate font-semibold">{title}</span>
                 <span className="truncate text-xs">{where}</span>
               </span>

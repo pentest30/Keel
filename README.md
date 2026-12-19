@@ -39,7 +39,9 @@ cargo run --release -- serve            # http://127.0.0.1:8080, runs stored in 
 Options: `--addr host:port`, `--data <dir>`, and `--jobs <n>` for concurrent runs (each
 run already uses every core while verifying).
 
-Open the URL. The four views follow FR-08:
+Open `/classic/` at that URL: the decision workflow's interface. (`/` is the web interface of
+the dossiers, which reads the run reports of the sketches: see
+[docs/web-interface.md](docs/web-interface.md).) The four views follow FR-08:
 
 1. **Problem.** A structured form covers authorities, requirements, capabilities
    (yes/no/unknown), the finite domain, the failure model and search limits. Below it
@@ -1217,10 +1219,13 @@ tests/simulation.rs    AC-06 (quantitative), AC-10, AC-11, AC-14, AC-15, NFR-04,
 src/control.rs         Cooperative cancellation and progress (NFR-02)
 src/bundle.rs          Run request and input hash, execution, decisions, bundle, ADR renderer
 src/server.rs          HTTP API, job executor, file persistence (tiny_http)
-ui/                    index.html, app.js, style.css (embedded in the binary; no build step)
+ui/                    index.html, app.js, style.css (embedded, served under /classic/; no build step)
 tests/server.rs        M5: API workflow, persistence, cancellation, decisions, exports, re-import
 src/dossier.rs         Dossiers of `keel serve --dossiers`: reports, and code excerpts by citation id
 web/                   The web interface: matrix, counterexamples, hypotheses (docs/web-interface.md)
+build.rs               Embeds web/dist (npm run build) in the binary; without it, a page says how to build it
+src/web.rs             The embedded interface's files, the classic one's, and each page's CSP nonce
+web/e2e/               Playwright against the real binary: keyboard journey, axe-core, CSP, network
 tests/dossier_api.rs   The dossiers API: reports as written, excerpts at their revision, refusals
 src/mcp/mod.rs         MCP server on stdio: JSON-RPC framing, version negotiation, cancellation, resources
 src/mcp/tools.rs       MCP tools: definitions, argument checks, structured results

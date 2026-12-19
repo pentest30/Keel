@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keel</title>
+</head>
+<body>
+<main>
+<h1>Keel</h1>
+<p>This binary was built without its web interface.</p>
+<p>To build it, with Node 20.19 or later:</p>
+<pre><code>cd web
+npm ci
+npm run build
+cd ..
+cargo build --release</code></pre>
+<p>Cargo embeds <code>web/dist</code> in the binary when it is there; it never needs Node itself.</p>
+<p>The previous interface is still served: <a href="/classic/">/classic/</a>.</p>
+</main>
+</body>
+</html>

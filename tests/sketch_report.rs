@@ -758,3 +758,48 @@ fn the_export_only_adds_the_fields_of_each_step() {
     ));
     assert_eq!(now, before);
 }
+
+/// The files under `dir`, at any depth.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() { files_under(&p) } else { vec![p] }
+        })
+        .collect()
+}
+
+/// Whether a text names a path of a machine: a drive (`C:\`, `D:/`) or a home directory.
+fn local_path(text: &str) -> Option<&str> {
+    let b = text.as_bytes();
+    let drive = (0..b.len().saturating_sub(2)).find(|&i| {
+        b[i].is_ascii_alphabetic()
+            && b[i + 1] == b':'
+            && matches!(b[i + 2], b'\\' | b'/')
+            && (i == 0 || !b[i - 1].is_ascii_alphanumeric())
+    });
+    if let Some(i) = drive {
+        return Some(&text[i..(i + 20).min(text.len())]);
+    }
+    ["/Users/", "/home/", "\\Users\\", "\\\\Users\\\\"]
+        .into_iter()
+        .find(|p| text.contains(p))
+}
+
+/// The fixtures are public: none names a path of the machine that wrote them (A5 of the web
+/// interface).
+#[test]
+fn the_fixtures_name_no_local_path() {
+    assert_eq!(local_path(r"C:\x"), Some(r"C:\x"));
+    assert_eq!(local_path("see https://example.invalid/a"), None);
+    let files = files_under(Path::new(DIR));
+    assert!(files.len() > 6, "{files:?}");
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        assert_eq!(local_path(&text), None, "{}", f.display());
+    }
+}

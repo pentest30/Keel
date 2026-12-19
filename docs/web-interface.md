@@ -95,12 +95,39 @@ npm --prefix web ci
 npm --prefix web run build      # writes web/dist/, which `cargo build` embeds
 ```
 
-Without `web/dist/`, `cargo build` still succeeds, and `keel serve` shows a page that says how
-to build the interface. While developing, `npm --prefix web run dev` serves the interface on
-`127.0.0.1:5173` and passes `/api` to a `keel serve` on `127.0.0.1:8080`.
+`build.rs` embeds each file of `web/dist/` in the binary with `include_bytes!`; cargo never
+needs Node. Without `web/dist/`, `cargo build` still succeeds, and `keel serve` shows a page
+that says how to build the interface. While developing, `npm --prefix web run dev` serves the
+interface on `127.0.0.1:5173` and passes `/api` to a `keel serve` on `127.0.0.1:8080`.
+
+What `keel serve` serves:
+
+| Path | What |
+|---|---|
+| `/`, and every deep link `/d/…` | The interface's page, so that each screen's URL opens directly |
+| `/assets/…` | The interface's scripts and styles |
+| `/api/dossiers…` | The dossiers' API (above) |
+| `/classic/` | The previous interface, the decision workflow's, until the new one covers its pages; it calls the API at the root (`/runs`, `/problems`, `/meta`), which stays there |
+
+Each page has a strict Content-Security-Policy. The dialogs and sheets of the interface add a
+`<style>` element (their scroll lock): `keel serve` gives each page a fresh nonce, in the CSP
+and in the page's `keel-csp-nonce` meta element, and the interface puts it on those elements.
 
 `node web/e2e/demo-dossiers.mjs <dir>` makes the demo dossiers of the tests: the presence at
 one and two connections, their citations pointing to two small demo repositories it creates.
 
 The front's checks: `npm run lint` (ESLint), `npm run format:check` (Prettier), `npm test`
-(Vitest), `npm run e2e` (Playwright and axe-core, against the built binary).
+(Vitest), `npm run e2e` (Playwright and axe-core). The last runs against the real binary:
+build it with `web/dist/` first (`cargo build --release`, or name one with `KEEL_BIN`). It
+serves the demo dossiers on `127.0.0.1:4317` (`KEEL_E2E_PORT`) and runs Playwright's
+Chromium, or an installed browser named by `PLAYWRIGHT_CHANNEL` (`msedge`, `chrome`):
+
+- the keyboard alone, from the dossiers to the code a step cites;
+- axe-core on the three screens, in the light theme and the dark one;
+- the palette, popovers, hover cards, tooltips and the sheet, opened under the CSP;
+- no request off the origin, through every screen and the JSON download;
+- a deep link, and the previous interface under `/classic/`.
+
+Every test fails on an error the page reports, a style or script the CSP refused among them.
+In CI, a Node job checks and builds `web/`, and passes `web/dist` to the Rust tests and to
+the Playwright job; the lint job builds without it.
