@@ -95,7 +95,10 @@ export function CommandPalette({
             <CommandItem onSelect={() => go("/")}>{en.app.home}</CommandItem>
             {base
               ? NAV.map((n) => (
-                  <CommandItem key={n.path} onSelect={() => go(`${base}/${n.path}`)}>
+                  <CommandItem
+                    key={n.path}
+                    onSelect={() => go(withReport(`${base}/${n.path}`, reportId, latest))}
+                  >
                     <n.Icon aria-hidden="true" />
                     {n.label}
                   </CommandItem>

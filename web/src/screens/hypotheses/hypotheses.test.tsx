@@ -2,7 +2,7 @@
 // table of the CLI's text output for the same values, and the cells outlined, and their
 // count, are those where that table differs from the reference's. The hypotheses' cards,
 // the switch of the changed rows and the dependence of the recommendation follow.
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { en } from "@/messages/en";
 import { verdictKind } from "@/report/model";
@@ -11,6 +11,7 @@ import {
   type FixtureReport,
   fixtureReport,
   fixtureText,
+  OLDER_REPORT,
   RECOMMENDED,
   renderApp,
 } from "@/test/app";
@@ -143,5 +144,29 @@ describe.each(FIXTURE_REPORTS)("the hypotheses of %s (A2)", (id) => {
     );
     const item = document.querySelector<HTMLElement>(`[data-recommended="${RECOMMENDED}"]`);
     expect(item?.dataset.dependent).toBe(String(changing.length));
+  });
+});
+
+describe("a report other than the dossier's latest", () => {
+  const older = `report=${OLDER_REPORT}`;
+
+  it("stays chosen in the trail, the matrix link and the palette", async () => {
+    const app = renderApp(`/d/presence-2/hypotheses?${older}`);
+    await screen.findByRole("heading", { level: 1, name: "Hypotheses" });
+    const trail = screen.getByRole("navigation", { name: "breadcrumb" });
+    const dossier = await within(trail).findByRole("link", {
+      name: "Presence, 2 connections (demo)",
+    });
+    expect(dossier.getAttribute("href")).toBe(`/d/presence-2/matrix?${older}`);
+    const matrices = screen.getAllByRole("link", { name: en.matrix.title });
+    expect(matrices.map((a) => a.getAttribute("href"))).toEqual(
+      matrices.map(() => `/d/presence-2/matrix?${older}`),
+    );
+
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = await screen.findByRole("dialog");
+    await user.click(within(palette).getByRole("option", { name: en.matrix.title }));
+    await waitFor(() => expect(app.url()).toBe(`/d/presence-2/matrix?${older}`));
   });
 });

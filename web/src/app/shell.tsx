@@ -42,7 +42,7 @@ import {
 import { useDossier, useDossiers } from "@/lib/api";
 import { en } from "@/messages/en";
 import { CommandPalette } from "./command-palette";
-import { REPORT_PARAM } from "./current";
+import { REPORT_PARAM, withReport } from "./current";
 import { CEX_ROUTE, NAV } from "./nav";
 import { THEMES, type Theme, useTheme } from "./theme";
 
@@ -225,8 +225,10 @@ function ThemeMenu(): ReactElement {
 function useTrail(): Crumb[] {
   const { dossier: id } = useParams();
   const dossier = useDossier(id);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const cex = useMatch(CEX_ROUTE);
+  const report = new URLSearchParams(search).get(REPORT_PARAM) ?? undefined;
+  const keep = (to: string): string => withReport(to, report, dossier.data?.latest?.id);
   const trail: Crumb[] = [{ label: en.app.home, to: "/" }];
   if (!id) return trail;
   const base = `/d/${encodeURIComponent(id)}`;
@@ -234,8 +236,8 @@ function useTrail(): Crumb[] {
   const cell = cex ? [{ label: `${cex.params.design ?? ""} · ${cex.params.scenario ?? ""}` }] : [];
   return [
     ...trail,
-    { label: dossier.data?.title ?? id, to: `${base}/matrix` },
-    ...(screen ? [{ label: screen.label, to: `${base}/${screen.path}` }] : []),
+    { label: dossier.data?.title ?? id, to: keep(`${base}/matrix`) },
+    ...(screen ? [{ label: screen.label, to: keep(`${base}/${screen.path}`) }] : []),
     ...cell,
   ];
 }

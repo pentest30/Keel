@@ -429,7 +429,10 @@ export function HypothesesScreen(): ReactElement {
           <Recommendations ix={ix} dossier={dossier} />
           <Legend groups={["verdicts", "hypotheses"]} />
           <p className="text-xs text-muted-foreground">
-            <Link className="underline underline-offset-4" to={`${dossierBase(dossierId)}/matrix`}>
+            <Link
+              className="underline underline-offset-4"
+              to={withReport(`${dossierBase(dossierId)}/matrix`, reportId, dossier.latest?.id)}
+            >
               {en.matrix.title}
             </Link>
           </p>

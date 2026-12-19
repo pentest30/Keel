@@ -40,6 +40,9 @@ const TITLES: Readonly<Record<FixtureReport, string>> = {
 
 export const RECOMMENDED = "separate+guarded+rec";
 
+/** A report of each dossier other than its latest: the same fixture, by another id. */
+export const OLDER_REPORT = "older";
+
 /** The dossier with an annotations file, and its one note (as e2e/demo-dossiers.mjs). */
 export const ANNOTATED: FixtureReport = "presence-1";
 const ANNOTATED_STEP = 3;
@@ -153,7 +156,7 @@ export function fakeApi(url: string): Response {
     [path === "/api/dossiers", dossierList],
     [known !== undefined && what === undefined, () => dossierDetail(known ?? "presence-1")],
     [
-      known !== undefined && what === "reports" && report === known,
+      known !== undefined && what === "reports" && (report === known || report === OLDER_REPORT),
       () => fixtureReport(known ?? "presence-1"),
     ],
     [
@@ -174,6 +177,8 @@ export function fakeApi(url: string): Response {
 export interface App extends RenderResult {
   /** The path the interface shows now. */
   readonly path: () => string;
+  /** The path and the query the interface shows now. */
+  readonly url: () => string;
 }
 
 /** The routes in a memory router: a data router would build fetch Requests, whose
@@ -181,7 +186,8 @@ export interface App extends RenderResult {
 function Routed({ seen }: { readonly seen: { path: string } }): ReactElement | null {
   const element = useRoutes(routes);
   // Read by the test after each step: a plain object written during render.
-  Object.assign(seen, { path: useLocation().pathname });
+  const { pathname, search } = useLocation();
+  Object.assign(seen, { path: pathname, url: `${pathname}${search}` });
   return element;
 }
 
@@ -190,7 +196,7 @@ export function renderApp(path: string): App {
     fakeApi(String(input)),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const seen = { path };
+  const seen = { path, url: path };
   const ui: ReactElement = (
     <ThemeProvider>
       <QueryClientProvider client={client}>
@@ -202,5 +208,5 @@ export function renderApp(path: string): App {
       </QueryClientProvider>
     </ThemeProvider>
   );
-  return { ...render(ui), path: () => seen.path };
+  return { ...render(ui), path: () => seen.path, url: () => seen.url };
 }
