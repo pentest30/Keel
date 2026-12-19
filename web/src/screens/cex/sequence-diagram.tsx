@@ -145,7 +145,6 @@ export function SequenceDiagram({
 }: SequenceDiagramProps): ReactElement {
   const actors = seq.cx.export.actors;
   const refs = useRef(new Map<number, HTMLButtonElement>());
-  const moved = useRef(false);
   const visible = (cycleOpen ? seq.steps : seq.prefix).map((s) => s.n);
   const tabbable = visible.includes(selected) ? selected : visible[0];
 
@@ -155,12 +154,6 @@ export function SequenceDiagram({
     // Only when the diagram is first drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (!moved.current) return;
-    moved.current = false;
-    refs.current.get(selected)?.focus();
-  }, [selected]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
     if (e.key === "Escape") {
@@ -174,9 +167,10 @@ export function SequenceDiagram({
     e.preventDefault();
     const next = move(Number(target), visible);
     if (next === undefined) return;
-    moved.current = true;
-    if (next === selected) refs.current.get(next)?.focus();
-    else onSelect(next);
+    // Focus moves now, not once the URL says which step is chosen: a key pressed before
+    // then moves on from the step it left.
+    refs.current.get(next)?.focus();
+    if (next !== selected) onSelect(next);
   };
 
   const columnOf = (s: SeqStep): number => Math.max(actors.indexOf(s.step.actor), 0);
