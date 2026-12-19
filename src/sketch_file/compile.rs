@@ -41,6 +41,8 @@ pub(super) struct Compiler<'a> {
     in_run: bool,
     /// Holes, locals and `self` only (the `if` and `end_if` of steps).
     pure: bool,
+    /// The field being compiled, as an entry of `Program::paths`.
+    here: usize,
 }
 
 fn col(e: &Expr) -> usize {
@@ -101,7 +103,14 @@ impl<'a> Compiler<'a> {
             self_index: None,
             in_run: false,
             pure: false,
+            here: 0,
         }
+    }
+
+    /// The field whose string is compiled next, for run-time error messages.
+    fn at_field(&mut self, path: &str) {
+        self.prog.paths.push(path.to_string());
+        self.here = self.prog.paths.len() - 1;
     }
 
     fn error(&mut self, path: impl Into<String>, reason: impl Into<String>) {
@@ -855,7 +864,7 @@ impl<'a> Compiler<'a> {
         let (x, t) = self.expr(e, Some(&Ty::Ordinal))?;
         match t {
             Ty::Ordinal => Ok(x),
-            Ty::Opt(t) if *t == Ty::Ordinal => Ok(CExpr::Unwrap(b(x), col(e))),
+            Ty::Opt(t) if *t == Ty::Ordinal => Ok(CExpr::Unwrap(b(x), self.here, col(e))),
             Ty::Idx(_) => Err((col(e), "no order on indices".into())),
             t => Err((
                 col(e),
@@ -996,7 +1005,7 @@ impl<'a> Compiler<'a> {
                 let (v, tv) = self.expr(value, Some(&t))?;
                 // A `T?` into a `T`: its value, an error when it is none.
                 let v = if tv == Ty::Opt(Box::new(t.clone())) {
-                    CExpr::Unwrap(b(v), col(value))
+                    CExpr::Unwrap(b(v), self.here, col(value))
                 } else {
                     v
                 };
@@ -1030,6 +1039,7 @@ impl<'a> Compiler<'a> {
                 self.error(p, "expected a string");
                 continue;
             };
+            self.at_field(&p);
             match parse_stmt(s) {
                 Ok(st) => match self.stmt(&st) {
                     Ok(c) => out.push(c),
@@ -1044,6 +1054,7 @@ impl<'a> Compiler<'a> {
     fn cond(&mut self, o: &Map<String, Value>, path: &str, key: &str) -> Option<CExpr> {
         let s = self.str_of(o, path, key)?;
         let p = at(path, key);
+        self.at_field(&p);
         match parse_expr(s) {
             Ok(e) => match self.boolean(&e) {
                 Ok(c) => Some(c),
@@ -1139,6 +1150,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn template_at(&mut self, path: &str, s: &str) -> CTemplate {
+        self.at_field(path);
         match parse_template(s) {
             Ok(t) => match self.template(&t) {
                 Ok(c) => c,
@@ -1165,6 +1177,7 @@ impl<'a> Compiler<'a> {
             let name = self.required(o, &p, "name").to_string();
             let value = self.required(o, &p, "value");
             self.scope(None, None, false);
+            self.at_field(&at(&p, "value"));
             let r = parse_expr(value)
                 .map_err(|e| (e.column - 1, e.reason))
                 .and_then(|e| self.expr(&e, None));
@@ -1231,7 +1244,15 @@ impl<'a> Compiler<'a> {
             self.scope(None, per, false);
             let title = self.required(o, &p, "title");
             let title = self.template_at(&at(&p, "title"), title);
-            let steady = self.bool_of(o, &p, "steady").unwrap_or(false);
+            let steady = match self.bool_of(o, &p, "steady") {
+                Some(s) => s,
+                None => {
+                    if !o.contains_key("steady") {
+                        self.error(&p, "missing field 'steady'");
+                    }
+                    false
+                }
+            };
             let mut items = Vec::new();
             for (j, s) in self.array(o, &p, "steps").iter().enumerate() {
                 let sp = item(&at(&p, "steps"), j);
@@ -1369,6 +1390,9 @@ impl<'a> Compiler<'a> {
         let guard = self.cond(o, path, "guard").unwrap_or(CExpr::Const(0));
         let body = self.body(o, path);
         let key = o.get("key").and_then(Value::as_str).unwrap_or("");
+        if !fault && key.is_empty() {
+            self.error(path, "an action with no key");
+        }
         Action {
             kind: self.kind(key),
             index,
@@ -1393,7 +1417,14 @@ impl<'a> Compiler<'a> {
                 continue;
             };
             if let Some(r) = o.get("spawn") {
+                if fault {
+                    self.error(&p, "a fault cannot spawn: its actions take one step each");
+                    continue;
+                }
                 self.object(v, &p, &["spawn", "guard"]);
+                if !o.contains_key("guard") {
+                    self.error(&p, "missing field 'guard'");
+                }
                 let name = r.as_str().unwrap_or("");
                 let Some(run) = self.heads.iter().position(|h| h.name == name) else {
                     self.error(at(&p, "spawn"), format!("unknown run '{name}'"));
@@ -1593,6 +1624,7 @@ impl<'a> Compiler<'a> {
                     };
                     let en = self.required(eo, &ep, "name").to_string();
                     let ev = self.required(eo, &ep, "value");
+                    self.at_field(&at(&ep, "value"));
                     let r = parse_expr(ev)
                         .map_err(|e| (e.column - 1, e.reason))
                         .and_then(|e| self.expr(&e, None));

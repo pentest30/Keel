@@ -220,6 +220,55 @@ fn a_none_comparison_is_an_error_not_a_panic() {
     let s = take(&inst.successors(&inst.initial()).unwrap(), "x1 goes").next;
     let err = inst.successors(&s).unwrap_err();
     assert!(err.contains("r.set") && err.contains("none"), "{err}");
+    assert!(err.contains("runs[0].steps[0].do[0]"), "{err}");
+}
+
+#[test]
+fn a_none_in_a_guard_names_the_action_and_the_field() {
+    let sk = tiny(|v| {
+        let state = v["state"].as_array_mut().unwrap();
+        state.push(json!({"name": "o", "type": "ordinal?"}));
+        state.push(json!({"name": "q", "type": "ordinal"}));
+        v["actions"][0]["guard"] = json!("p[x] == idle && o >= q");
+    });
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let err = inst.successors(&inst.initial()).unwrap_err();
+    assert!(
+        err.contains("env.go") && err.contains("actions[0].guard") && err.contains("none"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_run_bound_to_the_first_phase_value_runs_from_the_start() {
+    // Every index starts in its phase's first value: a run bound to it is in progress.
+    let sk = tiny(|v| {
+        v["runs"][0]["phase"] = json!("idle");
+        v["actions"][0]["guard"] = json!("false");
+    });
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let succs = inst.successors(&inst.initial()).unwrap();
+    take(&succs, "x1 run sets s");
+}
+
+#[test]
+fn a_phase_change_in_end_keeps_the_locals_for_the_rest_of_end() {
+    let sk = tiny(|v| {
+        v["runs"][0]["locals"] = json!([{"name": "w", "type": "bool"}]);
+        v["runs"][0]["steps"][0]["do"] = json!(["w = true", "s = on"]);
+        v["runs"][0]["end"] = json!(["p[self] = done", "if w: s = off"]);
+    });
+    // The design with f off: the run has one step, then its end.
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let s = take(&inst.successors(&inst.initial()).unwrap(), "x1 goes").next;
+    let s = take(&inst.successors(&s).unwrap(), "x1 run sets s").next;
+    assert_eq!(inst.describe(&s).unwrap(), "s off");
 }
 
 #[test]

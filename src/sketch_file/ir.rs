@@ -41,8 +41,9 @@ pub(crate) enum CExpr {
     Ne(Box<CExpr>, Box<CExpr>),
     /// Ordinal comparisons, on ranks.
     Cmp(Cmp, Box<CExpr>, Box<CExpr>),
-    /// The value of a `T?`: an error when it is `none`. The column is for the message.
-    Unwrap(Box<CExpr>, usize),
+    /// The value of a `T?`: an error when it is `none`. The field (an entry of
+    /// `Program::paths`) and the column are for the message.
+    Unwrap(Box<CExpr>, usize, usize),
     /// A value as a `T?`.
     Wrap(Box<CExpr>),
     In(Box<CExpr>, Box<CExpr>),
@@ -294,6 +295,8 @@ pub(crate) struct Program {
     pub index_of: Vec<Option<(usize, usize)>>,
     /// For a slot that holds a set: the index the set ranges over.
     pub set_of: Vec<Option<usize>>,
+    /// The field paths of the strings that can fail at run time, for error messages.
+    pub paths: Vec<String>,
     pub index_show: Vec<CTemplate>,
     pub actor_titles: Vec<CTemplate>,
     pub runs: Vec<Run>,

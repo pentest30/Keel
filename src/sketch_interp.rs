@@ -146,6 +146,8 @@ struct Cx {
     env: Vec<u8>,
     /// The number an index's `show` displays.
     number: Option<usize>,
+    /// The run's `end` is being applied: a phase change keeps its locals until it is done.
+    ending: bool,
 }
 
 impl Cx {
@@ -201,7 +203,25 @@ impl<'a> Ev<'a> {
     }
 
     fn key(&self, kind: usize) -> &str {
-        &self.p.kinds[kind].0
+        self.p.kinds.get(kind).map_or("?", |k| k.0.as_str())
+    }
+
+    /// The initial state: every value at its first, and the runs bound to the first value
+    /// of their phase in progress (every index starts there).
+    fn initial(&self) -> R<Box<[u8]>> {
+        let mut t = vec![0; self.p.slots];
+        for (i, &n) in self.sizes.iter().enumerate() {
+            for x in 0..n {
+                for (k, r) in self.p.runs.iter().enumerate() {
+                    if r.per == Some(i) && matches!(r.phase, Some((_, 0))) {
+                        self.start_run(k, x, &mut t, 0)
+                            .map_err(|e| format!("the initial state: {e}"))?;
+                    }
+                }
+            }
+        }
+        self.renumber(&mut t);
+        Ok(t.into_boxed_slice())
     }
 
     // ------------------------------------------------------------ expressions
@@ -252,10 +272,11 @@ impl<'a> Ev<'a> {
                     Cmp::Ge => a >= b,
                 })
             }
-            CExpr::Unwrap(a, col) => match self.eval(a, s, cx)? {
+            CExpr::Unwrap(a, path, col) => match self.eval(a, s, cx)? {
                 0 => {
                     return Err(format!(
-                        "column {}: a value that is none is read where a value is needed",
+                        "{}: column {}: a value that is none is read where a value is needed",
+                        self.p.paths[*path],
                         col + 1
                     ));
                 }
@@ -432,6 +453,7 @@ impl<'a> Ev<'a> {
         let slot = r.slot(x);
         t[slot] = 0;
         let mut cx = Cx::of_run(run, x, r.per.is_some(), r.end_lets);
+        cx.ending = true;
         for st in &r.end {
             self.exec(st, t, &mut cx, depth)?;
         }
@@ -444,7 +466,17 @@ impl<'a> Ev<'a> {
         Ok(())
     }
 
-    fn set_phase(&self, phase: usize, x: usize, v: u8, t: &mut [u8], depth: usize) -> R<()> {
+    /// Sets a phase, stopping and starting the runs bound to it. `ending` is the run whose
+    /// `end` is applied: it stops, but keeps its locals until its `end` is done.
+    fn set_phase(
+        &self,
+        phase: usize,
+        x: usize,
+        v: u8,
+        t: &mut [u8],
+        depth: usize,
+        ending: Option<(usize, usize)>,
+    ) -> R<()> {
         let slot = self.p.phase_base[phase] + x;
         let old = t[slot];
         if old == v {
@@ -453,7 +485,11 @@ impl<'a> Ev<'a> {
         t[slot] = v;
         for (k, r) in self.p.runs.iter().enumerate() {
             if r.phase == Some((phase, old)) {
-                self.stop_run(k, x, t);
+                if ending == Some((k, x)) {
+                    t[r.slot(x)] = 0;
+                } else {
+                    self.stop_run(k, x, t);
+                }
             }
         }
         for (k, r) in self.p.runs.iter().enumerate() {
@@ -519,8 +555,9 @@ impl<'a> Ev<'a> {
                     } => {
                         let ix = self.eval(index, t, cx)?;
                         let i = self.sk.phases[*phase].over;
+                        let ending = if cx.ending { cx.run } else { None };
                         for x in self.each(i, *by_set, ix) {
-                            self.set_phase(*phase, x, v, t, depth)?;
+                            self.set_phase(*phase, x, v, t, depth, ending)?;
                         }
                     }
                 }
@@ -697,7 +734,8 @@ impl<'a> Ev<'a> {
                 this: self.p.runs[run].per.map(|_| x),
                 ..Cx::default()
             };
-            if self.eval(cond, s, &mut cx)? != 0 {
+            let v = self.eval(cond, s, &mut cx);
+            if v.map_err(|e| format!("hypothesis {}: {e}", h.key))? != 0 {
                 return Ok(true);
             }
         }
@@ -773,7 +811,8 @@ impl<'a> Ev<'a> {
             env: x.map(|x| vec![x as u8]).unwrap_or_default(),
             ..Cx::default()
         };
-        Ok(self.eval(&a.guard, s, &mut cx)? != 0)
+        let v = self.eval(&a.guard, s, &mut cx);
+        Ok(v.map_err(|e| format!("step {}: {e}", self.key(a.kind)))? != 0)
     }
 
     /// For `lowest`: the lowest index whose guard holds, after checking that every other
@@ -882,11 +921,13 @@ impl<'a> Ev<'a> {
                 }
                 ActionItem::Spawn { run, guard } => {
                     let slot = self.p.runs[*run].slot(0);
-                    if s[slot] != 0 || self.eval(guard, s, &mut Cx::default())? == 0 {
+                    let name = &self.p.runs[*run].name;
+                    let at = |e: String| format!("spawn {name}: {e}");
+                    if s[slot] != 0 || self.eval(guard, s, &mut Cx::default()).map_err(at)? == 0 {
                         continue;
                     }
                     let mut t = s.to_vec();
-                    self.start_run(*run, 0, &mut t, 0)?;
+                    self.start_run(*run, 0, &mut t, 0).map_err(at)?;
                     if let Some(step) = self.run_step(*run, 0, &t)? {
                         out.push(step);
                     }
@@ -991,7 +1032,13 @@ impl System for Instance<'_> {
     type Label = String;
 
     fn initial(&self) -> Box<[u8]> {
-        vec![0; self.ev.p.slots].into_boxed_slice()
+        match self.ev.initial() {
+            Ok(s) => s,
+            Err(e) => {
+                self.error.borrow_mut().get_or_insert(e);
+                vec![0; self.ev.p.slots].into_boxed_slice()
+            }
+        }
     }
 
     fn successors(&self, s: &Box<[u8]>, out: &mut Vec<explore::Step<Box<[u8]>, String>>) {
@@ -1104,8 +1151,10 @@ pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileChec
     if let Some(e) = inst.error() {
         return Err(e);
     }
-    let holds =
-        |s: &[u8], e: &CExpr| -> R<bool> { Ok(inst.ev.eval(e, s, &mut Cx::default())? != 0) };
+    let holds = |s: &[u8], e: &CExpr| -> R<bool> {
+        let v = inst.ev.eval(e, s, &mut Cx::default());
+        Ok(v.map_err(|e| format!("property {prop}: {e}"))? != 0)
+    };
     let mut wrong = None;
     let mut ends = None;
     match &property.kind {

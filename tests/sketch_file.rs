@@ -233,6 +233,14 @@ fn each_bad_file_is_rejected_with_its_path() {
             "hypotheses[0].key",
             "also the name of",
         ),
+        ("action-no-key", "actions[0]", "an action with no key"),
+        ("run-no-steady", "runs[0]", "missing field 'steady'"),
+        ("spawn-no-guard", "actions[1]", "missing field 'guard'"),
+        (
+            "fault-spawn",
+            "faults[0].actions[1]",
+            "a fault cannot spawn",
+        ),
     ];
     let dir = "tests/sketch-files/bad";
     let mut files: Vec<String> = std::fs::read_dir(dir)
