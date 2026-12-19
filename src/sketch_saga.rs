@@ -47,9 +47,11 @@
 //! (handler, scan, broker, consumer). The saga space is small, so the search here is
 //! plain: smallest first, every design not skipped is checked in full.
 
+use crate::explore::{self, System};
+use crate::liveness::bottom_components;
+use crate::sourcing::{Sources, StepKind};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// The two external systems.
@@ -715,7 +717,7 @@ impl Model {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum CallOut {
     Created,
     /// A create-or-return call finds the resource that lives under the key.
@@ -730,7 +732,7 @@ enum CallOut {
 }
 
 /// Why a compensation deletes nothing.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Why {
     NoId,
     Nothing,
@@ -738,7 +740,7 @@ enum Why {
 }
 
 /// One deletion step: what it deleted and what it failed to delete, per system as bits.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Gone {
     deleted: [u8; 2],
     failed: [u8; 2],
@@ -750,7 +752,7 @@ impl Gone {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Act {
     Start(u8),
     /// The call, its outcome, the resource, whether the reply was lost.
@@ -770,6 +772,60 @@ enum Act {
     GiveUp([u8; 2], bool, bool),
     MarkFailed,
     Reconcile(Gone),
+}
+
+/// The kinds of step, cited in a sources file as `step.<key>`: what each models in the
+/// code base. A kind that only a proposed design takes has no code yet.
+pub const STEPS: [StepKind; 15] = [
+    kind(
+        "attempt.start",
+        "the job (or the handler) starts an attempt",
+    ),
+    kind(
+        "call.L",
+        "the attempt calls L: creates the resource, or finds or replaces it under the key",
+    ),
+    kind(
+        "call.P",
+        "the attempt calls P: creates the resource, or finds or replaces it under the key",
+    ),
+    kind("record.L", "tx(S) records the id L returned"),
+    kind("record.P", "tx(S) records the id P returned"),
+    kind(
+        "commit",
+        "tx(B) commits the contract with both ids; the transaction is Complete",
+    ),
+    kind("catch.delete.L", "the catch deletes L's resource"),
+    kind("catch.delete.P", "the catch deletes P's resource"),
+    kind(
+        "catch.owe",
+        "the catch records the compensations owed, tx(S:owe)",
+    ),
+    kind(
+        "catch.count",
+        "an attempt that failed is counted, after its catch",
+    ),
+    kind("job.owed", "the retry job runs the compensations owed"),
+    kind(
+        "job.give_up",
+        "the retry job uses the last attempt and gives up",
+    ),
+    kind(
+        "job.mark_failed",
+        "the retry job marks the transaction Failed",
+    ),
+    kind(
+        "reconcile",
+        "the reconciliation deletes what no active contract holds",
+    ),
+    kind(
+        "fault.crash",
+        "the service stops during an attempt: its catch does not run",
+    ),
+];
+
+const fn kind(key: &'static str, text: &'static str) -> StepKind {
+    StepKind { key, text }
 }
 
 fn rname(x: usize, r: u8) -> String {
@@ -854,6 +910,24 @@ fn catch_head(d: &Design, x: usize) -> String {
 }
 
 impl Act {
+    /// Its kind (`STEPS`).
+    fn kind(self) -> &'static str {
+        match self {
+            Act::Start(_) => "attempt.start",
+            Act::Call(x, ..) => ["call.L", "call.P"][x],
+            Act::Record(x, _) => ["record.L", "record.P"][x],
+            Act::Commit(_) | Act::CommitFails | Act::CommitUnknown(_) => "commit",
+            Act::CatchComp(x, _) => ["catch.delete.L", "catch.delete.P"][x],
+            Act::Owe(_) => "catch.owe",
+            Act::Count(_) => "catch.count",
+            Act::Crash => "fault.crash",
+            Act::Owed(..) => "job.owed",
+            Act::GiveUp(..) => "job.give_up",
+            Act::MarkFailed => "job.mark_failed",
+            Act::Reconcile(_) => "reconcile",
+        }
+    }
+
     fn describe(self, d: &Design, m: &Model) -> String {
         match self {
             Act::Start(k) => {
@@ -1377,93 +1451,42 @@ fn catch_step(d: &Design, m: &Model, s: &St, out: &mut Vec<(Act, St)>) {
 // ---------------------------------------------------------------------------
 // Checking
 
-/// A multiply-rotate hasher (the one rustc uses) for the state index: the states are small
-/// and hashed once each, where the default hasher's resistance to collisions is not needed.
-#[derive(Default, Clone, Copy)]
-struct Fx(u64);
+/// The saga model as a system for the explorer. Every step is fair: a run ends only
+/// where nothing is left to do.
+struct Saga<'a> {
+    d: &'a Design,
+    m: &'a Model,
+}
 
-impl Fx {
-    fn add(&mut self, w: u64) {
-        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+impl System for Saga<'_> {
+    type State = St;
+    type Label = Act;
+
+    fn initial(&self) -> St {
+        self.m.initial()
+    }
+
+    fn successors(&self, s: &St, out: &mut Vec<explore::Step<St, Act>>) {
+        let mut buf = Vec::new();
+        successors(self.d, self.m, s, &mut buf);
+        out.extend(buf.into_iter().map(|(a, t)| explore::Step {
+            label: a,
+            fair: true,
+            next: t,
+        }));
     }
 }
 
-impl Hasher for Fx {
-    fn finish(&self) -> u64 {
-        self.0
-    }
+type Graph = explore::Graph<St, Act>;
 
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut w = [0u8; 8];
-            w[..chunk.len()].copy_from_slice(chunk);
-            self.add(u64::from_le_bytes(w));
-        }
-    }
-
-    fn write_u8(&mut self, i: u8) {
-        self.add(i as u64);
-    }
-
-    fn write_u32(&mut self, i: u32) {
-        self.add(i as u64);
-    }
-
-    fn write_u64(&mut self, i: u64) {
-        self.add(i);
-    }
-
-    fn write_usize(&mut self, i: usize) {
-        self.add(i as u64);
-    }
+/// The targets of the steps out of state `i`.
+fn out(g: &Graph, i: usize) -> impl Iterator<Item = usize> + '_ {
+    g.edges[i].iter().map(|&(_, j)| j as usize)
 }
 
-struct Graph {
-    states: Vec<St>,
-    parent: Vec<Option<(u32, Act)>>,
-    /// The successors of state `i` are `targets[start[i]..start[i + 1]]`.
-    start: Vec<u32>,
-    targets: Vec<u32>,
-}
-
-impl Graph {
-    fn out(&self, i: usize) -> &[u32] {
-        &self.targets[self.start[i] as usize..self.start[i + 1] as usize]
-    }
-}
-
+/// The whole graph: the saga model is small, so it has no state budget.
 fn explore(d: &Design, m: &Model) -> Graph {
-    let init = m.initial();
-    let mut index: HashMap<St, u32, BuildHasherDefault<Fx>> = HashMap::default();
-    index.insert(init.clone(), 0);
-    let mut g = Graph {
-        states: vec![init],
-        parent: vec![None],
-        start: vec![0],
-        targets: Vec::new(),
-    };
-    let mut buf = Vec::new();
-    let mut i = 0;
-    while i < g.states.len() {
-        buf.clear();
-        successors(d, m, &g.states[i], &mut buf);
-        for (a, t) in buf.drain(..) {
-            let j = match index.get(&t) {
-                Some(&j) => j,
-                None => {
-                    let j = g.states.len() as u32;
-                    index.insert(t.clone(), j);
-                    g.states.push(t);
-                    g.parent.push(Some((i as u32, a)));
-                    j
-                }
-            };
-            g.targets.push(j);
-        }
-        g.start.push(g.targets.len() as u32);
-        i += 1;
-    }
-    g
+    explore::explore_system(&Saga { d, m }, usize::MAX, &|_| false)
 }
 
 /// Whether the only cycles are self-loops with no other way out (Kahn's algorithm on
@@ -1472,14 +1495,13 @@ fn settles(g: &Graph) -> bool {
     let n = g.states.len();
     let mut indeg = vec![0u32; n];
     for i in 0..n {
-        let es = g.out(i);
-        let looping = es.iter().any(|&j| j as usize == i);
-        if looping && es.iter().any(|&j| j as usize != i) {
+        let looping = out(g, i).any(|j| j == i);
+        if looping && out(g, i).any(|j| j != i) {
             return false;
         }
-        for &j in es {
-            if j as usize != i {
-                indeg[j as usize] += 1;
+        for j in out(g, i) {
+            if j != i {
+                indeg[j] += 1;
             }
         }
     }
@@ -1487,11 +1509,11 @@ fn settles(g: &Graph) -> bool {
     let mut seen = 0;
     while let Some(i) = ready.pop() {
         seen += 1;
-        for &j in g.out(i) {
-            if j as usize != i {
-                indeg[j as usize] -= 1;
-                if indeg[j as usize] == 0 {
-                    ready.push(j as usize);
+        for j in out(g, i) {
+            if j != i {
+                indeg[j] -= 1;
+                if indeg[j] == 0 {
+                    ready.push(j);
                 }
             }
         }
@@ -1499,14 +1521,18 @@ fn settles(g: &Graph) -> bool {
     seen == n
 }
 
-fn trace_to(g: &Graph, d: &Design, m: &Model, mut i: u32) -> Vec<String> {
-    let mut out = Vec::new();
-    while let Some((p, a)) = g.parent[i as usize] {
-        out.push(a.describe(d, m));
-        i = p;
-    }
-    out.reverse();
-    out
+fn kinds_to(g: &Graph, i: u32) -> Vec<&'static str> {
+    g.path_to(i)
+        .into_iter()
+        .map(|(l, _)| g.labels[l as usize].kind())
+        .collect()
+}
+
+fn trace_to(g: &Graph, d: &Design, m: &Model, i: u32) -> Vec<String> {
+    g.path_to(i)
+        .into_iter()
+        .map(|(l, _)| g.labels[l as usize].describe(d, m))
+        .collect()
 }
 
 fn held_by_contract(s: &St, x: usize, r: u8) -> bool {
@@ -1641,6 +1667,9 @@ pub struct Verdict {
     /// that ends (or loops) there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<String>,
+    /// The kind of each step of the trace.
+    #[serde(skip)]
+    pub kinds: Vec<&'static str>,
     /// The state the run reaches.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub end: String,
@@ -1698,10 +1727,13 @@ pub fn check(d: &Design, cfg: &Config) -> CheckReport {
         "the saga model has a cycle other than a final self-loop for {}: checking liveness where runs end would not do",
         d.code()
     );
+    // The graph settles, so its bottom components are its ends: states whose only step,
+    // if any, loops on itself.
+    let bottoms = bottom_components(&g);
     let ends: Vec<usize> = (0..g.states.len())
-        .filter(|&i| g.out(i).iter().all(|&j| j as usize == i))
+        .filter(|&i| bottoms.ends_in(i as u32))
         .collect();
-    let loops = |i: usize| !g.out(i).is_empty();
+    let loops = |i: usize| !g.edges[i].is_empty();
     let example = |i: usize| Example {
         trace: trace_to(&g, d, &m, i as u32),
         end: end_text(&g.states[i], loops(i)),
@@ -1740,12 +1772,14 @@ pub fn check(d: &Design, cfg: &Config) -> CheckReport {
                     property: p,
                     holds: true,
                     trace: vec![],
+                    kinds: vec![],
                     end: String::new(),
                 },
                 Some(i) => Verdict {
                     property: p,
                     holds: false,
                     trace: trace_to(&g, d, &m, i as u32),
+                    kinds: kinds_to(&g, i as u32),
                     end: summary(&g.states[i], p, loops(i)),
                 },
             }
@@ -1755,7 +1789,7 @@ pub fn check(d: &Design, cfg: &Config) -> CheckReport {
         design: d.code(),
         size: d.size(),
         states: g.states.len(),
-        transitions: g.targets.len(),
+        transitions: g.transitions,
         verdicts,
         silent,
         debt,
@@ -1902,6 +1936,12 @@ pub struct Cause {
     /// Every property it breaks under these faults; the trace is for the first.
     pub breaks: Vec<Prop>,
     pub trace: Vec<String>,
+    /// The kind of each step of the trace.
+    #[serde(skip)]
+    pub kinds: Vec<&'static str>,
+    /// The code each step of the trace models, when sources are given.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Vec<String>>,
     pub end: String,
 }
 
@@ -1959,6 +1999,8 @@ pub fn causes(d: &Design, cfg: &Config) -> Vec<Cause> {
                 faults: s,
                 breaks: r.broken(),
                 trace: f.trace.clone(),
+                kinds: f.kinds.clone(),
+                sources: vec![],
                 end: f.end.clone(),
             });
         }
@@ -2424,6 +2466,18 @@ pub struct RealReport {
     pub elapsed_ms: u128,
 }
 
+/// Fills the code each step of the causes' traces models, from the sources.
+pub fn cite(causes: &mut [Cause], sources: &Sources) {
+    for c in causes {
+        c.sources = c.kinds.iter().map(|k| sources.step(k)).collect();
+    }
+}
+
+/// Fills the code each step of the as-built design's traces models, from the sources.
+pub fn cite_real(r: &mut RealReport, sources: &Sources) {
+    cite(&mut r.real.causes, sources);
+}
+
 /// The design as built: its verdicts, the smallest sets of faults that break it, the
 /// fewest changes that make it hold, and how the runs of each design end.
 pub fn real_report(cfg: &Config) -> RealReport {
@@ -2552,8 +2606,11 @@ fn render_current(o: &mut String, cur: &Current, cfg: &Config) {
             },
             breaks_line(&cause.breaks)
         );
-        for t in &cause.trace {
+        for (i, t) in cause.trace.iter().enumerate() {
             let _ = writeln!(o, "        {t}");
+            if let Some(cited) = cause.sources.get(i).filter(|c| !c.is_empty()) {
+                let _ = writeln!(o, "            source: {}", cited.join(", "));
+            }
         }
         let _ = writeln!(o, "        {}", cause.end);
     }

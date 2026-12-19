@@ -596,3 +596,32 @@ fn codes_are_stable() {
     assert_eq!(L, 0);
     assert_eq!(P, 1);
 }
+
+/// Every step of the as-built design's traces has a kind the sketch declares, and with a
+/// sources file each step cites the code of its kind.
+#[test]
+fn the_as_built_traces_cite_the_code_of_each_step() {
+    use keel::sketch_saga::{STEPS, cite};
+    use keel::sourcing::Sources;
+    let src: Sources = serde_json::from_str(
+        r#"{"evidence": {"step.call.L": [{"source": "creation.cs", "line": 41}]}}"#,
+    )
+    .unwrap();
+    assert!(src.validate(&STEPS, &[]).is_empty());
+    let mut cs = causes(&Design::real(), &counted_in_catch());
+    cite(&mut cs, &src);
+    assert!(!cs.is_empty());
+    for c in &cs {
+        assert_eq!(c.kinds.len(), c.trace.len());
+        assert_eq!(c.sources.len(), c.trace.len());
+        for (k, s) in c.kinds.iter().zip(&c.sources) {
+            assert!(STEPS.iter().any(|x| x.key == *k), "undeclared kind {k}");
+            let want: Vec<String> = if *k == "call.L" {
+                vec!["creation.cs:41".into()]
+            } else {
+                vec![]
+            };
+            assert_eq!(s, &want);
+        }
+    }
+}

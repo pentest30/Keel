@@ -29,9 +29,25 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
+  keel sources check <sources.json> <repository> [--repo <name>=<path>]...
+                                    Reads each citation of a sketch's sources file at its
+                                    revision (git show) and looks for its quote, whitespace
+                                    aside, within its lines. A path is read in <repository> at
+                                    the sources' commit; <name>@<revision>:<path> in the
+                                    repository --repo names. Exit 1 if a citation fails.
+  keel predictions freeze <file>
+                                    Freezes predictions before a calculation: records the
+                                    file's SHA-256 and the time (UTC) in <file>.sha256. A
+                                    sketch run with --predictions <file> refuses predictions
+                                    not frozen, or changed since, and compares them with its
+                                    verdicts. The file (JSON): sketch, connections, hypotheses
+                                    ({<h>: true|false}), predictions: [{design, faults (none,
+                                    lapse+crash...), property, verdict (holds|fails),
+                                    confidence (50 to 100), why}]
   keel sketch --saga [--real] [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>]
                      [--commit <fails|unknown|fails,unknown>] [--delete-fails always]
                      [--props <list>] [--count-in-catch] [--no-keys] [--json]
+                     [--sources <file>]
                                     Experiment, saga variant: a creation calls external systems L
                                     then P, then commits locally. Holes per system: create
                                     (plain, create-or-return, replace), find by key, record,
@@ -45,7 +61,38 @@ USAGE:
                                     crashed attempt is not counted; --no-keys: the external
                                     systems accept no key. --real: the design as built (counts
                                     in the catch), its smallest fault sets, the fewest changes
-                                    that make it hold, and how the runs of each design end
+                                    that make it hold, and how the runs of each design end;
+                                    with --sources (a JSON file citing the code of each kind
+                                    of step, step.<kind>), each step of its traces cites it
+  keel sketch --presence [--connections <1|2|3>] [--design <code>] [--faults <list>]
+                         [--manual] [--max-states <n>] [--json | --export] [--every-end]
+                         [--sources <file>] [--assume <h>] [--withdraw <h>]
+                         [--heartbeat-before-close] [--predictions <file>]
+                                    Experiment, presence variant: the decision to show a user
+                                    offline reads a connection registry in a cache and writes
+                                    a database row. Without --design, every design against
+                                    every fault set (none, lapse, crash, both) for converge,
+                                    and against a busy status the user sets for manual.
+                                    Designs: separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb]
+                                    [+excl]; separate+loaded is the design as built.
+                                    Hypotheses: heartbeat_write_before_close, a connection's
+                                    heartbeat writes its entry before its close handler
+                                    starts; heartbeat_before_close, the whole heartbeat is done
+                                    before it (it implies the first). --assume or --withdraw
+                                    chooses (--heartbeat-before-close assumes the second);
+                                    otherwise the sources decide, and one with no source either
+                                    way is explored both ways: a verdict that holds one way and
+                                    fails another is CONDITIONAL. --sources: a JSON file that
+                                    cites the code of each kind of step (step.<kind>) and
+                                    what supports (assumes.<h>) or contradicts
+                                    (contradicted_by) each hypothesis. --export (with
+                                    --design): each counterexample as JSON, its actors and
+                                    steps, with the code each step models. --every-end (with
+                                    --design): for converge, one counterexample per kind of
+                                    wrong end (the row's status against the expected one),
+                                    not only the shortest. --predictions: frozen predictions
+                                    (keel predictions freeze), compared with the computed
+                                    verdicts.
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--db-errors]
               [--state-effect [--versioned-write]] [--requeue <any|head|tail>] [--no-compare]
@@ -111,7 +158,12 @@ fn main() -> ExitCode {
         Some("unknowns") => unknowns(&args[1..]),
         Some("ablate") => ablate(&args[1..]),
         Some("sketch") if args[1..].iter().any(|a| a == "--saga") => sketch_saga(&args[1..]),
+        Some("sketch") if args[1..].iter().any(|a| a == "--presence") => {
+            sketch_presence(&args[1..])
+        }
         Some("sketch") => sketch(&args[1..]),
+        Some("predictions") => predictions(&args[1..]),
+        Some("sources") => sources(&args[1..]),
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -1229,10 +1281,521 @@ fn unknowns(args: &[String]) -> ExitCode {
     }
 }
 
+fn sketch_presence(args: &[String]) -> ExitCode {
+    use keel::sketch_presence::{
+        Check, Config, Design, Fault, HYPOTHESES, MAX_CONN, Prop, STEPS, check, cite, export,
+        matrix, overall_checks, render_basis, render_check, render_dependence, render_matrix,
+        render_overall_line, render_overall_matrix, runs as hypothesis_runs, wrong_ends,
+    };
+    use keel::sourcing::{Sources, Use, resolve};
+    use std::collections::BTreeMap;
+    let mut cfg = Config::default();
+    let (mut json, mut exported, mut every_end, mut design) = (false, false, false, None);
+    let mut sources: Option<Sources> = None;
+    let mut predictions: Option<String> = None;
+    let mut chosen: BTreeMap<String, bool> = BTreeMap::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--presence" => {}
+            "--json" => json = true,
+            "--export" => exported = true,
+            "--every-end" => every_end = true,
+            "--manual" => cfg.manual = true,
+            "--heartbeat-before-close" => {
+                chosen.insert("heartbeat_before_close".to_string(), true);
+            }
+            "--assume" | "--withdraw" => {
+                let key = it.next().map(String::as_str).unwrap_or("");
+                if !HYPOTHESES.iter().any(|h| h.key == key) {
+                    let known: Vec<&str> = HYPOTHESES.iter().map(|h| h.key).collect();
+                    eprintln!("{a} expects a hypothesis: {}\n\n{USAGE}", known.join(", "));
+                    return ExitCode::from(1);
+                }
+                chosen.insert(key.to_string(), a == "--assume");
+            }
+            "--sources" => {
+                let Some(path) = it.next() else {
+                    eprintln!("--sources expects a file\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                match Sources::read(path) {
+                    Ok(s) => {
+                        let errors = s.validate(&STEPS, &HYPOTHESES);
+                        if !errors.is_empty() {
+                            eprintln!("{path}:\n  {}", errors.join("\n  "));
+                            return ExitCode::from(1);
+                        }
+                        sources = Some(s);
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            "--predictions" => match it.next() {
+                Some(path) => predictions = Some(path.clone()),
+                None => {
+                    eprintln!("--predictions expects a file\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--connections" => match it.next().and_then(|v| v.parse::<usize>().ok()) {
+                Some(n @ 1..=MAX_CONN) => cfg.connections = n,
+                _ => {
+                    eprintln!("--connections expects 1, 2 or 3\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--max-states" => match it.next().and_then(|v| v.parse::<usize>().ok()) {
+                Some(n) if n > 0 => cfg.max_states = n,
+                _ => {
+                    eprintln!("--max-states expects a positive number\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
+            "--design" => match it.next().and_then(|v| Design::parse(v)) {
+                Some(d) => design = Some(d),
+                None => {
+                    eprintln!(
+                        "--design expects separate|atomic + loaded|guarded|versioned [+hb] [+rec] [+tomb] [+excl] (versioned needs atomic)\n\n{USAGE}"
+                    );
+                    return ExitCode::from(1);
+                }
+            },
+            "--faults" => {
+                let Some(list) = it.next() else {
+                    eprintln!("--faults expects a list: lapse, crash\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                cfg.faults.clear();
+                for name in list.split(',').filter(|x| !x.is_empty()) {
+                    match Fault::parse(name) {
+                        Some(f) if !cfg.faults.contains(&f) => cfg.faults.push(f),
+                        Some(_) => {}
+                        None => {
+                            eprintln!("unknown fault '{name}': lapse, crash\n\n{USAGE}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            other => {
+                eprintln!("unknown option '{other}' for keel sketch --presence\n\n{USAGE}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    if exported && design.is_none() {
+        eprintln!("--export needs --design\n\n{USAGE}");
+        return ExitCode::from(1);
+    }
+    if every_end && design.is_none() {
+        eprintln!("--every-end needs --design\n\n{USAGE}");
+        return ExitCode::from(1);
+    }
+    let empty = Sources::default();
+    let src = sources.as_ref().unwrap_or(&empty);
+    if let Some(path) = predictions {
+        return presence_predictions(&path, &cfg, src, &chosen);
+    }
+    let uses = resolve(&HYPOTHESES, src, &chosen);
+    let runs = match hypothesis_runs(&uses) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}\n\n{USAGE}");
+            return ExitCode::from(1);
+        }
+    };
+    let unsettled: Vec<&str> = uses
+        .iter()
+        .filter(|u| u.how == Use::BothWays)
+        .map(|u| u.key)
+        .collect();
+    if every_end && runs.len() > 1 {
+        eprintln!(
+            "--every-end needs {} settled: a source, --assume or --withdraw\n\n{USAGE}",
+            unsettled.join(" and ")
+        );
+        return ExitCode::from(1);
+    }
+    let basis = render_basis(&uses, sources.as_ref());
+    match design {
+        Some(d) => {
+            // Per run (one per value of the hypotheses), its checks and, with --every-end,
+            // the kind of wrong end each converge check shows.
+            let mut per_run: Vec<(keel::sketch_presence::Values, Vec<Check>)> = Vec::new();
+            let mut kinds: Vec<Option<String>> = Vec::new();
+            for &v in &runs {
+                let cfg = cfg.with_values(v);
+                let mut checks = Vec::new();
+                let ends = if every_end {
+                    wrong_ends(&d, &cfg)
+                } else {
+                    Vec::new()
+                };
+                if ends.is_empty() {
+                    checks.push(check(&d, &cfg, Prop::Converge));
+                    kinds.push(None);
+                }
+                for e in ends {
+                    kinds.push(Some(format!(
+                        "wrong end: row {}, expected {}",
+                        e.row, e.expected
+                    )));
+                    checks.push(e.check);
+                }
+                if cfg.manual {
+                    checks.push(check(&d, &cfg, Prop::Manual));
+                    kinds.push(None);
+                }
+                if let Some(s) = &sources {
+                    for c in &mut checks {
+                        cite(c, s);
+                    }
+                }
+                per_run.push((v, checks));
+            }
+            let every: Vec<(keel::sketch_presence::Values, &[Check])> =
+                per_run.iter().map(|(v, c)| (*v, c.as_slice())).collect();
+            let overall = if runs.len() > 1 {
+                overall_checks(&every)
+            } else {
+                Vec::new()
+            };
+            let checks: Vec<&Check> = per_run.iter().flat_map(|(_, c)| c).collect();
+            if exported {
+                let ex: Vec<_> = checks
+                    .iter()
+                    .filter_map(|c| export(c, sources.as_ref()))
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&ex).unwrap());
+            } else if json && runs.len() > 1 {
+                let out = serde_json::json!({
+                    "unsettled": unsettled,
+                    "verdicts": overall,
+                    "checks": checks,
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            } else if json {
+                println!("{}", serde_json::to_string_pretty(&checks).unwrap());
+            } else {
+                print!("{basis}");
+                for (c, kind) in checks.iter().zip(&kinds) {
+                    if let Some(k) = kind {
+                        println!("{k}");
+                    }
+                    println!("{}", render_check(c));
+                }
+                for o in &overall {
+                    println!("{}", render_overall_line(o, &unsettled));
+                }
+            }
+        }
+        None => {
+            let mut ms: Vec<_> = runs
+                .iter()
+                .map(|&v| matrix(cfg.connections, v, cfg.max_states))
+                .collect();
+            if let Some(s) = &sources {
+                for m in &mut ms {
+                    for c in &mut m.checks {
+                        cite(c, s);
+                    }
+                }
+            }
+            if json && ms.len() > 1 {
+                let every: Vec<(keel::sketch_presence::Values, &[Check])> = ms
+                    .iter()
+                    .map(|m| (m_values(m), m.checks.as_slice()))
+                    .collect();
+                let out = serde_json::json!({
+                    "unsettled": unsettled,
+                    "verdicts": overall_checks(&every),
+                    "runs": ms,
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            } else if json {
+                println!("{}", serde_json::to_string_pretty(&ms).unwrap());
+            } else {
+                print!("{basis}");
+                if ms.len() > 1 {
+                    print!("{}", render_overall_matrix(&ms, &unsettled));
+                    println!();
+                }
+                for (i, m) in ms.iter().enumerate() {
+                    if i > 0 {
+                        println!();
+                    }
+                    print!("{}", render_matrix(m));
+                }
+                if ms.len() > 1 {
+                    println!();
+                    print!("{}", render_dependence(&ms, &unsettled));
+                }
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// The values of the hypotheses a matrix ran with.
+fn m_values(m: &keel::sketch_presence::Matrix) -> keel::sketch_presence::Values {
+    keel::sketch_presence::Values {
+        heartbeat_write_before_close: m.heartbeat_write_before_close,
+        heartbeat_before_close: m.heartbeat_before_close,
+    }
+}
+
+fn sources(args: &[String]) -> ExitCode {
+    use keel::sourcing::{Sources, check_citations};
+    let usage = || {
+        eprintln!(
+            "usage: keel sources check <sources.json> <repository> [--repo <name>=<path>]...\n\n{USAGE}"
+        );
+        ExitCode::from(1)
+    };
+    let (Some("check"), Some(file), Some(repo)) =
+        (args.first().map(String::as_str), args.get(1), args.get(2))
+    else {
+        return usage();
+    };
+    let mut named: Vec<(String, String)> = Vec::new();
+    let mut it = args[3..].iter();
+    while let Some(a) = it.next() {
+        match (a.as_str(), it.next().and_then(|v| v.split_once('='))) {
+            ("--repo", Some((name, path))) => named.push((name.to_string(), path.to_string())),
+            _ => return usage(),
+        }
+    }
+    let s = match Sources::read(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut read = |name: Option<&str>, rev: &str, path: &str| -> Result<String, String> {
+        let dir = match name {
+            None => repo.as_str(),
+            Some(n) => named
+                .iter()
+                .find(|(k, _)| k == n)
+                .map(|(_, p)| p.as_str())
+                .ok_or_else(|| format!("no repository given for {n} (--repo {n}=<path>)"))?,
+        };
+        let out = std::process::Command::new("git")
+            .args(["-C", dir, "show", &format!("{rev}:{path}")])
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "git show {rev}:{path} in {dir}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+    };
+    let rows = check_citations(&s, &mut read);
+    let failed = rows.iter().filter(|r| !r.ok).count();
+    for r in &rows {
+        if r.ok {
+            println!("ok    {}  {}", r.fact, r.citation);
+        } else {
+            println!("FAIL  {}  {}\n      {}", r.fact, r.citation, r.detail);
+        }
+    }
+    println!(
+        "\n{} citation(s), {} found in their lines, {failed} not.",
+        rows.len(),
+        rows.len() - failed
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn predictions(args: &[String]) -> ExitCode {
+    match (args.first().map(String::as_str), args.get(1), args.len()) {
+        (Some("freeze"), Some(file), 2) => match keel::predictions::freeze(file) {
+            Ok(record) => {
+                println!("{record}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("usage: keel predictions freeze <file>\n\n{USAGE}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Compares frozen predictions with the presence sketch's verdicts.
+fn presence_predictions(
+    path: &str,
+    cfg: &keel::sketch_presence::Config,
+    sources: &keel::sourcing::Sources,
+    chosen: &std::collections::BTreeMap<String, bool>,
+) -> ExitCode {
+    use keel::predictions::{Comparison, Computed, Expected, Row, outcome, read_frozen, render};
+    use keel::sketch_presence::{
+        Config, Design, Fault, HYPOTHESES, Overall, Prop, check, overall, runs as hypothesis_runs,
+    };
+    use keel::sourcing::resolve;
+    let (p, sha256, frozen_at) = match read_frozen(path) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    if p.sketch != "presence" {
+        eprintln!(
+            "{path}: predictions for the {} sketch, not presence",
+            p.sketch
+        );
+        return ExitCode::from(1);
+    }
+    for k in p.hypotheses.keys() {
+        if !HYPOTHESES.iter().any(|h| h.key == k) {
+            eprintln!("{path}: unknown hypothesis '{k}'");
+            return ExitCode::from(1);
+        }
+    }
+    // The predictions say under which hypotheses they are made; the command line may not
+    // say otherwise.
+    for (k, v) in &p.hypotheses {
+        if chosen.get(k).is_some_and(|c| c != v) {
+            eprintln!(
+                "{path}: the predictions are made with {k} {}, the command line says otherwise",
+                if *v { "assumed" } else { "withdrawn" }
+            );
+            return ExitCode::from(1);
+        }
+    }
+    let mut choice = chosen.clone();
+    choice.extend(p.hypotheses.clone());
+    let uses = resolve(&HYPOTHESES, sources, &choice);
+    // Settled, each hypothesis takes one value and there is one run; with one explored
+    // every way, each verdict is the same every way or CONDITIONAL.
+    let runs = match hypothesis_runs(&uses) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if runs.len() == 1
+        && let Some(x) = p
+            .predictions
+            .iter()
+            .find(|x| x.verdict == Expected::Conditional)
+    {
+        eprintln!(
+            "{path}: {} {} expects conditional, but the hypotheses are settled ({}): conditional needs one explored every way",
+            x.design,
+            x.property,
+            uses.iter().map(|u| u.line()).collect::<Vec<_>>().join("; ")
+        );
+        return ExitCode::from(1);
+    }
+    let connections = p.connections.unwrap_or(cfg.connections);
+    // The same range as --connections: the model holds at most MAX_CONN connections.
+    if !(1..=keel::sketch_presence::MAX_CONN).contains(&connections) {
+        eprintln!("{path}: connections must be 1, 2 or 3, the predictions say {connections}");
+        return ExitCode::from(1);
+    }
+    let mut rows = Vec::new();
+    for x in &p.predictions {
+        let Some(d) = Design::parse(&x.design) else {
+            eprintln!("{path}: unknown design '{}'", x.design);
+            return ExitCode::from(1);
+        };
+        let mut faults = Vec::new();
+        for f in x
+            .faults
+            .split('+')
+            .filter(|f| *f != "none" && !f.is_empty())
+        {
+            match Fault::parse(f) {
+                Some(f) => faults.push(f),
+                None => {
+                    eprintln!("{path}: unknown fault '{f}' in '{}'", x.faults);
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        let prop = match x.property.as_str() {
+            "converge" => Prop::Converge,
+            "manual" => Prop::Manual,
+            other => {
+                eprintln!("{path}: unknown property '{other}': converge, manual");
+                return ExitCode::from(1);
+            }
+        };
+        let base = Config {
+            connections,
+            faults: faults.clone(),
+            manual: prop == Prop::Manual,
+            max_states: cfg.max_states,
+            ..Config::default()
+        };
+        let each: Vec<_> = runs
+            .iter()
+            .map(|&v| check(&d, &base.with_values(v), prop))
+            .collect();
+        let verdicts: Vec<_> = each.iter().map(|c| c.verdict).collect();
+        let computed = match overall(&verdicts) {
+            Overall::Holds => Computed::Holds,
+            Overall::Fails => Computed::Fails,
+            Overall::Conditional => Computed::Conditional,
+            Overall::Inconclusive => Computed::Inconclusive,
+        };
+        let states = each.iter().map(|c| c.states).sum();
+        rows.push(Row {
+            prediction: x.clone(),
+            computed,
+            outcome: outcome(x.verdict, computed),
+            states,
+        });
+    }
+    let cmp = Comparison {
+        file: path.to_string(),
+        sha256,
+        frozen_at,
+        keel: keel::predictions::keel_version(),
+        rows,
+    };
+    for u in &uses {
+        match p.hypotheses.get(u.key) {
+            Some(v) => println!(
+                "{}: {} (as the predictions say)",
+                u.key,
+                if *v { "assumed" } else { "withdrawn" }
+            ),
+            None => println!("{}", u.line()),
+        }
+    }
+    print!("{}", render(&cmp));
+    ExitCode::SUCCESS
+}
+
 fn sketch_saga(args: &[String]) -> ExitCode {
-    use keel::sketch_saga::{Config, Fault, Prop, real_report, render_real, render_text, search};
+    use keel::sketch_saga::{
+        Config, Fault, Prop, STEPS, cite_real, real_report, render_real, render_text, search,
+    };
+    use keel::sourcing::Sources;
     let mut cfg = Config::default();
     let (mut json, mut real) = (false, false);
+    let mut sources: Option<Sources> = None;
     let mut extra: Vec<Fault> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -1300,6 +1863,26 @@ fn sketch_saga(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            "--sources" => {
+                let Some(path) = it.next() else {
+                    eprintln!("--sources expects a file\n\n{USAGE}");
+                    return ExitCode::from(1);
+                };
+                match Sources::read(path) {
+                    Ok(s) => {
+                        let errors = s.validate(&STEPS, &[]);
+                        if !errors.is_empty() {
+                            eprintln!("{path}:\n  {}", errors.join("\n  "));
+                            return ExitCode::from(1);
+                        }
+                        sources = Some(s);
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             "--props" => {
                 let Some(list) = it.next() else {
                     eprintln!("--props expects a list\n\n{USAGE}");
@@ -1333,13 +1916,34 @@ fn sketch_saga(args: &[String]) -> ExitCode {
             cfg.faults.push(f);
         }
     }
+    if sources.is_some() && !real {
+        eprintln!("--sources cites the code of the design as built: it needs --real\n\n{USAGE}");
+        return ExitCode::from(1);
+    }
     if real {
         // The design as built counts an attempt in its catch.
         cfg.count_in_catch = true;
-        let r = real_report(&cfg);
+        let mut r = real_report(&cfg);
+        if let Some(s) = &sources {
+            cite_real(&mut r, s);
+        }
         if json {
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         } else {
+            if let Some(s) = &sources {
+                if !s.about.is_empty() {
+                    println!("Sources: {}", s.about);
+                }
+                let missing = s.unsourced_steps(&STEPS);
+                if !missing.is_empty() {
+                    println!(
+                        "Kinds of step with no source ({} of {}): {}",
+                        missing.len(),
+                        STEPS.len(),
+                        missing.join(", ")
+                    );
+                }
+            }
             print!("{}", render_real(&r));
         }
         return ExitCode::SUCCESS;

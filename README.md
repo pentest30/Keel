@@ -1176,11 +1176,14 @@ crash that turns this gap into a lost event.
 ## Layout
 
 ```
+build.rs               Records the commit Keel is built from (shown with a predictions comparison)
 src/spec.rs            Problem Q: requirements, capabilities (yes/no/unknown), domain, failures, limits
 src/protocol.rs        Primitive vocabulary, protocol composition, capability requirements
 src/model.rs           Durable/volatile state and transition semantics
-src/explore.rs         BFS explorer, canonical hashing, shortest traces
-src/liveness.rs        Fair-SCC liveness search (+ unit tests on hand-built graphs)
+src/explore.rs         BFS explorer over any transition system (`System`: the catalogue, each sketch),
+                       canonical hashing, state budget, shortest traces
+src/liveness.rs        Fair-SCC liveness (fairness classes) and where runs end (bottom components),
+                       for any system (+ unit tests on hand-built graphs)
 src/verify.rs          Properties, verdicts, admissibility, assumptions
 src/catalog.rs         Reference protocols, negative controls, scenarios
 src/reconstruction.rs  Reconstruction ambiguity check
@@ -1220,7 +1223,11 @@ src/mcp/mod.rs         MCP server on stdio: JSON-RPC framing, version negotiatio
 src/mcp/tools.rs       MCP tools: definitions, argument checks, structured results
 src/mcp/schema.rs      keel_schema: problem and protocol shapes, derived from the types where possible
 tests/mcp.rs           `keel mcp` end to end: handshake, tools, agreement with the CLI, errors, cancellation
-docs/                  Field reports and the backlog they raise
+src/sketch_presence.rs `keel sketch --presence`: a decision that reads a cache and writes a database
+src/sourcing.rs        Sketch steps and hypotheses cited from a sources file; structured counterexample export
+src/predictions.rs     Predictions frozen by SHA-256 before a calculation, and their comparison
+tests/sketch_presence.rs  The presence sketch's findings, one test each
+docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
 ```
 
 ## Known limits of the synthesis
@@ -1285,6 +1292,10 @@ docs/                  Field reports and the backlog they raise
 - `keel_migrate`: name the capabilities a CONDITIONAL step waits on.
 - `keel_repair`: bound the search to the current design's length by default, or warn
   about its cost.
+- Decisions across two stores, from the presence sketch
+  ([docs/presence-sketch.md](docs/presence-sketch.md)): a decision read in one store and
+  written in another, entries that expire, and calls that arrive late, after the close.
+  The sketch checks one such case by hand.
 - The weaker variants for the other senders: only the outbox relay can give up or skip
   the broker's confirmation today, not the history or journal relays, nor an append.
 
