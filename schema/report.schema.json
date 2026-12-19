@@ -1,0 +1,327 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/pentest30/Keel/schema/report.schema.json",
+  "title": "Report",
+  "description": "Keel's run report, schema 1: one document per run of a sketch's matrix, the same for every sketch (keel sketch --presence --report <file>). Written by keel; the web interface reads it and never computes a verdict from it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "identity", "properties", "scenarios", "designs", "step_kinds", "unsourced_kinds",
+    "hypotheses", "citations", "sets", "reference", "verdicts", "combined", "minimal", "counterexamples"
+  ],
+  "properties": {
+    "schema": { "const": 1, "description": "The version of the report's format." },
+    "identity": { "$ref": "#/definitions/Identity" },
+    "properties": { "type": "array", "items": { "$ref": "#/definitions/Property" } },
+    "scenarios": {
+      "type": "array",
+      "description": "The columns of the matrix.",
+      "items": { "$ref": "#/definitions/Scenario" }
+    },
+    "designs": {
+      "type": "array",
+      "description": "The rows of the matrix, in the engine's order: the fewest changes from the design as built first.",
+      "items": { "$ref": "#/definitions/Row" }
+    },
+    "step_kinds": { "type": "array", "items": { "$ref": "#/definitions/Kind" } },
+    "unsourced_kinds": {
+      "description": "The kinds of step no source cites; null without a sources file.",
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "hypotheses": { "type": "array", "items": { "$ref": "#/definitions/HypothesisEntry" } },
+    "citations": {
+      "type": "array",
+      "description": "Every citation of the sources file, by id (<fact>/<n>).",
+      "items": { "$ref": "#/definitions/Citation" }
+    },
+    "sets": {
+      "type": "array",
+      "description": "One matrix per set of values of the hypotheses explored, the weakest first.",
+      "items": { "$ref": "#/definitions/ValueSet" }
+    },
+    "reference": {
+      "description": "The id of the set every hypothesis is settled to (by the sources or the command line); null when one is explored both ways.",
+      "type": ["string", "null"]
+    },
+    "verdicts": {
+      "type": "array",
+      "description": "The run's verdicts over the sets in play (reference and in_play): the same every way, or CONDITIONAL. The text output of the same command shows these.",
+      "items": { "$ref": "#/definitions/Combined" }
+    },
+    "combined": {
+      "type": "array",
+      "description": "The verdicts over every set explored, compared ones included. The same as verdicts when no set is compared.",
+      "items": { "$ref": "#/definitions/Combined" }
+    },
+    "minimal": {
+      "type": "array",
+      "description": "Per scenario, the designs whose verdict holds with no smaller design holding.",
+      "items": { "$ref": "#/definitions/Minimal" }
+    },
+    "counterexamples": { "type": "array", "items": { "$ref": "#/definitions/ReportCounterexample" } }
+  },
+  "definitions": {
+    "Identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sketch", "sketch_digest", "as_built", "bounds", "max_states", "keel_version", "keel_commit",
+        "created_at", "command", "sources"
+      ],
+      "properties": {
+        "sketch": { "type": "string" },
+        "sketch_digest": {
+          "type": "string",
+          "description": "sha256:<hex> of the sketch's definition: its file, or for a sketch written in Rust, its source module."
+        },
+        "as_built": { "type": "string" },
+        "bounds": { "type": "array", "items": { "$ref": "#/definitions/Bound" } },
+        "max_states": { "type": "integer", "minimum": 0 },
+        "keel_version": { "type": "string" },
+        "keel_commit": { "type": "string", "description": "The commit Keel was built from, +modified when the tree differed." },
+        "created_at": { "type": "string", "description": "UTC, ISO 8601." },
+        "command": { "type": "array", "description": "The arguments after keel, to run it again.", "items": { "type": "string" } },
+        "sources": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/SourcesIdentity" }]
+        }
+      }
+    },
+    "Bound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "text"],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "type": "integer", "minimum": 0 },
+        "text": { "type": "string" }
+      }
+    },
+    "SourcesIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digest", "about", "commit"],
+      "properties": {
+        "digest": { "type": "string", "description": "sha256:<hex> of the sources file as read." },
+        "about": { "type": "string" },
+        "commit": { "type": ["string", "null"], "description": "The revision of the code base its paths are read at." }
+      }
+    },
+    "Property": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "statement"],
+      "properties": {
+        "name": { "type": "string" },
+        "statement": { "type": "string" }
+      }
+    },
+    "Scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "property", "faults", "actors"],
+      "properties": {
+        "name": { "type": "string" },
+        "property": { "type": "string" },
+        "faults": { "type": "array", "items": { "type": "string" } },
+        "actors": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "changes", "as_built"],
+      "properties": {
+        "code": { "type": "string" },
+        "changes": { "type": "integer", "minimum": 0 },
+        "as_built": { "type": "boolean" }
+      }
+    },
+    "Kind": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "text"],
+      "properties": {
+        "key": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "Use": { "type": "string", "enum": ["assumed", "withdrawn", "both_ways"] },
+    "SupportKind": { "type": "string", "enum": ["supported", "contradicted", "unsourced"] },
+    "HypothesisEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "statement", "use", "chosen", "support", "citations", "implies"],
+      "properties": {
+        "key": { "type": "string" },
+        "statement": { "type": "string" },
+        "use": { "$ref": "#/definitions/Use" },
+        "chosen": { "type": "boolean", "description": "The command line chose, over the sources." },
+        "support": { "$ref": "#/definitions/SupportKind" },
+        "citations": { "type": "array", "items": { "type": "string" } },
+        "implies": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "fact", "index", "source", "text"],
+      "properties": {
+        "id": { "type": "string", "description": "<fact>/<n>: the n-th citation of the fact, from 0." },
+        "fact": { "type": "string", "description": "step.<kind>, assumes.<hypothesis> or contradicted_by.<hypothesis>." },
+        "index": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string", "description": "A path of the code base, or <name>@<revision>:<path>." },
+        "line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "note": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "Role": { "type": "string", "enum": ["reference", "in_play", "compared"] },
+    "Verdict": { "type": "string", "enum": ["HOLDS", "FAILS", "INCONCLUSIVE"] },
+    "Overall": { "type": "string", "enum": ["HOLDS", "FAILS", "CONDITIONAL", "INCONCLUSIVE"] },
+    "ValueSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "values", "role", "cells", "minimal"],
+      "properties": {
+        "id": { "type": "string", "description": "The keys assumed, joined by +, or none." },
+        "label": { "type": "string" },
+        "values": { "type": "object", "additionalProperties": { "type": "boolean" } },
+        "role": { "$ref": "#/definitions/Role" },
+        "cells": { "type": "array", "items": { "$ref": "#/definitions/Cell" } },
+        "minimal": { "type": "array", "items": { "$ref": "#/definitions/Minimal" } }
+      }
+    },
+    "Cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["design", "scenario", "verdict", "states"],
+      "properties": {
+        "design": { "type": "string" },
+        "scenario": { "type": "string" },
+        "verdict": { "$ref": "#/definitions/Verdict" },
+        "states": { "type": "integer", "minimum": 0 },
+        "counterexample": { "type": "string" },
+        "steps": { "type": "integer", "minimum": 0 },
+        "cycle": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Combined": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["design", "scenario", "verdict", "each", "rests_on"],
+      "properties": {
+        "design": { "type": "string" },
+        "scenario": { "type": "string" },
+        "verdict": { "$ref": "#/definitions/Overall" },
+        "each": { "type": "array", "items": { "$ref": "#/definitions/SetVerdict" } },
+        "rests_on": {
+          "type": "array",
+          "description": "For CONDITIONAL: the hypotheses whose value alone changes the verdict.",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "SetVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["set", "verdict", "states"],
+      "properties": {
+        "set": { "type": "string" },
+        "verdict": { "$ref": "#/definitions/Verdict" },
+        "states": { "type": "integer", "minimum": 0 },
+        "counterexample": { "type": "string" }
+      }
+    },
+    "Minimal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenario", "designs"],
+      "properties": {
+        "scenario": { "type": "string" },
+        "designs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "StateField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "type": "string" }
+      }
+    },
+    "ReportCounterexample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "set", "design", "scenario", "expected", "export"],
+      "properties": {
+        "id": { "type": "string" },
+        "set": { "type": "string" },
+        "design": { "type": "string" },
+        "scenario": { "type": "string" },
+        "expected": {
+          "type": "array",
+          "description": "What the property expects where the steps end, part by part.",
+          "items": { "$ref": "#/definitions/StateField" }
+        },
+        "export": { "$ref": "#/definitions/Export" }
+      }
+    },
+    "Export": {
+      "type": "object",
+      "description": "A counterexample as keel sketch --export writes it.",
+      "additionalProperties": false,
+      "required": ["sketch", "design", "property", "faults", "verdict", "assumed", "withdrawn", "actors", "steps", "unsourced"],
+      "properties": {
+        "sketch": { "type": "string" },
+        "design": { "type": "string" },
+        "property": { "type": "string" },
+        "faults": { "type": "array", "items": { "type": "string" } },
+        "verdict": { "type": "string" },
+        "assumed": { "type": "array", "items": { "type": "string" } },
+        "withdrawn": { "type": "array", "items": { "type": "string" } },
+        "sources_about": { "type": "string" },
+        "actors": {
+          "type": "array",
+          "description": "Everyone who takes a step, in order of first appearance.",
+          "items": { "type": "string" }
+        },
+        "steps": { "type": "array", "items": { "$ref": "#/definitions/ExportStep" } },
+        "cycle": {
+          "type": "array",
+          "description": "Steps that repeat forever after steps; absent when the run stops there.",
+          "items": { "$ref": "#/definitions/ExportStep" }
+        },
+        "unsourced": {
+          "type": "array",
+          "description": "Kinds of step of this counterexample that no source cites.",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "ExportStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "kind", "text", "state", "sources"],
+      "properties": {
+        "actor": { "type": "string" },
+        "kind": { "type": "string" },
+        "text": { "type": "string" },
+        "state": { "type": "string" },
+        "fields": {
+          "type": "array",
+          "description": "The state after it, part by part, as in state.",
+          "items": { "$ref": "#/definitions/StateField" }
+        },
+        "fault": { "type": "boolean" },
+        "sources": {
+          "type": "array",
+          "description": "Citations of its kind; empty when no source cites it.",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

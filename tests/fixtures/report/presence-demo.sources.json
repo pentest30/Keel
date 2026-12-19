@@ -1,0 +1,131 @@
+{
+  "about": "Demo code base of the test fixtures (tests/fixtures/report/demo-code), tag v1, with the demo framework (demo-framework, tag v2). Not a real service.",
+  "commit": "v1",
+  "evidence": {
+    "step.open.entry": [
+      {
+        "source": "src/hub.ts",
+        "line": 14,
+        "quote": "await this.registry.write(user, connection, this.clock());"
+      }
+    ],
+    "step.open.load": [
+      {
+        "source": "src/hub.ts",
+        "line": 15,
+        "quote": "const loaded = await this.status.load(user);"
+      }
+    ],
+    "step.open.save": [
+      {
+        "source": "src/hub.ts",
+        "line": 16,
+        "quote": "await this.status.save(user, loaded, \"online\");"
+      },
+      {
+        "source": "src/status.ts",
+        "line": 13,
+        "end_line": 15,
+        "quote": "if (loaded === \"busy\" || loaded === next) return;"
+      }
+    ],
+    "step.close.entry": [
+      {
+        "source": "src/hub.ts",
+        "line": 20,
+        "quote": "await this.registry.remove(user, connection);"
+      }
+    ],
+    "step.close.read": [
+      {
+        "source": "src/hub.ts",
+        "line": 21,
+        "quote": "const { fresh, expired } = await this.registry.read(user, this.clock());"
+      },
+      {
+        "source": "src/registry.ts",
+        "line": 21,
+        "end_line": 26,
+        "quote": "const fresh = all.filter((e) => now - e.refreshedAt < this.ttlMs)"
+      }
+    ],
+    "step.close.purge": [
+      {
+        "source": "src/hub.ts",
+        "line": 22,
+        "quote": "await this.registry.purge(user, expired);"
+      }
+    ],
+    "step.close.load": [
+      {
+        "source": "src/hub.ts",
+        "line": 23,
+        "end_line": 24,
+        "quote": "if (fresh.length > 0) return; const loaded = await this.status.load(user);"
+      }
+    ],
+    "step.close.save": [
+      {
+        "source": "src/hub.ts",
+        "line": 25,
+        "quote": "await this.status.save(user, loaded, \"offline\");"
+      }
+    ],
+    "step.heartbeat.entry": [
+      {
+        "source": "src/hub.ts",
+        "line": 29,
+        "quote": "await this.registry.write(user, connection, this.clock());"
+      }
+    ],
+    "step.client.open": [
+      {
+        "source": "src/client.ts",
+        "line": 10,
+        "quote": "const connection = await transport.open();"
+      }
+    ],
+    "step.client.heartbeat": [
+      {
+        "source": "src/client.ts",
+        "line": 11,
+        "quote": "setInterval(() => transport.send(connection, \"heartbeat\"), periodMs);"
+      }
+    ],
+    "step.client.close": [
+      {
+        "source": "src/client.ts",
+        "line": 13,
+        "end_line": 14,
+        "quote": "clearInterval(timer); await transport.close(connection);"
+      }
+    ],
+    "step.cache.expiry": [
+      {
+        "source": "src/registry.ts",
+        "line": 24,
+        "quote": "now - e.refreshedAt >= this.ttlMs"
+      }
+    ],
+    "assumes.heartbeat_write_before_close": [
+      {
+        "source": "demo-framework@v2:src/dispatch.ts",
+        "line": 11,
+        "end_line": 13,
+        "quote": "const running = call(); this.pending = this.pending.then(() => running);",
+        "note": "a call runs inline up to its first await before the next message is read"
+      }
+    ]
+  },
+  "contradicted_by": {
+    "heartbeat_before_close": [
+      {
+        "source": "demo-framework@v2:src/dispatch.ts",
+        "line": 16,
+        "end_line": 19,
+        "quote": "await onClose();",
+        "note": "the close path does not wait for the call in progress"
+      }
+    ]
+  }
+}

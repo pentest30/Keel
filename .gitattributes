@@ -1,0 +1,2 @@
+# Test fixtures read byte for byte (demo code bases, reports): the same on every checkout.
+tests/fixtures/** text eol=lf

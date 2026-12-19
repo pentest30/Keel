@@ -1226,7 +1226,12 @@ tests/mcp.rs           `keel mcp` end to end: handshake, tools, agreement with t
 src/sketch_presence.rs `keel sketch --presence`: a decision that reads a cache and writes a database
 src/sourcing.rs        Sketch steps and hypotheses cited from a sources file; structured counterexample export
 src/predictions.rs     Predictions frozen by SHA-256 before a calculation, and their comparison
+src/sketch_report/     The run report (schema 1), the same for every sketch; presence.rs builds the presence's
+schema/                report.schema.json, the run report's JSON schema (`keel schema report`)
 tests/sketch_presence.rs  The presence sketch's findings, one test each
+tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and counterexamples as the CLI,
+                       text outputs unchanged
+tests/fixtures/report/ Run reports of the presence sketch and the demo code bases their citations point to
 docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
 ```
 
