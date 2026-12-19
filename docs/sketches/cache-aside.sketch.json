@@ -122,5 +122,11 @@
     { "name": "conv/none", "property": "converge", "faults": [] },
     { "name": "conv/crash", "property": "converge", "faults": ["crash"] }
   ],
-  "describe": "cache {view} | readers: {for r in reader: '{r} {rphase[r]}' sep ', '} | writers: {for w in writer: '{w} {wphase[w]}' sep ', '}{leases != {} ? ' | leases {leases}' : ''}"
+  "describe": "cache {view} | readers: {for r in reader: '{r} {rphase[r]}' sep ', '} | writers: {for w in writer: '{w} {wphase[w]}' sep ', '}{leases != {} ? ' | leases {leases}' : ''}",
+  "report": {
+    "title": "Cache-aside sketch",
+    "size": "{readers} readers, {writers} writers",
+    "columns": "converge: once callers and faults stop, the cache holds no stale value.",
+    "stays_wrong": "the cache stays stale"
+  }
 }

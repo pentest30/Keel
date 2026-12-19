@@ -42,15 +42,16 @@ comments.
 | `state` | the shared variables: `{name, type}`. Each starts at the initial value of its type |
 | `holes` | the design's choices, in order: `{name, options, as_built, within?}` for a choice between options, `{name, flag: true}` for a flag that is off as built |
 | `constraints` | expressions over the holes. A design is valid when every constraint holds |
-| `actors` | who takes a step, as shown in traces and in the export: `{name, per?, title, optional?}`. An optional actor acts only in the scenarios that list it |
+| `actors` | who takes a step, as shown in traces and in the export: `{name, per?, title, optional?, flag?, phrase?}`. An optional actor acts only in the scenarios that list it, or when its `flag` is on the command line (`--manual`). `phrase` is the text the report adds when it is present (`, the user sets busy`), and `flag` is also its key in a check's JSON (`manual`) |
 | `runs` | the programs, in order (section 4) |
 | `actions` | the environment's moves, in order (section 5) |
 | `faults` | faults with a budget, in order (section 5) |
 | `hypotheses` | named restrictions on the interleaving (section 7) |
 | `derived` | named values computed from the state: `{name, value}` |
-| `properties` | `{name, always: P}` or `{name, converge: P, ends_by?}` (section 8) |
+| `properties` | `{name, always: P, needs?}` or `{name, converge: P, ends_by?}` (section 8). `needs` lists the optional actors without which the property is not checked |
 | `scenarios` | the matrix's columns: `{name, property, faults, actors?}` |
 | `describe` | the template that describes a state in traces |
+| `report` | the texts of the reports that are specific to the case: `title` (`Presence sketch`), `size` (a template on the parameters), `columns` (what the columns check), `stays_wrong` (the end of a `converge` counterexample) |
 
 ## 2. Types and values
 
@@ -90,13 +91,14 @@ atom     := 'true' | 'false' | 'none' | 'new' | 'self'
           | '{' var 'in' INDEX '|' expr '}'          -- set comprehension
           | ( 'exists' | 'forall' ) var 'in' INDEX ':' expr
           | 'running' '(' run ')' | 'at_first' '(' run ')' | 'at' '(' run ',' KEY ')'
-          | 'first' '(' INDEX ')' | 'prev' '(' expr ')'
           | STRING                                   -- only inside templates
 run      := RUN | RUN '(' expr ')'
 ```
 
-- `&&`, `||`, `=>` and `? :` evaluate only what they need. `prev(first(I))` is an error, so
-  guard it with `c == first(conn) || …`.
+- `&&`, `||`, `=>` and `? :` evaluate only what they need.
+- There is no arithmetic and no order on indices: a guard that names "the previous index"
+  would break the symmetry. Opening in order is the `lowest` option of an action
+  (section 5).
 - A quantifier's body runs as far right as it can, so put it in parentheses inside a larger
   expression.
 - A quantifier or a comprehension ranges over an index set only, never over the state.
@@ -175,7 +177,10 @@ entry is `{when?, do?, label}`.
 - It then takes the first case whose `when` holds, evaluated on the state the `do` left. A
   case without `when` comes last.
 - It applies that case's `do`.
-- The label is rendered at the end, on the final state, with every `let` visible.
+- The label is rendered right after the chosen case's `do`, with every `let` visible. That
+  is before the next step is chosen, so before an `end_if`, the run's `end` and the reset of
+  its locals: when `close.read` ends the run, its label still shows the set it read, as the
+  native label does.
 - One step is one transition: one real wait, or one atomic operation of the store
   (fidelity rules 1 and 2).
 
@@ -214,6 +219,12 @@ label}`, or the same with `cases`.
 - `for: "c in conn"` produces one action per index.
 - A group `{for, actions: [...]}` takes the indices in the outer loop and the actions in
   the inner one. Clients use it: for each index, open, then close.
+- `lowest: true`: among the indices whose guard holds, only the lowest takes the action.
+  This is how connections open in order. On a symmetric set, the interpreter checks at each
+  use that every index whose guard holds is interchangeable with the lowest: the same values
+  in every array, the same membership in every stored set, the same run state. If one is
+  not, the exploration stops with an error. The reduction then stays exact: choosing the
+  lowest or another of them leads to the same class of states.
 
 **A fault** is `{name, key, text, budget, actions}`.
 
@@ -295,6 +306,20 @@ For presence, this order gives the order of `successors`:
   present, and the property checked.
 - **The minimal designs** are computed for each `converge` scenario, as `matrix` does for
   each fault set.
+- **A command with `--design`** builds its own scenario: the faults of `--faults`, the
+  optional actors whose `flag` is given (`--manual`), the parameters given (`--connections`).
+  Every property is checked whose `needs` are present, as the native command checks
+  `converge`, and `manual` with `--manual`. `--assume`, `--withdraw` and `--sources` work as
+  today; `--heartbeat-before-close` is the native shorthand of
+  `--assume heartbeat_before_close`, and the file version does not keep it.
+- **Wrong ends** (`--every-end`) are named from `ends_by`: `wrong end: row online, expected
+  offline`, as today.
+- **Reports and JSON.** The headers and the counterexample text take the case's words from
+  `report` and from the optional actors' `phrase`. A check's JSON has the same keys as the
+  native `Check`: `design`, `prop` (the property's name), `faults`, one key per optional
+  actor's `flag` (`manual`), one key per hypothesis (`heartbeat_before_close`,
+  `heartbeat_write_before_close`), one key per parameter (`connections`), `verdict`,
+  `states`, `counterexample`.
 
 ## 9. What `keel sketch check` rejects
 
@@ -322,6 +347,7 @@ Added by writing the two files:
 - a variable and an enum value with the same name;
 - displaying an ordinal or a `none`;
 - `spawn` on a run that has `per`;
+- `lowest` on an action without `for`;
 - `start` or `stop` on a phase-bound run;
 - a template with an unbalanced hole.
 
@@ -339,24 +365,34 @@ Added by writing the two files:
   `manual: u8`. Both are bijections, so the counts are the same.
 - **Symmetry.** The representative of a class may differ from the native one, but the number
   of states may not (section 4 of the spec).
-  - **The guard of `client.open`** (`prev`) is not symmetric. It stays exact because every
-    unopened connection is in the same state, with no entry and no bit in any set.
-  - **Its replacement.** A guard "any unopened connection" would give the same states, with
-    more transitions.
-  - **Proof.** `check` cannot prove this in general, so the guide will say so.
+- **Opening in order.** The native guard lets connection `i` open once `i − 1` has opened.
+  The file says `lowest: true` on `phase[c] == unopened`.
+  - **On concrete states,** opened connections always form a prefix, so the two choose the
+    same connection, and replayed traces have the same steps.
+  - **On a representative,** the unopened connections need not form a suffix. The native
+    guard may then let two of them open, where `lowest` lets one. Every unopened connection
+    has the same state (no entry, no bit in any set), so both lead to the same class: the
+    states are the same, and only the number of transitions can differ. The interpreter
+    checks that sameness at each use (section 5).
 
 ## 11. What cache-aside added to the language
 
 Cache-aside was written after presence, against the grammar above. It needed:
 
-- two symmetric index sets (readers, writers), so the symmetry is the product of the
-  permutations of each set;
-- an optional ordinal in the shared state (`cache: ordinal?`, an entry that is absent);
-- `in`, and `+` with a singleton (`leases + {self}`);
-- `at(run, key)`, and a hypothesis limited to some `steps` of the blocked run;
-- a run as the actor of a fault (`write(w)`).
+- two symmetric index sets (readers, writers). The symmetry becomes the product of the
+  permutations of each set: new semantics for the interpreter;
+- a run as the actor of a fault (`write(w)`): new, but only a name in traces;
+- an optional ordinal in the shared state (`cache: ordinal?`, an entry that is absent): the
+  type already existed for presence's locals;
+- `in`, and `+` with a singleton (`leases + {self}`): set operations, as for presence;
+- `at(run, key)`, and a hypothesis limited to some `steps` of the blocked run. These serve
+  only the hypothesis `fills_before_invalidation`, which A3 does not ask for. It writes down
+  the usual argument for the race being rare ("the read-to-fill window is short") so that
+  Keel can explore it both ways. It is up to the maintainer to keep it or not: without it,
+  `at`, `steps` and that hypothesis leave the file and the grammar.
 
-Every one of these is in the grammar above. None needs new semantics.
+**Writing time.** The time spent writing this draft was not recorded. A3's measurement at M5
+starts from this draft and has to say so.
 
 **Not modelled, as the file's `note` says:**
 
@@ -400,15 +436,14 @@ The left column cites `src/sketch_presence.rs` at `5778f39`. The right column gi
 | `SAVE`: `target(w, fresh)`, `recomputed` | 975, 791-806 | 71, 120, 171, 214 | `let want = online`, or `fresh_seen != {} ? online : offline` |
 | `SAVE`: three branches (busy loaded; unchanged; saves) | 976-984 | 73-75, 122-124, 173-175, 216-218 | `cases` |
 | `WRITE`: three branches (version not older; busy; applied, `ver = v`) | 986-1002 | 81-83, 130-132, 181-183, 224-226 | `cases`; `if v != none: ver = v` |
-| `pc => unreachable!` | 1004 | none needed | a program is a list: no step number can be unknown |
-| `next == 0` → `finish`, else `pc = next` | 1006-1010 | section 4 of this document | the flow of control: `if`, `end_if`, end of list |
+| `next == 0` → `finish`, else `pc = next` | 1006-1010 | 113, 152 (`end_if`); 86, 135 (`end`); the `if` of each step | the next step is the first whose `if` holds; an `end_if` or the end of the list ends the run |
 | `finish`, open: `Idle` if the client is connected, else `Close` and its first step | 862-871 | 86 | `end: phase[self] = live[self] ? idle : close` |
 | `finish`, close: `Done` | 872-875 | 135 | `end: phase[self] = done` |
 | `finish`, heartbeat and reconciler: reset the run | 876-877 | 138, 188 | end of program: locals reset |
 | `first_pc`: open with `versioned` → `SCRIPT`, else `OWN` | 754-755 | 58, 62 | the `if` of the first steps |
 | `first_pc`: heartbeat without `hb` → `OWN`; `atomic` → `SCRIPT`; reconciler → `READ`; otherwise `OWN` | 756-759 | 147, 162; 110, 205; 197; 98 | likewise |
 | `after_read`: `versioned` → `WRITE`; close that saw a fresh entry → end; `guarded` → `WRITE`; `loaded` → `LOAD` | 765-772 | 113; 114, 118, 126 (and likewise for each run) | `end_if`, then the `if` of `load`, `save`, `write` |
-| `set(mask)`, the display of a set | 829-835 | section 2 | the display of `set conn` |
+| `set(mask)`, the display of a set | 829-835 | 64, 104, 108, 112 (labels that show a set) | a `set conn` displays as `{c1, c2}` |
 
 ### `successors` (lines 1094-1290) and `Presence::successors`
 
@@ -417,6 +452,7 @@ The left column cites `src/sketch_presence.rs` at `5778f39`. The right column gi
 | `push`: `renumbered(next)` on every successor | 1100, 1015-1039 | 25-26, and the `v` locals (54, 94, 143, 193) | the `ordinal` type; renumbering by the interpreter |
 | `push`: `steady`, `kind`, `actor` | 1096-1105 | the `steady`, `key` and `actor` fields | |
 | `run(w, at)`: the step's kind and actor `Run(w)` | 1106, 686-734 | the `key` of each step | the actor of a run step is the run |
+| `let n = cfg.connections`, `for i in 0..n` | 1107, 1109, 1136, 1156, 1181, 1227, 1248 | 6, 10 | the size of `conn` is the parameter `connections` |
 | Runs in progress, for each connection: the handler, then the heartbeat | 1109-1129 | 49-187 (order of `runs`) | section 6, point 1 |
 | `waits`: the hypotheses that hold back the close handler | 1111-1116 | 297-303 | `blocks: close`, `while: at_first(heartbeat(self))` or `running(heartbeat(self))` |
 | `match c.handler`: `Open` → open, `Close` → close | 1117-1121 | 50, 89 (`phase`) | runs bound to phases |
@@ -425,8 +461,9 @@ The left column cites `src/sketch_presence.rs` at `5778f39`. The right column gi
 | A connected client sends a heartbeat | 1136-1148 | 232-236 | `start heartbeat(c)`, steady |
 | The reconciler starts and takes its first step in the same transition | 1149-1154 | 237 | `spawn`, `guard: rec` |
 | The entry of a disconnected client expires | 1156-1167 | 238-242 | |
+| `if cfg.manual`: the user acts only when asked | 1168, 1211 | 45, 318 | the optional actor `user`, enabled by the scenario or by `--manual` |
 | The user's save: nothing if busy was loaded; `manual_loaded` reset | 1168-1179 | 243-250 | `let had`, `user_loaded = offline`, `cases` |
-| Open, in order (connection `i` after `i − 1`) | 1183-1195 | 251-256 | `first(conn)`, `prev(c)`; section 10 for symmetry |
+| Open, in order (connection `i` after `i − 1`) | 1183-1195 | 251-256 | `lowest: true`; section 10 for symmetry |
 | Close: `live = false`; from `Idle`, starts the close handler | 1196-1209 | 257-261 | `if phase[c] == idle: phase[c] = close` |
 | The user's load | 1211-1224 | 263-267 | not steady |
 | `lapse` fault, budget `lapses` | 1226-1246 | 270-277 | |
@@ -449,11 +486,14 @@ The left column cites `src/sketch_presence.rs` at `5778f39`. The right column gi
 | `describe` | 1302-1336 | 320 |
 | `check`, `Prop::Manual`, `Prop::Converge` | 1575-1621 | 309-311 |
 | `wrong_ends` (`row`, `expected`) | 1635-1668 | 310 (`ends_by`) |
+| `Check`, `Matrix` (their JSON keys) | 1520-1533, 1670-1681 | 6, 45, 297, 300, 309, 311 |
+| `render_check` (", the user sets busy", "the row stays wrong") | 1753-1792 | 45 (`phrase`), 325 (`stays_wrong`) |
+| `render_matrix`, `render_overall_matrix` ("Presence sketch, … connections", the columns) | 1878-1906, 1960-2005 | 322-324 (`title`, `size`, `columns`) |
 
 Every construct of `advance` and `successors` has a line in the file.
 
-- **Unmapped native lines.** Only `unreachable!` (line 1004) has none, because a program in a
-  list cannot have an unknown step number.
+- **The one native line with no counterpart:** `unreachable!` (line 1004). A program is a
+  list, so no step number can be unknown.
 - **The 33 keys of `STEPS`.** Each appears exactly once in the file.
 
 ## 13. Open points for M1

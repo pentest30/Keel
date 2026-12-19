@@ -42,7 +42,7 @@
   "actors": [
     { "name": "client", "per": "conn", "title": "{self} client" },
     { "name": "cache", "title": "cache" },
-    { "name": "user", "title": "user", "optional": true },
+    { "name": "user", "title": "user", "optional": true, "flag": "manual", "phrase": ", the user sets busy" },
     { "name": "server", "per": "conn", "title": "{self} server" }
   ],
   "runs": [
@@ -250,8 +250,8 @@
       ] },
     { "for": "c in conn", "actions": [
       { "key": "client.open", "text": "a client opens a connection; the server runs the open handler",
-        "actor": "client(c)", "steady": false,
-        "guard": "phase[c] == unopened && (c == first(conn) || phase[prev(c)] != unopened)",
+        "actor": "client(c)", "steady": false, "lowest": true,
+        "guard": "phase[c] == unopened",
         "do": ["live[c] = true", "phase[c] = open"],
         "label": "{c} opens" },
       { "key": "client.close", "text": "a client closes its connection; the server runs the close handler",
@@ -308,7 +308,7 @@
   "properties": [
     { "name": "converge", "converge": "status == expected",
       "ends_by": [ { "name": "row", "value": "status" }, { "name": "expected", "value": "expected" } ] },
-    { "name": "manual", "always": "user == busy_saved => status == busy" }
+    { "name": "manual", "always": "user == busy_saved => status == busy", "needs": ["user"] }
   ],
   "scenarios": [
     { "name": "conv/none", "property": "converge", "faults": [] },
@@ -317,5 +317,11 @@
     { "name": "conv/lapse+crash", "property": "converge", "faults": ["lapse", "crash"] },
     { "name": "manual", "property": "manual", "faults": [], "actors": ["user"] }
   ],
-  "describe": "row {status}{write == versioned ? (ver == counter ? ' (latest version)' : ' (older version)') : ''} | registry: {for c in conn: '{c} {entries[c]}' sep ', '} | connected: {for c in conn if live[c]: '{c}' sep ', ' else 'none'}"
+  "describe": "row {status}{write == versioned ? (ver == counter ? ' (latest version)' : ' (older version)') : ''} | registry: {for c in conn: '{c} {entries[c]}' sep ', '} | connected: {for c in conn if live[c]: '{c}' sep ', ' else 'none'}",
+  "report": {
+    "title": "Presence sketch",
+    "size": "{connections} connections",
+    "columns": "converge: no busy status set; manual: the user sets busy, no fault.",
+    "stays_wrong": "the row stays wrong"
+  }
 }
