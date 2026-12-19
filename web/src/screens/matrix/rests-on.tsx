@@ -1,7 +1,7 @@
 // The band "what the verdicts rest on": one badge per hypothesis with its state, its
 // statement and citations in a hover card; the bounds and the state budget.
 import type { ReactElement } from "react";
-import { HYPOTHESIS_SYMBOLS, HypothesisIcon } from "@/components/symbols";
+import { HYPOTHESIS_SYMBOLS, HypothesisIcon, SUPPORT_STATE } from "@/components/symbols";
 import { Badge } from "@/components/ui/badge";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -27,6 +27,7 @@ function HypothesisBadge({
   readonly ix: ReportIndex;
 }): ReactElement {
   const cites = h.citations.flatMap((id) => ix.report.citations.filter((c) => c.id === id));
+  const state = SUPPORT_STATE[h.support];
   return (
     <HoverCard openDelay={150}>
       <HoverCardTrigger asChild>
@@ -35,10 +36,10 @@ function HypothesisBadge({
           className="rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <Badge variant="outline" className="gap-1.5 py-1 text-sm">
-            <HypothesisIcon use={h.use} />
+            <HypothesisIcon use={state} />
             <span className="font-mono">{h.key}</span>
             <span className="text-muted-foreground">
-              {HYPOTHESIS_SYMBOLS[h.use].char} {usageLabel(h)}
+              {HYPOTHESIS_SYMBOLS[state].char} {usageLabel(h)}
             </span>
           </Badge>
         </button>
@@ -47,8 +48,8 @@ function HypothesisBadge({
         <p className="font-mono text-xs">{h.key}</p>
         <p>{h.statement}</p>
         <p className="flex items-center gap-1.5 text-muted-foreground">
-          <HypothesisIcon use={h.use} />
-          {HYPOTHESIS_SYMBOLS[h.use].label}
+          <HypothesisIcon use={state} />
+          {HYPOTHESIS_SYMBOLS[state].label}
         </p>
         {h.implies.length ? (
           <p className="text-muted-foreground">{en.hypothesis.implies(h.implies.join(", "))}</p>

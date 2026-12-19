@@ -1,3 +1,4 @@
+Presence sketch, 1 connections, heartbeat_write_before_close and heartbeat_before_close explored every way (no source either way): a verdict that holds one way and fails another is CONDITIONAL, it rests on heartbeat_write_before_close and heartbeat_before_close. converge: no busy status set; manual: the user sets busy, no fault.
 design                        conv/none         conv/lapse        conv/crash        conv/lapse+crash  manual
 separate+loaded               CONDITIONAL       CONDITIONAL       FAILS             FAILS             FAILS
 separate+loaded+excl          holds             holds             FAILS             FAILS             FAILS
@@ -48,6 +49,7 @@ atomic+versioned+hb+rec       holds             holds             holds         
 atomic+guarded+hb+rec+tomb    holds             holds             holds             holds             holds
 atomic+versioned+hb+rec+tomb  holds             holds             holds             holds             holds
 
+Presence sketch, 1 connections, heartbeat_write_before_close withdrawn, heartbeat_before_close withdrawn. converge: no busy status set; manual: the user sets busy, no fault.
 design                        conv/none         conv/lapse        conv/crash        conv/lapse+crash  manual
 separate+loaded               FAILS             FAILS             FAILS             FAILS             FAILS
 separate+loaded+excl          holds             holds             FAILS             FAILS             FAILS
@@ -98,6 +100,7 @@ atomic+versioned+hb+rec       holds             holds             holds         
 atomic+guarded+hb+rec+tomb    holds             holds             holds             holds             holds
 atomic+versioned+hb+rec+tomb  holds             holds             holds             holds             holds
 
+Presence sketch, 1 connections, heartbeat_write_before_close assumed, heartbeat_before_close withdrawn. converge: no busy status set; manual: the user sets busy, no fault.
 design                        conv/none         conv/lapse        conv/crash        conv/lapse+crash  manual
 separate+loaded               holds             holds             FAILS             FAILS             FAILS
 separate+loaded+excl          holds             holds             FAILS             FAILS             FAILS
@@ -148,6 +151,7 @@ atomic+versioned+hb+rec       holds             holds             holds         
 atomic+guarded+hb+rec+tomb    holds             holds             holds             holds             holds
 atomic+versioned+hb+rec+tomb  holds             holds             holds             holds             holds
 
+Presence sketch, 1 connections, heartbeat_write_before_close assumed, heartbeat_before_close assumed. converge: no busy status set; manual: the user sets busy, no fault.
 design                        conv/none         conv/lapse        conv/crash        conv/lapse+crash  manual
 separate+loaded               holds             holds             FAILS             FAILS             FAILS
 separate+loaded+excl          holds             holds             FAILS             FAILS             FAILS

@@ -1,5 +1,5 @@
 // The screens of a dossier and their paths: one stable URL per screen (React Router).
-import { ListOrdered, type LucideIcon, Table2 } from "lucide-react";
+import { ListOrdered, type LucideIcon, Scale, Table2 } from "lucide-react";
 import { en } from "@/messages/en";
 
 /** A section of the sidebar and the screen it opens. An entry not built yet is absent. */
@@ -13,6 +13,7 @@ export interface NavEntry {
 export const NAV: readonly NavEntry[] = [
   { section: "overview", label: en.sections.matrix, path: "matrix", Icon: Table2 },
   { section: "findings", label: en.sections.counterexamples, path: "cex", Icon: ListOrdered },
+  { section: "evidence", label: en.sections.hypotheses, path: "hypotheses", Icon: Scale },
 ];
 
 /** The route of a counterexample, for the shell's breadcrumb and palette. */

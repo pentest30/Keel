@@ -4,13 +4,11 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import type { ReactElement, Ref } from "react";
 import { STEP_SYMBOLS, StepIcon } from "@/components/symbols";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Annotation } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { en } from "@/messages/en";
 import type { SeqStep } from "@/report/sequence";
-import type { Citation } from "@/report/types.gen";
-import { ExcerptView } from "./excerpt";
+import { CitationView } from "./excerpt";
 
 function StateTable({ s }: { readonly s: SeqStep }): ReactElement {
   const before = new Map((s.before ?? []).map((f) => [f.name, f.value]));
@@ -86,42 +84,6 @@ function AnnotationNote({ a }: { readonly a: Annotation }): ReactElement {
       <p>{a.text}</p>
       {by ? <p className="text-xs text-muted-foreground">{by}</p> : null}
     </aside>
-  );
-}
-
-function CitationView({
-  c,
-  dossierId,
-  reportId,
-}: {
-  readonly c: Citation;
-  readonly dossierId: string;
-  readonly reportId: string;
-}): ReactElement {
-  return (
-    <Collapsible defaultOpen className="space-y-1.5 rounded-md border p-2">
-      <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="group h-auto w-full justify-between gap-2 px-1 py-1 text-left font-mono text-xs whitespace-normal"
-        >
-          <span>{c.text}</span>
-          <ChevronDown
-            aria-hidden="true"
-            className="shrink-0 transition-transform group-data-[state=open]:rotate-180"
-          />
-        </Button>
-      </CollapsibleTrigger>
-      {c.note ? (
-        <p className="px-1 text-xs text-muted-foreground">
-          {en.cex.note}: {c.note}
-        </p>
-      ) : null}
-      <CollapsibleContent>
-        <ExcerptView dossierId={dossierId} reportId={reportId} citation={c} />
-      </CollapsibleContent>
-    </Collapsible>
   );
 }
 

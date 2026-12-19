@@ -188,7 +188,7 @@ function Minimal({ ix }: { readonly ix: ReportIndex }): ReactElement {
   );
 }
 
-function RowHead({
+export function RowHead({
   row,
   asBuilt,
   recommended,

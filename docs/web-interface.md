@@ -5,14 +5,14 @@ web interface in `web/`: it reads the run reports Keel wrote and shows them. It 
 a verdict, CONDITIONAL included: every symbol it shows is one the engine wrote in a report.
 It sends no request outside the page's own origin (no CDN, no web font, no analytics).
 
-Three screens, each with a URL that can be copied and opened again:
+The screens, each with a URL that can be copied and opened again:
 
 | Screen | URL |
 |---|---|
 | The matrix: which designs hold, in which scenarios, and what the verdicts rest on | `/d/<dossier>/matrix` |
 | The counterexamples: every failing cell, and its counterexample under each set of values | `/d/<dossier>/cex` |
 | A counterexample in sequence, each step tied to the code it models | `/d/<dossier>/cex/<design>/<scenario>?set=<set>&step=<n>` |
-| The hypotheses, and the cells that change with their values | `/d/<dossier>/hypotheses` |
+| The hypotheses: what the sources say of each, and the matrix under each set of values, the cells that differ from the reference outlined | `/d/<dossier>/hypotheses?set=<set>` (`combined` for the combined matrix; `&changed=1` for the rows that change only) |
 
 ## Dossiers
 

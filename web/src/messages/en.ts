@@ -215,10 +215,56 @@ export const en = {
     listUnder: "Counterexamples",
     listSearch: "Search a design",
     listCount: (shown: number, all: number) => `${shown} of ${all} cells`,
+    openUnderSet: (set: string) => `Open the counterexample under ${set}`,
     openUnder: (set: string, steps: number, cycle: number | undefined) =>
       cycle
         ? `${set}: ${plural(steps, "step", "steps")}, then ${cycle} repeating`
         : `${set}: ${plural(steps, "step", "steps")}`,
+  },
+  hypotheses: {
+    title: "Hypotheses",
+    intro:
+      "What the verdicts rest on: each hypothesis, what the sources say of it, and the cells whose verdict changes with its value.",
+    support: "What the sources say",
+    supported: "Supported by the sources",
+    contradicted: "Contradicted by the sources",
+    unsourced: "No source settles it",
+    used: "Used",
+    statement: "Statement",
+    citations: "Citations",
+    noCitation: "No citation: no source settles this hypothesis.",
+    implies: "Implies",
+    sets: "Sets of values explored",
+    setsHelp: "Choose the matrix to show: a set of values, or the combined matrix.",
+    combined: "Combined",
+    roles: {
+      reference: "reference, from the sources",
+      in_play: "in play",
+      compared: "compared",
+      combined: "CONDITIONAL where the sets differ",
+    },
+    values: "Values",
+    valueOf: (key: string, on: boolean) => `${key} ${on ? "assumed" : "withdrawn"}`,
+    comparedWith: (label: string) => `Compared with ${label}`,
+    noReference: (label: string) =>
+      `The report names no reference set: no source settles the hypotheses. The matrices are compared with the first set, ${label}.`,
+    isBase: "This is the matrix the others are compared with.",
+    changes: (n: number, designs: number) =>
+      `${plural(n, "cell differs", "cells differ")}, in ${plural(designs, "design", "designs")}`,
+    noChange: "No cell differs.",
+    changedDesigns: "Designs whose verdicts change",
+    onlyChanged: "Only the rows that change",
+    change: (from: string, to: string, base: string) => `${from} → ${to} against ${base}`,
+    changeLabel: (from: string, to: string, base: string) =>
+      `Changed from ${from} under ${base} to ${to}`,
+    matrix: (label: string) => `Verdicts under ${label}`,
+    recommendations: "Do the recommendations depend on the values?",
+    noRecommendation: "The dossier recommends no design.",
+    dependsYes: (n: number) =>
+      `Depends on the values: ${plural(n, "cell changes", "cells change")} with the set.`,
+    dependsNo: "Its verdicts are the same under every set of values the report explored.",
+    under: (verdict: string, set: string) => `${verdict} under ${set}`,
+    restsOn: (keys: string) => `rests on ${keys}`,
   },
 } as const;
 

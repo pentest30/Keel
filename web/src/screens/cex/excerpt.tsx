@@ -1,8 +1,11 @@
 // A citation's code at its revision, read by `keel serve` (`/excerpt?citation=<id>`):
 // coloured, numbered, its cited lines marked. The interface asks for a citation by its
 // id, never for a file.
+import { ChevronDown } from "lucide-react";
 import { type ReactElement, useMemo } from "react";
 import { CITATION_SYMBOLS } from "@/components/symbols";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, type Excerpt, useExcerpt } from "@/lib/api";
 import { highlightLines } from "@/lib/highlight";
@@ -87,4 +90,41 @@ export function ExcerptView({
     );
   }
   return <CodeLines excerpt={q.data} />;
+}
+
+/** A citation that folds: its text and note, then its excerpt. */
+export function CitationView({
+  c,
+  dossierId,
+  reportId,
+}: {
+  readonly c: Citation;
+  readonly dossierId: string;
+  readonly reportId: string;
+}): ReactElement {
+  return (
+    <Collapsible defaultOpen className="space-y-1.5 rounded-md border p-2">
+      <CollapsibleTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="group h-auto w-full justify-between gap-2 px-1 py-1 text-left font-mono text-xs whitespace-normal"
+        >
+          <span>{c.text}</span>
+          <ChevronDown
+            aria-hidden="true"
+            className="shrink-0 transition-transform group-data-[state=open]:rotate-180"
+          />
+        </Button>
+      </CollapsibleTrigger>
+      {c.note ? (
+        <p className="px-1 text-xs text-muted-foreground">
+          {en.cex.note}: {c.note}
+        </p>
+      ) : null}
+      <CollapsibleContent>
+        <ExcerptView dossierId={dossierId} reportId={reportId} citation={c} />
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }

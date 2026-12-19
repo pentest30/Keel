@@ -24,7 +24,7 @@ import type { ReactElement } from "react";
 import { cn } from "@/lib/utils";
 import { en } from "@/messages/en";
 import type { VerdictKind } from "@/report/model";
-import type { Use } from "@/report/types.gen";
+import type { SupportKind, Use } from "@/report/types.gen";
 
 export interface SymbolDef {
   readonly char: string;
@@ -55,6 +55,14 @@ export const HYPOTHESIS_SYMBOLS = {
   withdrawn: { char: "−", Icon: ShieldX, label: en.hypothesis.withdrawn },
   both_ways: { char: "±", Icon: ShieldQuestion, label: en.hypothesis.bothWays },
 } as const satisfies Record<Use, SymbolDef>;
+
+/** The state of a hypothesis that its symbol shows (section 4): what the sources say of it.
+ * How the run used it (chosen on the command line, say) is written beside the symbol. */
+export const SUPPORT_STATE: Readonly<Record<SupportKind, Use>> = {
+  supported: "assumed",
+  contradicted: "withdrawn",
+  unsourced: "both_ways",
+};
 
 export type CitationState = "found" | "elsewhere" | "missing";
 

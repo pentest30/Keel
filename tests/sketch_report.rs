@@ -102,13 +102,20 @@ fn stable(mut r: Value) -> Value {
 }
 
 /// The verdict tables of a text output, as it writes them: each from its `design` line to
-/// the blank line after it. The web interface's tests compare what it shows to them.
+/// the blank line after it, after the line that says which values of the hypotheses it is
+/// under. The web interface's tests compare what it shows to them.
 fn table_text(text: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
+    let mut header = "";
     for l in text.lines() {
+        if l.starts_with("Presence sketch, ") {
+            header = l;
+        }
         if l.starts_with("design ") {
             inside = true;
+            out.push_str(header.trim_end());
+            out.push('\n');
         }
         if inside {
             out.push_str(l.trim_end());

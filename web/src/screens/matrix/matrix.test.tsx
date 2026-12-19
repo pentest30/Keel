@@ -4,7 +4,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { cexPath } from "@/app/nav";
-import { type VerdictKind, verdictKind } from "@/report/model";
+import { verdictKind } from "@/report/model";
 import {
   FIXTURE_REPORTS,
   type FixtureReport,
@@ -14,21 +14,7 @@ import {
   renderApp,
 } from "@/test/app";
 import { tabUntil } from "@/test/keys";
-
-/** The words of the text output's tables, as the symbols draw them. */
-const TEXT_VERDICTS: Readonly<Record<string, VerdictKind>> = {
-  holds: "holds",
-  FAILS: "fails",
-  CONDITIONAL: "conditional",
-  inconclusive: "inconclusive",
-};
-
-type Table = Map<string, VerdictKind>;
-
-// Runs of blanks between the words of a table line: "design  a  b" splits into
-// ["design", "a", "b"]; "a" alone is not split.
-// https://regex101.com/?flavor=javascript&regex=%5Cs%2B&flags=g&testString=design%20%20a%20%20b%0Aa
-const BLANKS = /\s+/;
+import { at, shownCells, textTables } from "@/test/tables";
 
 // The label of a failing cell: "x, s: Fails: counterexample of 12 steps" and "x, s: Fails:
 // counterexample of 13 steps, then 2 steps repeating" match, "x, s: Fails" does not.
@@ -40,36 +26,6 @@ const FAILS_LABEL = /: Fails: counterexample of \d+ steps?(, then \d+ steps? rep
 // https://regex101.com/?flavor=javascript&regex=Holds%3A%20exhaustive%2C%20no%20counterexample%20%5C(%5B%5Cd%2C%5D%2B%20states%5C)%24&flags=gm&testString=x%2C%20s%3A%20Holds%3A%20exhaustive%2C%20no%20counterexample%20(1%2C234%20states)%0Ax%2C%20s%3A%20Holds
 const HOLDS_LABEL = /Holds: exhaustive, no counterexample \([\d,]+ states\)$/;
 
-const at = (design: string, scenario: string): string => `${design} | ${scenario}`;
-
-/** The verdict tables of a text output: from each `design` line to the blank line. */
-function textTables(text: string): Table[] {
-  const blocks = text.split("\n\n").filter((b) => b.startsWith("design "));
-  return blocks.map((b) => {
-    const [head = "", ...rows] = b.split("\n").filter(Boolean);
-    const columns = head.split(BLANKS).slice(1);
-    return new Map(
-      rows.flatMap((row) => {
-        const [code = "", ...words] = row.split(BLANKS);
-        return words.map((w, i): [string, VerdictKind] => [
-          at(code, columns[i] ?? ""),
-          TEXT_VERDICTS[w] ?? "none",
-        ]);
-      }),
-    );
-  });
-}
-
-function shownCells(): Table {
-  const cells = document.querySelectorAll<HTMLElement>("[data-verdict]");
-  return new Map(
-    [...cells].map((el): [string, VerdictKind] => [
-      at(el.dataset.design ?? "", el.dataset.scenario ?? ""),
-      (el.dataset.verdict ?? "none") as VerdictKind, // written by VerdictCell from a VerdictKind
-    ]),
-  );
-}
-
 async function openMatrix(id: FixtureReport): Promise<ReturnType<typeof renderApp>> {
   const app = renderApp(`/d/${id}/matrix`);
   await screen.findByRole("grid");
@@ -79,7 +35,7 @@ async function openMatrix(id: FixtureReport): Promise<ReturnType<typeof renderAp
 describe.each(FIXTURE_REPORTS)("the matrix of %s", (id) => {
   it("shows each cell of the text output of the same command (A1)", async () => {
     await openMatrix(id);
-    const [expected] = textTables(fixtureText(`${id}.tables.txt`));
+    const [expected] = textTables(fixtureText(`${id}.tables.txt`)).map((t) => t.cells);
     const shown = shownCells();
     expect(expected?.size).toBe(fixtureReport(id).verdicts.length);
     expect(shown).toEqual(expected);

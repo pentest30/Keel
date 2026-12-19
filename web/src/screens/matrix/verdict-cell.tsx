@@ -31,8 +31,9 @@ export interface CellView {
   /** A failing cell opens this. */
   readonly href?: string;
   readonly each: readonly SetCell[];
-  /** Differs from the reference set (the comparison of screen 3). */
-  readonly changed?: boolean;
+  /** How it differs from the reference set (the comparison of screen 3): the tooltip's
+   * line, with its symbols, and the words the accessible label adds. */
+  readonly change?: { readonly tip: string; readonly label: string };
 }
 
 const BUTTON =
@@ -55,6 +56,7 @@ function Details({ view }: { readonly view: CellView }): ReactElement {
           <VerdictChip kind={view.kind} />
           <span className="text-muted-foreground">{view.tip}</span>
         </p>
+        {view.change ? <p className="mt-1 font-medium">{view.change.tip}</p> : null}
       </div>
       {view.each.length ? (
         <div>
@@ -93,6 +95,7 @@ function Tip({
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs">
         <p>{view.tip}</p>
+        {view.change ? <p className="font-medium">{view.change.tip}</p> : null}
         {(view.more ?? []).map((m) => (
           <p key={m} className="opacity-90">
             {m}
@@ -110,10 +113,12 @@ export function VerdictCell({
   readonly view: CellView;
   readonly focus: CellFocus;
 }): ReactElement {
-  const label = en.matrix.cellLabel(view.design, view.scenario, view.tip);
-  const classes = cn(BUTTON, verdictClass(view.kind), view.changed && "verdict-changed");
+  const base = en.matrix.cellLabel(view.design, view.scenario, view.tip);
+  const label = view.change ? `${base}. ${view.change.label}` : base;
+  const classes = cn(BUTTON, verdictClass(view.kind), view.change && "verdict-changed");
   const data = {
     "data-verdict": view.kind,
+    "data-changed": view.change ? true : undefined,
     "data-design": view.design,
     "data-scenario": view.scenario,
   };
