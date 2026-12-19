@@ -64,6 +64,13 @@ export const SUPPORT_STATE: Readonly<Record<SupportKind, Use>> = {
   unsourced: "both_ways",
 };
 
+/** What the sources say of a hypothesis, in words: the state its symbol shows. */
+export const SUPPORT_TEXT: Readonly<Record<SupportKind, string>> = {
+  supported: en.hypotheses.supported,
+  contradicted: en.hypotheses.contradicted,
+  unsourced: en.hypotheses.unsourced,
+};
+
 export type CitationState = "found" | "elsewhere" | "missing";
 
 export const CITATION_SYMBOLS = {

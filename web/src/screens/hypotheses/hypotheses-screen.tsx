@@ -11,6 +11,7 @@ import {
   HYPOTHESIS_SYMBOLS,
   HypothesisIcon,
   SUPPORT_STATE,
+  SUPPORT_TEXT,
   VERDICT_SYMBOLS,
   VerdictChip,
   verdictTip,
@@ -32,7 +33,7 @@ import {
   verdictsOf,
 } from "@/report/compare";
 import { type ReportIndex, type VerdictKind, cellKey, verdictKind } from "@/report/model";
-import type { HypothesisEntry, Row, Scenario, SupportKind } from "@/report/types.gen";
+import type { HypothesisEntry, Row, Scenario } from "@/report/types.gen";
 import { CitationView } from "../cex/excerpt";
 import { Grid, type CellFocus } from "../matrix/grid";
 import { RowHead } from "../matrix/matrix-screen";
@@ -42,12 +43,6 @@ import { Failed, Loading } from "../status";
 
 const ONLY_CHANGED_PARAM = "changed";
 const ON = "1";
-
-const SUPPORT_TEXT: Readonly<Record<SupportKind, string>> = {
-  supported: en.hypotheses.supported,
-  contradicted: en.hypotheses.contradicted,
-  unsourced: en.hypotheses.unsourced,
-};
 
 function HypothesisCard({
   h,

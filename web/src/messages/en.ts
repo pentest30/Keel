@@ -13,6 +13,7 @@ export const en = {
     dark: "Dark",
     system: "System",
     toggleSidebar: "Toggle sidebar",
+    classic: "Decision workflow (previous interface)",
     loading: "Loading…",
     error: (what: string) => `Cannot load ${what}`,
     retry: "Retry",

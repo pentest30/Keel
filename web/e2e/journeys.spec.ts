@@ -56,7 +56,7 @@ test("opens the palette, the popovers, the hover cards, the tooltips and the she
   await expect(page.getByRole("tooltip").first()).toBeVisible();
 
   await page.getByRole("button", { name: "heartbeat_write_before_close" }).first().hover();
-  await expect(page.getByText("Supported by the sources, so assumed").first()).toBeVisible();
+  await expect(page.getByText("Supported by the sources · assumed").first()).toBeVisible();
 
   await page.setViewportSize({ width: NARROW_WIDTH, height: NARROW_HEIGHT });
   await page.goto(`${ANNOTATED}?set=none`);
@@ -73,7 +73,12 @@ test("renders the interface at a deep link", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Combined", exact: false })).toBeChecked();
 });
 
-test("keeps the previous interface under /classic/ (A6)", async ({ page }) => {
+test("keeps the previous interface under /classic/, linked from the new one (A6)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Decision workflow (previous interface)" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/classic/");
   const response = await page.goto("/classic/");
   expect(response?.status()).toBe(HTTP_OK);
   await expect(page.locator("#new-run")).toBeVisible();

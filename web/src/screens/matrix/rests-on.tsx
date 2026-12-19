@@ -1,7 +1,12 @@
 // The band "what the verdicts rest on": one badge per hypothesis with its state, its
 // statement and citations in a hover card; the bounds and the state budget.
 import type { ReactElement } from "react";
-import { HYPOTHESIS_SYMBOLS, HypothesisIcon, SUPPORT_STATE } from "@/components/symbols";
+import {
+  HYPOTHESIS_SYMBOLS,
+  HypothesisIcon,
+  SUPPORT_STATE,
+  SUPPORT_TEXT,
+} from "@/components/symbols";
 import { Badge } from "@/components/ui/badge";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -49,7 +54,7 @@ function HypothesisBadge({
         <p>{h.statement}</p>
         <p className="flex items-center gap-1.5 text-muted-foreground">
           <HypothesisIcon use={state} />
-          {HYPOTHESIS_SYMBOLS[state].label}
+          {SUPPORT_TEXT[h.support]} · {usageLabel(h)}
         </p>
         {h.implies.length ? (
           <p className="text-muted-foreground">{en.hypothesis.implies(h.implies.join(", "))}</p>

@@ -1,6 +1,6 @@
 // The frame of every screen: the sidebar (dossier switcher and sections), the header
 // (breadcrumb, command palette, theme) and the screen itself.
-import { ChevronsUpDown, Folder, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronsUpDown, Folder, History, Monitor, Moon, Sun } from "lucide-react";
 import { Fragment, type ReactElement, useState } from "react";
 import { Link, Outlet, useLocation, useMatch, useNavigate, useParams } from "react-router";
 import {
@@ -26,6 +26,7 @@ import { Separator } from "@/components/ui/separator";
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -147,6 +148,19 @@ function AppSidebar(): ReactElement {
             ))
           : null}
       </SidebarContent>
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            {/* Another page, not a route of this interface: a plain link. */}
+            <SidebarMenuButton asChild>
+              <a href="/classic/">
+                <History aria-hidden="true" />
+                <span>{en.app.classic}</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
       <SidebarRail />
     </Sidebar>
   );
