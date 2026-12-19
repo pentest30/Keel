@@ -241,6 +241,40 @@ fn a_none_in_a_guard_names_the_action_and_the_field() {
     );
 }
 
+/// A tiny sketch with `o: ordinal?` (always none) and `q: ordinal` in its state.
+fn tiny_with_none(f: impl FnOnce(&mut Value)) -> Sketch {
+    tiny(|v| {
+        let state = v["state"].as_array_mut().unwrap();
+        state.push(json!({"name": "o", "type": "ordinal?"}));
+        state.push(json!({"name": "q", "type": "ordinal"}));
+        f(v);
+    })
+}
+
+#[test]
+fn a_none_in_a_hypothesis_names_the_hypothesis_and_the_field() {
+    let sk = tiny_with_none(|v| v["hypotheses"][0]["while"] = json!("o >= q"));
+    let d = sk.designs()[0].clone();
+    let cfg = config(&sk, &[("n".into(), 1)], &[], &[], &["h".into()], &[], None).unwrap();
+    let err = check(&sk, &d, &cfg, "on").unwrap_err();
+    assert!(
+        err.contains("hypothesis h") && err.contains("hypotheses[0].while"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_none_in_a_property_names_the_property_and_the_field() {
+    let sk = tiny_with_none(|v| v["properties"][0]["converge"] = json!("o >= q"));
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let err = check(&sk, &d, &cfg, "on").unwrap_err();
+    assert!(
+        err.contains("property on") && err.contains("properties[0].converge"),
+        "{err}"
+    );
+}
+
 #[test]
 fn a_run_bound_to_the_first_phase_value_runs_from_the_start() {
     // Every index starts in its phase's first value: a run bound to it is in progress.

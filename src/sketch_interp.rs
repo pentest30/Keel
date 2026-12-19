@@ -276,7 +276,7 @@ impl<'a> Ev<'a> {
                 0 => {
                     return Err(format!(
                         "{}: column {}: a value that is none is read where a value is needed",
-                        self.p.paths[*path],
+                        self.p.paths.get(*path).map_or("?", String::as_str),
                         col + 1
                     ));
                 }

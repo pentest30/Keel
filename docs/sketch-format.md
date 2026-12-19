@@ -173,7 +173,9 @@ locals, steps, end?}`.
 - With `per`, there is at most one run of that kind per index, and `self` is that index.
   Without `per`, the run is unique.
 - **Locals.** The locals start at their initial values and are reset when the run ends.
-- **`end`.** Statements applied in the same transition, once the last step is done.
+- **`end`.** Statements applied in the same transition, once the last step is done. When
+  `end` leaves the run's phase, the run stops but keeps its locals until its `end` is done:
+  the statements after the phase change still read them.
 - **Steadiness.** Every step of a run is steady when the run's `steady` is true.
 
 **A step** is `{key, text, if?, do?, label}`, or `{key, text, if?, do?, cases}`. A `cases`
@@ -204,7 +206,8 @@ following step whose `if` holds.
 **A run starts in one of three ways:**
 
 1. **Bound to a phase** (`"phase": "close"`). The run is in progress exactly while its index
-   is in that phase.
+   is in that phase. Every index starts in its phase's first value, so a run bound to that
+   value is in progress in the initial state, at its first step.
    - Setting the phase starts the run at its first step. Setting it to the same value does
      nothing.
    - Leaving the phase stops the run, as a crash does.
@@ -362,11 +365,15 @@ Added by the interpreter (M1):
 - a hypothesis key equal to another name of the file;
 - a variable named like a hole;
 - an index whose parameter can exceed 8 (a set of indices is kept in one byte), an enum or a
-  phase with more than 255 values, more than 200 ordinals.
+  phase with more than 255 values, more than 200 ordinals;
+- an action with no `key` (a fault's actions take the fault's key), a run with no `steady`,
+  a `spawn` with no `guard`;
+- a `spawn` among a fault's actions: a fault's action takes one step, counted in its budget.
 
 At run time, the interpreter also stops with an error when two steps whose labels render
 the same text have different `steady` values, and when a `none` is read where a value is
-needed.
+needed. The message names the step, action, hypothesis or property, and the field path with
+its column (`step r.set: runs[0].steps[0].do[0]: column 4: …`).
 
 ## 10. Where the file differs from the native sketch on purpose
 
