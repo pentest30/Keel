@@ -1,6 +1,7 @@
 # The sketch format (milestone M0, on paper)
 
-**Status:** this is a proposal on paper. No code reads it yet. It covers milestone M0 of the
+**Status:** validated by the maintainer on 19/12/2026, with the hypothesis
+`fills_before_invalidation` kept in cache-aside. No code reads it yet. It covers milestone M0 of the
 declarative sketches: the format, and two cases written in it:
 
 - [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of
