@@ -112,7 +112,13 @@ fn declaration_errors_name_their_path() {
         "holes[1].within",
         "cycle",
     );
-    assert!(errors(|v| v["constraints"] = json!(["cache == separate"])).is_empty());
+    // A constraint the design as built meets is accepted, even one that leaves no design
+    // with an atomic cache (the steps that need one are then reported, not the constraint).
+    assert!(
+        !errors(|v| v["constraints"] = json!(["cache == separate"]))
+            .iter()
+            .any(|e| e.path.starts_with("constraints"))
+    );
     assert_error(
         &errors(|v| v["constraints"] = json!(["false"])),
         "constraints[0]",
@@ -160,4 +166,139 @@ fn declaration_errors_name_their_path() {
     );
     // A note is allowed on any object.
     assert!(errors(|v| v["state"][1]["note"] = json!("why")).is_empty());
+}
+
+fn keel_check(file: &str) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_keel"))
+        .args(["sketch", "check", file])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+/// Each deliberately wrong file is rejected, with the path of the faulty field and the
+/// reason (docs/sketch-format.md, section 9).
+#[test]
+fn each_bad_file_is_rejected_with_its_path() {
+    const CASES: &[(&str, &str, &str)] = &[
+        (
+            "unknown-variable",
+            "runs[0].steps[0].do[0]",
+            "unknown name 't'",
+        ),
+        ("unknown-type", "state[0].type", "unknown type 'T'"),
+        ("unknown-index", "actions[0].for", "unknown index 'j'"),
+        ("unknown-hole", "runs[0].steps[1].if", "unknown name 'g'"),
+        (
+            "unknown-hypothesis",
+            "hypotheses[0].implies[0]",
+            "unknown hypothesis 'k'",
+        ),
+        ("missing-key", "runs[0].steps[0]", "no key"),
+        (
+            "duplicate-key",
+            "runs[0].steps[1].key",
+            "key 'r.set' used twice",
+        ),
+        ("constraint-never", "constraints[0]", "no design satisfies"),
+        ("step-never", "runs[0].steps[1].if", "no valid design"),
+        ("hypothesis-run", "hypotheses[0].blocks", "unknown run 'q'"),
+        (
+            "hypothesis-step",
+            "hypotheses[0].steps[0]",
+            "unknown step 'r.nope'",
+        ),
+        ("property-type", "properties[0].converge", "expected bool"),
+        (
+            "if-reads-state",
+            "runs[0].steps[1].if",
+            "reads shared state",
+        ),
+        ("end-stays", "runs[0].end", "does not leave the phase"),
+        ("ordinal-shown", "describe", "an ordinal is not displayed"),
+        ("name-clash", "state[1].name", "also a value of enum 'S'"),
+        ("spawn-per", "actions[1].spawn", "has per"),
+        ("lowest-no-for", "actions[0].lowest", "needs for"),
+        ("start-phase-run", "actions[0].do[0]", "bound to a phase"),
+        ("unbalanced-hole", "describe", "column 3"),
+        ("empty-program", "runs[0]", "empty program"),
+        ("implies-cycle", "hypotheses", "cycle"),
+        (
+            "hypothesis-name-clash",
+            "hypotheses[0].key",
+            "also the name of",
+        ),
+    ];
+    let dir = "tests/sketch-files/bad";
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    let mut named: Vec<String> = CASES.iter().map(|c| format!("{}.json", c.0)).collect();
+    named.sort();
+    assert_eq!(
+        files, named,
+        "every bad file has a case, and every case a file"
+    );
+    for (name, path, reason) in CASES {
+        let file = format!("{dir}/{name}.json");
+        let (ok, out) = keel_check(&file);
+        assert!(!ok, "{name} passed: {out}");
+        assert!(
+            out.lines()
+                .any(|l| l.contains(&format!(": {path}: ")) && l.contains(reason)),
+            "{name}: no line with {path} and '{reason}':\n{out}"
+        );
+    }
+    // The empty program names the design that has it.
+    let (_, out) = keel_check(&format!("{dir}/empty-program.json"));
+    assert!(out.contains("the design as built"), "{out}");
+}
+
+#[test]
+fn both_sketch_files_pass_check() {
+    let (ok, out) = keel_check(PRESENCE);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("ok (48 designs, 33 kinds of step, 2 hypotheses)"),
+        "{out}"
+    );
+    let (ok, out) = keel_check(CACHE_ASIDE);
+    assert!(ok, "{out}");
+    assert!(out.contains("ok (9 designs, "), "{out}");
+}
+
+#[test]
+fn the_tiny_sketch_passes_check() {
+    let (ok, out) = keel_check("tests/sketch-files/tiny.sketch.json");
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("ok (2 designs, 4 kinds of step, 1 hypotheses)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn presence_kinds_follow_the_file_order() {
+    let sk = keel::sketch_file::load(PRESENCE).unwrap();
+    let kinds: Vec<String> = sk.kinds().into_iter().map(|(k, _)| k).collect();
+    assert_eq!(kinds.len(), 33);
+    assert_eq!(kinds[0], "open.entry");
+    assert_eq!(kinds.last().unwrap(), "fault.crash");
+    let mut native: Vec<&str> = keel::sketch_presence::STEPS.iter().map(|s| s.key).collect();
+    let mut file: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    native.sort();
+    file.sort();
+    assert_eq!(file, native);
+    assert_eq!(
+        sk.hypotheses(),
+        vec!["heartbeat_write_before_close", "heartbeat_before_close"]
+    );
+    assert_eq!(sk.properties(), vec!["converge", "manual"]);
 }

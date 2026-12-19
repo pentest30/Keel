@@ -143,6 +143,15 @@ pub fn parse_binding(s: &str) -> R<(String, String)> {
     Ok(b)
 }
 
+/// `client(c)`, `cache`, `reconciler`: a name with an optional argument, as an actor or a
+/// run is written.
+pub fn parse_ref(s: &str) -> R<RunRef> {
+    let mut p = Parser::new(s, false);
+    let r = p.run_ref()?;
+    p.end()?;
+    Ok(r)
+}
+
 /// Operators, longest first.
 const OPS: &[&str] = &[
     "||", "&&", "=>", "==", "!=", "<=", ">=", "<", ">", "!", "?", ":", "+", "-", "(", ")", "[",

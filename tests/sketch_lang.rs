@@ -324,3 +324,12 @@ fn both_sketch_files_parse() {
         assert!(n > 30, "{f}: only {n} strings parsed");
     }
 }
+
+#[test]
+fn refs() {
+    let r = keel::sketch_lang::parse_ref("client(c)").unwrap();
+    assert_eq!(run(&r), "client(c)");
+    let r = keel::sketch_lang::parse_ref("cache").unwrap();
+    assert!(r.arg.is_none());
+    assert!(keel::sketch_lang::parse_ref("client(c) x").is_err());
+}

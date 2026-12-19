@@ -72,6 +72,10 @@ is a value greater than every ordinal in the state. After each step, the interpr
 renumbers ordinals densely and keeps their order, as `renumbered` does. A `none` takes no
 part in the renumbering. This keeps the state space finite.
 
+**A `T?` where a `T` is expected.** Comparing it with `<`, `<=`, `>` or `>=`, or assigning it
+to a `T` (`if v != none: ver = v`), takes its value. When it is `none`, the step stops with
+an error that names the step: guard it, as the presence file does.
+
 ## 3. Expressions, statements and templates
 
 ### Expressions
@@ -351,6 +355,17 @@ Added by writing the two files:
 - `lowest` on an action without `for`;
 - `start` or `stop` on a phase-bound run;
 - a template with an unbalanced hole.
+
+Added by the interpreter (M1):
+
+- a hypothesis key equal to another name of the file;
+- a variable named like a hole;
+- an index whose parameter can exceed 8 (a set of indices is kept in one byte), an enum or a
+  phase with more than 255 values, more than 200 ordinals.
+
+At run time, the interpreter also stops with an error when two steps whose labels render
+the same text have different `steady` values, and when a `none` is read where a value is
+needed.
 
 ## 10. Where the file differs from the native sketch on purpose
 

@@ -1,0 +1,167 @@
+{
+  "format": 1,
+  "sketch": "tiny",
+  "note": "A deliberately wrong sketch: implies-cycle",
+  "params": [
+    {
+      "name": "n",
+      "min": 1,
+      "max": 2,
+      "default": 1
+    }
+  ],
+  "max_states": 1000,
+  "index": [
+    {
+      "name": "i",
+      "size": "n",
+      "symmetric": true,
+      "show": "x{n}"
+    }
+  ],
+  "enums": [
+    {
+      "name": "S",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "p",
+      "over": "i",
+      "values": [
+        "idle",
+        "busy",
+        "done"
+      ]
+    }
+  ],
+  "state": [
+    {
+      "name": "s",
+      "type": "S"
+    }
+  ],
+  "holes": [
+    {
+      "name": "f",
+      "flag": true
+    }
+  ],
+  "constraints": [],
+  "actors": [
+    {
+      "name": "env",
+      "title": "env"
+    }
+  ],
+  "runs": [
+    {
+      "name": "r",
+      "per": "i",
+      "phase": "busy",
+      "title": "{self} run",
+      "steady": true,
+      "locals": [],
+      "steps": [
+        {
+          "key": "r.set",
+          "text": "the run sets s",
+          "do": [
+            "s = on"
+          ],
+          "label": "{run} sets s"
+        },
+        {
+          "key": "r.unset",
+          "text": "the run unsets s",
+          "if": "f",
+          "do": [
+            "s = off"
+          ],
+          "label": "{run} unsets s"
+        }
+      ],
+      "end": [
+        "p[self] = done"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "key": "env.go",
+      "text": "an index starts its run",
+      "for": "x in i",
+      "actor": "env",
+      "steady": false,
+      "guard": "p[x] == idle",
+      "do": [
+        "p[x] = busy"
+      ],
+      "label": "{x} goes"
+    }
+  ],
+  "faults": [
+    {
+      "name": "stop",
+      "key": "fault.stop",
+      "text": "a run stops",
+      "budget": 1,
+      "actions": [
+        {
+          "for": "x in i",
+          "actor": "env",
+          "guard": "running(r(x))",
+          "do": [
+            "p[x] = done"
+          ],
+          "label": "FAULT stop: {x}"
+        }
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "key": "h",
+      "statement": "a hypothesis that never blocks",
+      "blocks": "r",
+      "while": "false",
+      "implies": [
+        "h2"
+      ]
+    },
+    {
+      "key": "h2",
+      "statement": "another",
+      "blocks": "r",
+      "while": "false",
+      "implies": [
+        "h"
+      ]
+    }
+  ],
+  "derived": [],
+  "properties": [
+    {
+      "name": "on",
+      "converge": "s == on"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "all",
+      "property": "on",
+      "faults": []
+    }
+  ],
+  "describe": "s {s}",
+  "report": {
+    "title": "Tiny sketch",
+    "size": "{n} indices",
+    "columns": "on: s ends on.",
+    "stays_wrong": "s stays off"
+  }
+}

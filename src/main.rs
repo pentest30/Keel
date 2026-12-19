@@ -64,6 +64,9 @@ USAGE:
                                     that make it hold, and how the runs of each design end;
                                     with --sources (a JSON file citing the code of each kind
                                     of step, step.<kind>), each step of its traces cites it
+  keel sketch check <file>          Reads a sketch file (docs/sketch-format.md) and lists
+                                    every error with the path of its field, or says how many
+                                    designs, kinds of step and hypotheses it has.
   keel sketch --presence [--connections <1|2|3>] [--design <code>] [--faults <list>]
                          [--manual] [--max-states <n>] [--json | --export] [--every-end]
                          [--sources <file>] [--assume <h>] [--withdraw <h>]
@@ -157,6 +160,9 @@ fn main() -> ExitCode {
         Some("migrate") => migrate(&args[1..]),
         Some("unknowns") => unknowns(&args[1..]),
         Some("ablate") => ablate(&args[1..]),
+        Some("sketch") if args.get(1).map(String::as_str) == Some("check") => {
+            sketch_check(&args[2..])
+        }
         Some("sketch") if args[1..].iter().any(|a| a == "--saga") => sketch_saga(&args[1..]),
         Some("sketch") if args[1..].iter().any(|a| a == "--presence") => {
             sketch_presence(&args[1..])
@@ -1054,6 +1060,31 @@ fn ablate(args: &[String]) -> ExitCode {
         print!("{}", keel::ablation::render_text(&r));
     }
     ExitCode::SUCCESS
+}
+
+/// `keel sketch check <file>`: the errors of a sketch file, or its size.
+fn sketch_check(args: &[String]) -> ExitCode {
+    let [file] = args else {
+        eprintln!("keel sketch check takes one file\n\n{USAGE}");
+        return ExitCode::from(1);
+    };
+    match keel::sketch_file::load(file) {
+        Ok(sk) => {
+            println!(
+                "{file}: ok ({} designs, {} kinds of step, {} hypotheses)",
+                sk.designs().len(),
+                sk.kinds().len(),
+                sk.hypotheses().len()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(errs) => {
+            for e in errs {
+                println!("{file}: {e}");
+            }
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn sketch(args: &[String]) -> ExitCode {

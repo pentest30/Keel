@@ -9,6 +9,9 @@
 // some are only written.
 #![allow(dead_code)]
 
+mod compile;
+pub(crate) mod ir;
+
 use crate::sketch_lang::{BinOp, Expr, ExprKind, Template, parse_expr, parse_template};
 use serde_json::{Map, Value};
 
@@ -57,6 +60,10 @@ pub(crate) enum Ty {
     Ordinal,
     /// A value of an index, for bound variables only.
     Idx(usize),
+    /// A phase's value.
+    Phase(usize),
+    /// A hole's option, compared with option names.
+    Hole(usize),
     Opt(Box<Ty>),
     Set(usize),
     Arr(usize, Box<Ty>),
@@ -143,9 +150,31 @@ pub struct Sketch {
     pub(crate) scenarios: Vec<Scenario>,
     pub(crate) report: Report,
     pub(crate) designs: Vec<Design>,
+    pub(crate) program: ir::Program,
 }
 
 impl Sketch {
+    /// Kinds of step: key and text, in file order.
+    pub fn kinds(&self) -> Vec<(String, String)> {
+        self.program.kinds.clone()
+    }
+
+    pub fn hypotheses(&self) -> Vec<&str> {
+        self.program
+            .hypotheses
+            .iter()
+            .map(|h| h.key.as_str())
+            .collect()
+    }
+
+    pub fn properties(&self) -> Vec<&str> {
+        self.program
+            .properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect()
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -217,6 +246,17 @@ impl Sketch {
     pub(crate) fn as_built(&self) -> Design {
         Design(self.holes.iter().map(|h| h.as_built).collect())
     }
+}
+
+/// Reads and compiles a sketch file.
+pub fn load(path: &str) -> Result<Sketch, Vec<CheckError>> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        vec![CheckError {
+            path: String::new(),
+            reason: format!("cannot read {path}: {e}"),
+        }]
+    })?;
+    compile(&text)
 }
 
 /// Reads and compiles a sketch file from its text.
@@ -447,8 +487,12 @@ impl Ctx {
             scenarios,
             report,
             designs: Vec::new(),
+            program: ir::Program::default(),
         };
         self.designs(m, &mut sk);
+        if self.errs.is_empty() || !sk.designs.is_empty() {
+            sk.program = compile::Compiler::new(&sk, &mut self.errs).program(m);
+        }
         sk
     }
 
@@ -983,4 +1027,59 @@ pub(crate) fn hole_bool(e: &Expr, holes: &[Hole], d: &Design) -> Result<bool, St
         }
         _ => return Err("not an expression over the holes".into()),
     })
+}
+
+/// Evaluates a condition over the holes for a design, in three values: `None` when it
+/// depends on more than the holes (locals, `self`).
+pub(crate) fn hole_tri(e: &Expr, holes: &[Hole], d: &Design) -> Option<bool> {
+    let hole = |n: &str| holes.iter().position(|h| h.name == n);
+    match &e.kind {
+        ExprKind::Bool(b) => Some(*b),
+        ExprKind::Name(n) => match hole(n) {
+            Some(h) if holes[h].flag => Some(d.0[h] == 1),
+            _ => None,
+        },
+        ExprKind::Not(a) => hole_tri(a, holes, d).map(|x| !x),
+        ExprKind::Bin(BinOp::And, a, b) => match (hole_tri(a, holes, d), hole_tri(b, holes, d)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        ExprKind::Bin(BinOp::Or, a, b) => match (hole_tri(a, holes, d), hole_tri(b, holes, d)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        ExprKind::Bin(BinOp::Implies, a, b) => {
+            match (hole_tri(a, holes, d), hole_tri(b, holes, d)) {
+                (Some(false), _) | (_, Some(true)) => Some(true),
+                (Some(true), Some(false)) => Some(false),
+                _ => None,
+            }
+        }
+        ExprKind::Cond(c, a, b) => match hole_tri(c, holes, d) {
+            Some(true) => hole_tri(a, holes, d),
+            Some(false) => hole_tri(b, holes, d),
+            None => match (hole_tri(a, holes, d), hole_tri(b, holes, d)) {
+                (Some(x), Some(y)) if x == y => Some(x),
+                _ => None,
+            },
+        },
+        ExprKind::Bin(op @ (BinOp::Eq | BinOp::Ne), a, b) => {
+            let (ExprKind::Name(x), ExprKind::Name(y)) = (&a.kind, &b.kind) else {
+                return None;
+            };
+            let (h, o) = match (hole(x), hole(y)) {
+                (Some(h), None) => (h, y),
+                (None, Some(h)) => (h, x),
+                _ => return None,
+            };
+            if holes[h].flag {
+                return None;
+            }
+            let eq = holes[h].options[usize::from(d.0[h])] == *o;
+            Some(eq == (*op == BinOp::Eq))
+        }
+        _ => None,
+    }
 }
