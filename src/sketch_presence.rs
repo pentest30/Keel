@@ -1313,8 +1313,8 @@ fn state_fields(s: &State, cfg: &Config, d: &Design) -> Vec<StateField> {
         };
         out.push(StateField::new("row version", v));
     }
-    for i in 0..cfg.connections {
-        let e = match s.entries[i] {
+    for (i, entry) in s.entries.iter().enumerate().take(cfg.connections) {
+        let e = match entry {
             Entry::Absent => "-",
             Entry::Fresh => "fresh",
             Entry::Expired => "expired",
