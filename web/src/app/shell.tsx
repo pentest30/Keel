@@ -2,7 +2,7 @@
 // (breadcrumb, command palette, theme) and the screen itself.
 import { ChevronsUpDown, Folder, Monitor, Moon, Sun } from "lucide-react";
 import { Fragment, type ReactElement, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Outlet, useLocation, useMatch, useNavigate, useParams } from "react-router";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -42,7 +42,7 @@ import { useDossier, useDossiers } from "@/lib/api";
 import { en } from "@/messages/en";
 import { CommandPalette } from "./command-palette";
 import { REPORT_PARAM } from "./current";
-import { NAV } from "./nav";
+import { CEX_ROUTE, NAV } from "./nav";
 import { THEMES, type Theme, useTheme } from "./theme";
 
 const THEME_ICONS: Readonly<Record<Theme, typeof Sun>> = {
@@ -211,14 +211,17 @@ function useTrail(): Crumb[] {
   const { dossier: id } = useParams();
   const dossier = useDossier(id);
   const { pathname } = useLocation();
+  const cex = useMatch(CEX_ROUTE);
   const trail: Crumb[] = [{ label: en.app.home, to: "/" }];
   if (!id) return trail;
   const base = `/d/${encodeURIComponent(id)}`;
   const screen = NAV.find((n) => pathname.startsWith(`${base}/${n.path}`));
+  const cell = cex ? [{ label: `${cex.params.design ?? ""} · ${cex.params.scenario ?? ""}` }] : [];
   return [
     ...trail,
     { label: dossier.data?.title ?? id, to: `${base}/matrix` },
-    ...(screen ? [{ label: screen.label }] : []),
+    ...(screen ? [{ label: screen.label, to: `${base}/${screen.path}` }] : []),
+    ...cell,
   ];
 }
 
@@ -234,7 +237,7 @@ export function Shell(): ReactElement {
         {en.app.skip}
       </a>
       <AppSidebar />
-      <SidebarInset>
+      <SidebarInset className="min-w-0">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
           <SidebarTrigger className="-ml-1" aria-label={en.app.toggleSidebar} />
           <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />

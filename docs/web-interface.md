@@ -10,7 +10,8 @@ Three screens, each with a URL that can be copied and opened again:
 | Screen | URL |
 |---|---|
 | The matrix: which designs hold, in which scenarios, and what the verdicts rest on | `/d/<dossier>/matrix` |
-| A counterexample in sequence, each step tied to the code it models | `/d/<dossier>/cex/<design>/<scenario>` |
+| The counterexamples: every failing cell, and its counterexample under each set of values | `/d/<dossier>/cex` |
+| A counterexample in sequence, each step tied to the code it models | `/d/<dossier>/cex/<design>/<scenario>?set=<set>&step=<n>` |
 | The hypotheses, and the cells that change with their values | `/d/<dossier>/hypotheses` |
 
 ## Dossiers
@@ -72,12 +73,17 @@ hypotheses) may be left out: the annotation then holds under every set.
 | `GET /api/dossiers` | the dossiers: id, title, code base, revision, latest report |
 | `GET /api/dossiers/:id` | the dossier, its sources' digest and revision, and its reports |
 | `GET /api/dossiers/:id/reports/:report` | a report, as Keel wrote it |
-| `GET /api/dossiers/:id/excerpt?citation=<fact>/<n>&report=<report>` | the `n`-th citation of a fact of the sources file (`step.close.read/0`), its lines and three lines around them, read with `git show` at the citation's revision |
+| `GET /api/dossiers/:id/excerpt?citation=<fact>/<n>&report=<report>` | the `n`-th citation of a fact of the sources file (`step.close.read/0`), its lines and three lines around them, read with `git show` at the citation's revision, and where its quote is: at its lines (`found`), elsewhere in the file (`elsewhere`) or nowhere (`missing`) |
 | `GET /api/dossiers/:id/annotations` | the annotations |
 
 An excerpt is asked for by a citation's id, never by a path: only what the sources file cites
 can be read. With `report=`, it is refused (409) when that report was computed with another
 sources file than the dossier's, since its citation ids may then name other lines.
+
+A step of a counterexample cites the code of its kind: the citations of the fact
+`step.<kind>` in the sources file. The report gives each kind of step its `role`: an action of
+the environment (a client, the cache, the user), a step of a run (a handler, the keep-alive,
+the reconciler) or a fault; the sequence draws each with its symbol.
 
 The TypeScript types of the report are generated from `schema/report.schema.json`
 (`npm run gen:types`; `npm run check:types` fails when they are stale).

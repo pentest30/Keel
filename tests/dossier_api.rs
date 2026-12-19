@@ -322,6 +322,7 @@ fn every_citation_reads_its_lines_at_its_revision() {
         let v = r.json();
         assert_eq!(v["citation"], *c, "{id}");
         assert_eq!(v["check"]["ok"], true, "{id}: {}", v["check"]["detail"]);
+        assert_eq!(v["state"], "found", "{id}");
         let first = v["first"].as_u64().unwrap();
         let (from, to) = (
             v["highlight"]["from"].as_u64().unwrap(),

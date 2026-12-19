@@ -140,10 +140,14 @@
     "Kind": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "text"],
+      "required": ["key", "text", "role"],
       "properties": {
         "key": { "type": "string" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "role": {
+          "description": "Who takes the step: the environment (a client, the cache, the user), a run of the system (a handler, the keep-alive, the reconciler), or a fault.",
+          "enum": ["environment", "run", "fault"]
+        }
       }
     },
     "Use": { "type": "string", "enum": ["assumed", "withdrawn", "both_ways"] },

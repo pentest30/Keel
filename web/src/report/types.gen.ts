@@ -163,6 +163,10 @@ export interface Row {
 export interface Kind {
   key: string;
   text: string;
+  /**
+   * Who takes the step: the environment (a client, the cache, the user), a run of the system (a handler, the keep-alive, the reconciler), or a fault.
+   */
+  role: "environment" | "run" | "fault";
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema

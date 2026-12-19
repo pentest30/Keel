@@ -86,6 +86,8 @@ export interface Excerpt {
   highlight: { from: number; to: number };
   quote: string | null;
   check: { ok: boolean; detail: string };
+  /** Where the quote is: at the cited lines, elsewhere in the file, or nowhere. */
+  state: "found" | "elsewhere" | "missing";
 }
 
 export interface Annotation {

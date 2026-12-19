@@ -13,6 +13,7 @@ import {
   RECOMMENDED,
   renderApp,
 } from "@/test/app";
+import { tabUntil } from "@/test/keys";
 
 /** The words of the text output's tables, as the symbols draw them. */
 const TEXT_VERDICTS: Readonly<Record<string, VerdictKind>> = {
@@ -29,10 +30,10 @@ type Table = Map<string, VerdictKind>;
 // https://regex101.com/?flavor=javascript&regex=%5Cs%2B&flags=g&testString=design%20%20a%20%20b%0Aa
 const BLANKS = /\s+/;
 
-// The label of a failing cell: "x, s: Fails: counterexample of 12 steps" matches,
-// "x, s: Fails" does not.
-// https://regex101.com/?flavor=javascript&regex=%3A%20Fails%3A%20counterexample%20of%20%5Cd%2B%20steps%3F%24&flags=gm&testString=x%2C%20s%3A%20Fails%3A%20counterexample%20of%2012%20steps%0Ax%2C%20s%3A%20Fails
-const FAILS_LABEL = /: Fails: counterexample of \d+ steps?$/;
+// The label of a failing cell: "x, s: Fails: counterexample of 12 steps" and "x, s: Fails:
+// counterexample of 13 steps, then 2 steps repeating" match, "x, s: Fails" does not.
+// https://regex101.com/?flavor=javascript&regex=%3A%20Fails%3A%20counterexample%20of%20%5Cd%2B%20steps%3F(%2C%20then%20%5Cd%2B%20steps%3F%20repeating)%3F%24&flags=gm&testString=x%2C%20s%3A%20Fails%3A%20counterexample%20of%2012%20steps%0Ax%2C%20s%3A%20Fails%3A%20counterexample%20of%2013%20steps%2C%20then%202%20steps%20repeating%0Ax%2C%20s%3A%20Fails
+const FAILS_LABEL = /: Fails: counterexample of \d+ steps?(, then \d+ steps? repeating)?$/;
 
 // The label of a holding cell: "x, s: Holds: exhaustive, no counterexample (1,234 states)"
 // matches, "x, s: Holds" does not.
@@ -189,24 +190,6 @@ describe("the matrix screen", () => {
 });
 
 describe("the keyboard alone (A3, up to the cell)", () => {
-  const MAX_TABS = 80;
-
-  async function tabUntil(
-    user: ReturnType<typeof userEvent.setup>,
-    found: (el: Element) => boolean,
-  ): Promise<void> {
-    const tries = Array.from({ length: MAX_TABS });
-    const reached = await tries.reduce<Promise<boolean>>(async (done) => {
-      if (await done) return true;
-      if (document.activeElement && found(document.activeElement)) return true;
-      await user.tab();
-      return false;
-    }, Promise.resolve(false));
-    expect(reached || (document.activeElement !== null && found(document.activeElement))).toBe(
-      true,
-    );
-  }
-
   it("goes from the dossiers to a failing cell and opens it", async () => {
     const user = userEvent.setup();
     const app = renderApp("/");

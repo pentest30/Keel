@@ -38,6 +38,17 @@ export function useCurrent(): Current {
   };
 }
 
+/** Adds `report=` to a path when the report shown is not the dossier's latest. */
+export function withReport(
+  path: string,
+  report: string | undefined,
+  latest: string | undefined,
+): string {
+  if (!report || report === latest) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}${REPORT_PARAM}=${encodeURIComponent(report)}`;
+}
+
 /** A path inside the current dossier, keeping the chosen report. */
 export function dossierPath(
   dossierId: string,

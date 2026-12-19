@@ -2,12 +2,22 @@
 
 use super::{
     Bound, Cell, Citation, Combined, HypothesisEntry, Identity, Kind, Minimal, Property, Report,
-    ReportCounterexample, Role, Row, SCHEMA_VERSION, Scenario, SourcesIdentity, ValueSet, Verdict,
-    citations, combine, set_id, support_of, text_digest,
+    ReportCounterexample, Role, Row, SCHEMA_VERSION, Scenario, SourcesIdentity, StepRole, ValueSet,
+    Verdict, citations, combine, set_id, support_of, text_digest,
 };
 use crate::sketch_presence::{self as p, Design, Fault, HYPOTHESES, Matrix, Prop, STEPS, Values};
 use crate::sourcing::{HypothesisUse, Sources, Use};
 use std::collections::BTreeMap;
+
+/// Who takes a kind of step of the presence: the clients, the cache and the user are its
+/// environment; the handlers, the heartbeat and the reconciler its runs.
+fn role(kind: &str) -> StepRole {
+    match kind.split_once('.').map_or(kind, |(actor, _)| actor) {
+        "client" | "cache" | "user" => StepRole::Environment,
+        "fault" => StepRole::Fault,
+        _ => StepRole::Run,
+    }
+}
 
 /// The sketch's definition, for the report's digest.
 const DEFINITION: &str = include_str!("../sketch_presence.rs");
@@ -282,6 +292,7 @@ pub fn build(run: &Run, matrices: &[(&Matrix, Role)]) -> Report {
             .map(|k| Kind {
                 key: k.key.into(),
                 text: k.text.into(),
+                role: role(k.key),
             })
             .collect(),
         unsourced_kinds: sources.map(|s| {

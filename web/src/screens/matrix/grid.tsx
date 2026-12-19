@@ -43,8 +43,9 @@ export interface GridProps {
   readonly rowHead: (row: Row) => ReactNode;
   /** A cell: `tabIndex` and `ref` go on its one focusable element. */
   readonly cell: (row: Row, scenario: Scenario, focus: CellFocus) => ReactNode;
-  /** A design to bring into view and focus first. */
+  /** A design to bring into view and focus first, and the scenario of its cell. */
   readonly focusDesign?: string;
+  readonly focusScenario?: string;
   readonly label: string;
 }
 
@@ -84,6 +85,7 @@ export function Grid({
   rowHead,
   cell,
   focusDesign,
+  focusScenario,
   label,
 }: GridProps): ReactElement {
   const order = useMemo(() => new Map(rows.map((r, i) => [r.code, i])), [rows]);
@@ -160,10 +162,14 @@ export function Grid({
   useEffect(() => {
     if (!focusDesign) return;
     const r = shown.findIndex((row) => row.original.code === focusDesign);
-    if (r >= 0) moveTo({ r, c: 0 });
-    // Only when asked for another design.
+    const c = Math.max(
+      scenarios.findIndex((s) => s.name === focusScenario),
+      0,
+    );
+    if (r >= 0) moveTo({ r, c });
+    // Only when asked for another design or cell.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusDesign]);
+  }, [focusDesign, focusScenario]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTableSectionElement>): void => {
     const move = MOVES[e.key];

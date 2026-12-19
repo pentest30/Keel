@@ -1,7 +1,8 @@
-// The command palette (Ctrl K or ⌘K): go to a screen, a design or a failing cell.
+// The command palette (Ctrl K or ⌘K): go to a screen, a design, a failing cell or, on a
+// counterexample, one of its steps.
 import { Search } from "lucide-react";
 import { type ReactElement, useEffect } from "react";
-import { useNavigate } from "react-router";
+import { useMatch, useNavigate, useSearchParams } from "react-router";
 import { VerdictIcon } from "@/components/symbols";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,10 +14,26 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { en } from "@/messages/en";
-import { useCurrent } from "./current";
-import { NAV, cexPath } from "./nav";
+import { cellKey, counterexampleOf, failingSet, type ReportIndex } from "@/report/model";
+import type { ExportStep } from "@/report/types.gen";
+import { useCurrent, withReport } from "./current";
+import { CEX_ROUTE, NAV, SET_PARAM, STEP_PARAM, cexPath, matrixPath } from "./nav";
 
 const OPEN_KEY = "k";
+
+/** The steps of the counterexample a cex route shows, with the set it is under. */
+function stepsShown(
+  ix: ReportIndex | undefined,
+  design: string | undefined,
+  scenario: string | undefined,
+  asked: string | null,
+): { readonly set: string; readonly steps: readonly ExportStep[] } | undefined {
+  if (!ix || !design || !scenario) return undefined;
+  const cell = ix.cells.get(cellKey(design, scenario));
+  const set = asked ?? (cell ? failingSet(cell, ix.reference)?.id : undefined);
+  const cx = set ? counterexampleOf(ix, design, scenario, set) : undefined;
+  return cx && set ? { set, steps: [...cx.export.steps, ...(cx.export.cycle ?? [])] } : undefined;
+}
 
 export function CommandPalette({
   open,
@@ -26,7 +43,12 @@ export function CommandPalette({
   readonly onOpenChange: (open: boolean) => void;
 }): ReactElement {
   const navigate = useNavigate();
-  const { dossierId, index } = useCurrent();
+  const { dossierId, dossier, index, reportId } = useCurrent();
+  const cex = useMatch(CEX_ROUTE);
+  const [params] = useSearchParams();
+  const { design, scenario } = cex?.params ?? {};
+  const shown = stepsShown(index, design, scenario, params.get(SET_PARAM));
+  const latest = dossier?.latest?.id;
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key.toLowerCase() === OPEN_KEY && (e.metaKey || e.ctrlKey)) {
@@ -86,7 +108,9 @@ export function CommandPalette({
                 <CommandItem
                   key={d.code}
                   value={`design ${d.code}`}
-                  onSelect={() => go(`${base}/matrix?focus=${encodeURIComponent(d.code)}`)}
+                  onSelect={() =>
+                    go(withReport(matrixPath(dossierId ?? "", d.code), reportId, latest))
+                  }
                 >
                   {d.code}
                 </CommandItem>
@@ -99,10 +123,33 @@ export function CommandPalette({
                 <CommandItem
                   key={`${v.design} ${v.scenario}`}
                   value={`fails ${v.design} ${v.scenario}`}
-                  onSelect={() => go(cexPath(dossierId, v.design, v.scenario))}
+                  onSelect={() =>
+                    go(withReport(cexPath(dossierId, v.design, v.scenario), reportId, latest))
+                  }
                 >
                   <VerdictIcon kind="fails" />
                   {v.design} · {v.scenario}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
+          {dossierId && design && scenario && shown ? (
+            <CommandGroup heading={en.command.steps}>
+              {shown.steps.map((s, i) => (
+                <CommandItem
+                  key={`step ${i + 1}`}
+                  value={`step ${i + 1} ${s.actor} ${s.text}`}
+                  onSelect={() =>
+                    go(
+                      withReport(
+                        `${cexPath(dossierId, design, scenario, shown.set)}&${STEP_PARAM}=${i + 1}`,
+                        reportId,
+                        latest,
+                      ),
+                    )
+                  }
+                >
+                  {i + 1}. {s.actor}: {s.text}
                 </CommandItem>
               ))}
             </CommandGroup>

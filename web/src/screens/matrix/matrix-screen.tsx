@@ -2,8 +2,8 @@
 // rest on. Every symbol is a verdict the engine wrote in the report.
 import { type ReactElement, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router";
-import { cexPath } from "@/app/nav";
-import { REPORT_PARAM, useCurrent } from "@/app/current";
+import { FOCUS_PARAM, FOCUS_SCENARIO_PARAM, cexPath } from "@/app/nav";
+import { useCurrent, withReport } from "@/app/current";
 import { Legend } from "@/components/legend";
 import { VerdictChip, verdictTip } from "@/components/symbols";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +33,6 @@ import { type CellView, setCellTip, VerdictCell } from "./verdict-cell";
 const FILTER_PARAM = "filter";
 const SEARCH_PARAM = "q";
 const SORT_PARAM = "sort";
-const FOCUS_PARAM = "focus";
 
 const FILTER_LABELS: Readonly<Record<RowFilter, string>> = {
   all: en.matrix.filterAll,
@@ -47,17 +46,6 @@ const SORT_LABELS: Readonly<Record<SortBy, string>> = {
   changes: en.matrix.sortChanges,
   code: en.matrix.sortCode,
 };
-
-/** Adds `report=` to a path when the report shown is not the dossier's latest. */
-export function withReport(
-  path: string,
-  report: string | undefined,
-  latest: string | undefined,
-): string {
-  if (!report || report === latest) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}${REPORT_PARAM}=${encodeURIComponent(report)}`;
-}
 
 /** What a cell of the run's matrix shows, from the verdicts in the report. */
 export function cellView(
@@ -83,6 +71,7 @@ export function cellView(
   const tip = verdictTip(kind, {
     states: main?.cell.states,
     steps: main?.cell.steps,
+    cycle: main?.cell.cycle,
     restsOn: mc.restsOn,
   });
   const several = mc.each.length > 1;
@@ -229,6 +218,7 @@ export function MatrixScreen(): ReactElement {
   const sortBy = SORTS.find((s) => s === params.get(SORT_PARAM)) ?? "changes";
   const q = params.get(SEARCH_PARAM) ?? "";
   const focusDesign = params.get(FOCUS_PARAM) ?? undefined;
+  const focusScenario = params.get(FOCUS_SCENARIO_PARAM) ?? undefined;
   const { index: ix, dossier, dossierId, reportId } = current;
 
   const rows = useMemo(() => {
@@ -244,6 +234,7 @@ export function MatrixScreen(): ReactElement {
     if (value) next.set(name, value);
     else next.delete(name);
     next.delete(FOCUS_PARAM);
+    next.delete(FOCUS_SCENARIO_PARAM);
     setParams(next, { replace: true });
   };
 
@@ -336,6 +327,7 @@ export function MatrixScreen(): ReactElement {
             sortBy={sortBy}
             label={en.matrix.tableLabel}
             focusDesign={focusDesign}
+            focusScenario={focusScenario}
             rowHead={(row) => (
               <RowHead
                 row={row}

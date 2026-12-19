@@ -28,7 +28,8 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: false,
-    // Rendering the whole matrix in jsdom takes seconds when the files run in parallel.
-    testTimeout: 30_000,
+    // Rendering the whole matrix, or every counterexample of a report, in jsdom takes
+    // seconds alone and much longer on a busy machine, with the files run side by side.
+    testTimeout: 120_000,
   },
 });

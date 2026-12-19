@@ -128,6 +128,17 @@ pub struct Row {
 pub struct Kind {
     pub key: String,
     pub text: String,
+    pub role: StepRole,
+}
+
+/// Who takes a kind of step: the environment (a client, the cache, the user), a run of
+/// the system (a handler, the keep-alive, the reconciler), or a fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepRole {
+    Environment,
+    Run,
+    Fault,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

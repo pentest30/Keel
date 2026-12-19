@@ -41,7 +41,7 @@ const BUTTON =
 /** The tooltip line of one set's cell. */
 export function setCellTip(c: Cell): string {
   const kind = verdictKind(c.verdict);
-  return verdictTip(kind, { states: c.states, steps: c.steps });
+  return verdictTip(kind, { states: c.states, steps: c.steps, cycle: c.cycle });
 }
 
 function Details({ view }: { readonly view: CellView }): ReactElement {

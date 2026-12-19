@@ -2,6 +2,7 @@
 import type { RouteObject } from "react-router";
 import { Navigate, useParams } from "react-router";
 import type { ReactElement } from "react";
+import { CexList } from "@/screens/cex/cex-list";
 import { CexScreen } from "@/screens/cex/cex-screen";
 import { HomeScreen } from "@/screens/home";
 import { MatrixScreen } from "@/screens/matrix/matrix-screen";
@@ -20,6 +21,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <HomeScreen /> },
       { path: "d/:dossier", element: <ToMatrix /> },
       { path: "d/:dossier/matrix", element: <MatrixScreen /> },
+      { path: "d/:dossier/cex", element: <CexList /> },
       { path: "d/:dossier/cex/:design/:scenario", element: <CexScreen /> },
       { path: "*", element: <NotFound /> },
     ],

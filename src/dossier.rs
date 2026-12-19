@@ -429,6 +429,17 @@ fn excerpt_of(
         Vec::new()
     };
     let check = check_quote(e, text);
+    let state = match &check {
+        Ok(()) => "found",
+        Err(_)
+            if e.quote
+                .as_deref()
+                .is_some_and(|q| !squeeze(q).is_empty() && squeeze(text).contains(&squeeze(q))) =>
+        {
+            "elsewhere"
+        }
+        Err(_) => "missing",
+    };
     json!({
         "citation": citation,
         "repository": repo,
@@ -440,7 +451,15 @@ fn excerpt_of(
         "highlight": { "from": line, "to": end },
         "quote": e.quote,
         "check": { "ok": check.is_ok(), "detail": check.err().unwrap_or_default() },
+        // Where the quote is: at its lines (=), elsewhere in the file (≈), nowhere (∅).
+        "state": state,
     })
+}
+
+/// A text with its runs of whitespace taken as one space, as `keel sources check` reads
+/// quotes.
+fn squeeze(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The language of a file, for highlighting, from its extension.
@@ -542,6 +561,7 @@ mod tests {
         assert_eq!(v["lines"][0], "line 7");
         assert_eq!(v["highlight"]["to"], 11);
         assert_eq!(v["check"]["ok"], true);
+        assert_eq!(v["state"], "found");
         assert_eq!(v["language"], "typescript");
     }
 
@@ -569,5 +589,7 @@ mod tests {
         assert_eq!(v["first"], 1);
         assert_eq!(v["lines"].as_array().unwrap().len(), 3);
         assert_eq!(v["check"]["ok"], false);
+        // The quote is in the file, not within lines 1-9 it does not have.
+        assert_eq!(v["state"], "elsewhere");
     }
 }

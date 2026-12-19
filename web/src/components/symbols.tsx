@@ -72,12 +72,19 @@ export function verdictClass(kind: VerdictKind): string {
 export interface VerdictTipFacts {
   readonly states?: number;
   readonly steps?: number;
+  /** The steps of the cycle that repeats forever, after the `steps`. */
+  readonly cycle?: number;
   readonly restsOn?: readonly string[];
+}
+
+function failsTip(f: VerdictTipFacts): string {
+  const tip = en.verdict.failsTip(f.steps ?? 0);
+  return f.cycle ? `${tip}, ${en.verdict.cycle(f.cycle)}` : tip;
 }
 
 const TIPS: Readonly<Record<VerdictKind, (f: VerdictTipFacts) => string>> = {
   holds: (f) => en.verdict.holdsTip(f.states ?? 0),
-  fails: (f) => en.verdict.failsTip(f.steps ?? 0),
+  fails: failsTip,
   conditional: (f) => en.verdict.conditionalTip((f.restsOn ?? []).join(" and ")),
   inconclusive: (f) => en.verdict.inconclusiveTip(f.states ?? 0),
   none: () => en.verdict.noneTip,

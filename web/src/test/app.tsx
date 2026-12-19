@@ -9,7 +9,7 @@ import { MemoryRouter, useLocation, useRoutes } from "react-router";
 import { routes } from "@/app/routes";
 import { ThemeProvider } from "@/app/theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { DossierDetail, DossierList } from "@/lib/api";
+import type { Annotation, DossierDetail, DossierList, Excerpt } from "@/lib/api";
 import type { Report } from "@/report/types.gen";
 
 export const FIXTURES = resolve(import.meta.dirname, "../../../tests/fixtures/report");
@@ -40,6 +40,52 @@ const TITLES: Readonly<Record<FixtureReport, string>> = {
 
 export const RECOMMENDED = "separate+guarded+rec";
 
+/** The dossier with an annotations file, and its one note (as e2e/demo-dossiers.mjs). */
+export const ANNOTATED: FixtureReport = "presence-1";
+const ANNOTATED_STEP = 3;
+export const ANNOTATION: Annotation = {
+  design: "separate+loaded",
+  scenario: "manual",
+  step: ANNOTATED_STEP,
+  text: "Demo annotation: the analyst's note on this step, shown as theirs.",
+  author: "analyst",
+};
+
+/** Lines shown around a citation's, as `keel serve` does. */
+const CONTEXT_LINES = 3;
+const REPOSITORY_SEPARATOR = "@";
+const PATH_SEPARATOR = ":";
+
+/** A citation's excerpt read from the demo code bases the fixtures cite, as `keel serve`
+ * reads it from their clones: the plain paths in demo-code at v1, the others in their
+ * repository at the revision they name. */
+export function fakeExcerpt(report: Report, id: string): Excerpt | undefined {
+  const c = report.citations.find((x) => x.id === id);
+  if (!c || c.line === undefined) return undefined;
+  const named = c.source.includes(REPOSITORY_SEPARATOR);
+  const [where = "", path = c.source] = named ? c.source.split(PATH_SEPARATOR) : ["", c.source];
+  const [repository, revision = "v1"] = named ? where.split(REPOSITORY_SEPARATOR) : [];
+  const dir = repository ?? "demo-code";
+  const all = fixtureText(`${dir}/${path}`).split("\n");
+  const from = c.line;
+  const to = c.end_line ?? c.line;
+  const first = Math.max(from - CONTEXT_LINES, 1);
+  const last = Math.min(to + CONTEXT_LINES, all.length);
+  return {
+    citation: c,
+    repository: repository ?? null,
+    revision,
+    path,
+    language: "typescript",
+    first,
+    lines: all.slice(first - 1, last),
+    highlight: { from, to },
+    quote: null,
+    check: { ok: true, detail: "" },
+    state: "found",
+  };
+}
+
 export function dossierDetail(id: FixtureReport): DossierDetail {
   const r = fixtureReport(id);
   return {
@@ -54,7 +100,7 @@ export function dossierDetail(id: FixtureReport): DossierDetail {
       citations: r.citations.length,
     },
     recommended: [RECOMMENDED],
-    annotations: false,
+    annotations: id === ANNOTATED,
     predictions: false,
     latest: { id, created_at: r.identity.created_at },
     reports: [
@@ -97,7 +143,9 @@ const HTTP_NOT_FOUND = 404;
 
 /** The API of `keel serve --dossiers`, for the two fixture dossiers. */
 export function fakeApi(url: string): Response {
-  const path = decodeURIComponent(url.split("?")[0] ?? "");
+  const [rawPath = "", query = ""] = url.split("?");
+  const path = decodeURIComponent(rawPath);
+  const citation = new URLSearchParams(query).get("citation") ?? "";
   const parts = path.split("/").filter(Boolean);
   const [, , id, what, report] = parts;
   const known = FIXTURE_REPORTS.find((f) => f === id);
@@ -108,7 +156,16 @@ export function fakeApi(url: string): Response {
       known !== undefined && what === "reports" && report === known,
       () => fixtureReport(known ?? "presence-1"),
     ],
-    [known !== undefined && what === "annotations", () => ({ annotations: [] })],
+    [
+      known !== undefined && what === "annotations",
+      () => ({ annotations: known === ANNOTATED ? [ANNOTATION] : [] }),
+    ],
+    [
+      known !== undefined &&
+        what === "excerpt" &&
+        fakeExcerpt(fixtureReport(known), citation) !== undefined,
+      () => fakeExcerpt(fixtureReport(known ?? "presence-1"), citation),
+    ],
   ];
   const hit = answers.find(([match]) => match);
   return hit ? ok(hit[1]()) : new Response('{"errors":["not found"]}', { status: HTTP_NOT_FOUND });
