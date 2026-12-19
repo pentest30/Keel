@@ -1,0 +1,529 @@
+//! The interpreter of sketch files: the presence file, run step by step, gives the native
+//! sketch's states, labels, actors and kinds.
+
+use keel::explore::{System, explore_system};
+use keel::sketch_file::{Design, Sketch, compile, load};
+use keel::sketch_interp::{RunConfig, Succ, check, config, describe, instance, render_check};
+use keel::sketch_presence as native;
+use serde_json::{Value, json};
+
+const PRESENCE: &str = "docs/sketches/presence.sketch.json";
+const TINY: &str = "tests/sketch-files/tiny.sketch.json";
+
+fn presence() -> Sketch {
+    load(PRESENCE).unwrap_or_else(|e| panic!("{PRESENCE}: {e:?}"))
+}
+
+fn design(sk: &Sketch, code: &str) -> Design {
+    sk.parse_code(code)
+        .unwrap_or_else(|| panic!("no design {code}"))
+}
+
+/// The three effective values of the two hypotheses: neither, the write only, both.
+const HYPS: [(&str, bool, bool); 3] = [
+    ("neither", false, false),
+    ("write", false, true),
+    ("both", true, true),
+];
+
+fn presence_cfg(sk: &Sketch, faults: &[&str], hyp: (bool, bool)) -> RunConfig {
+    let (before, write) = hyp;
+    let (assume, withdraw): (Vec<String>, Vec<String>) = match (before, write) {
+        (true, _) => (vec!["heartbeat_before_close".into()], vec![]),
+        (false, true) => (
+            vec!["heartbeat_write_before_close".into()],
+            vec!["heartbeat_before_close".into()],
+        ),
+        (false, false) => (
+            vec![],
+            vec![
+                "heartbeat_before_close".into(),
+                "heartbeat_write_before_close".into(),
+            ],
+        ),
+    };
+    let faults: Vec<String> = faults.iter().map(|s| s.to_string()).collect();
+    config(
+        sk,
+        &[("connections".into(), 1)],
+        &faults,
+        &[],
+        &assume,
+        &withdraw,
+        None,
+    )
+    .unwrap()
+}
+
+/// The successor whose label starts with `prefix`; there must be exactly one.
+fn take(succs: &[Succ], prefix: &str) -> Succ {
+    let found: Vec<&Succ> = succs
+        .iter()
+        .filter(|s| s.label.starts_with(prefix))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "'{prefix}' among {:?}",
+        succs.iter().map(|s| &s.label).collect::<Vec<_>>()
+    );
+    found[0].clone()
+}
+
+#[test]
+fn initial_state_describes_as_native() {
+    let sk = presence();
+    let d = design(&sk, "separate+loaded");
+    let cfg = presence_cfg(&sk, &[], (false, false));
+    let inst = instance(&sk, &d, &cfg);
+    assert_eq!(
+        describe(&sk, &d, &cfg, &inst.initial()).unwrap(),
+        "row offline | registry: c1 - | connected: none"
+    );
+}
+
+#[test]
+fn native_counterexamples_replay_step_by_step() {
+    let sk = presence();
+    let mut replayed = 0;
+    for code in [
+        "separate+loaded",
+        "atomic+versioned",
+        "separate+guarded+rec",
+        "separate+loaded+excl",
+        "atomic+loaded+hb+tomb",
+    ] {
+        let nd = native::Design::parse(code).unwrap();
+        let d = design(&sk, code);
+        for faults in native::fault_sets() {
+            let names: Vec<&str> = faults.iter().map(|f| f.name()).collect();
+            for (hname, before, write) in HYPS {
+                let ncfg = native::Config {
+                    connections: 1,
+                    faults: faults.clone(),
+                    heartbeat_before_close: before,
+                    heartbeat_write_before_close: write,
+                    ..native::Config::default()
+                };
+                let c = native::check(&nd, &ncfg, native::Prop::Converge);
+                let cfg = presence_cfg(&sk, &names, (before, write));
+                let inst = instance(&sk, &d, &cfg);
+                // The same state space: no extra successor, no local left behind, no
+                // ordinal rank that differs between equivalent states.
+                let g = explore_system(&inst, 1_000_000, &|_| false);
+                assert_eq!(g.states.len(), c.states, "{code} {names:?} {hname}: states");
+                let Some(cx) = c.counterexample else { continue };
+                let mut state = inst.initial();
+                for (n, step) in cx.prefix.iter().chain(cx.cycle.iter()).enumerate() {
+                    let at = format!("{code} {names:?} {hname}, step {n}");
+                    let succs = inst
+                        .successors(&state)
+                        .unwrap_or_else(|e| panic!("{at}: {e}"));
+                    let found: Vec<&Succ> =
+                        succs.iter().filter(|s| s.label == step.action).collect();
+                    assert_eq!(
+                        found.len(),
+                        1,
+                        "{at}: '{}' among {:?}",
+                        step.action,
+                        succs.iter().map(|s| &s.label).collect::<Vec<_>>()
+                    );
+                    let s = found[0];
+                    assert_eq!(
+                        describe(&sk, &d, &cfg, &s.next).unwrap(),
+                        step.state,
+                        "{at}"
+                    );
+                    assert_eq!(s.actor, step.actor, "{at}");
+                    assert_eq!(s.key, step.kind, "{at}");
+                    state = s.next.clone();
+                }
+                replayed += 1;
+            }
+        }
+    }
+    assert!(replayed >= 10, "only {replayed} counterexamples replayed");
+}
+
+#[test]
+fn ordinals_are_renumbered() {
+    let sk = presence();
+    let d = design(&sk, "atomic+versioned");
+    let cfg = presence_cfg(&sk, &[], (false, false));
+    let inst = instance(&sk, &d, &cfg);
+    let row = |s: &[u8]| {
+        let text = describe(&sk, &d, &cfg, s).unwrap();
+        text.split(" | ").next().unwrap().to_string()
+    };
+    let s = inst.initial();
+    let s = take(&inst.successors(&s).unwrap(), "c1 opens").next;
+    let s = take(
+        &inst.successors(&s).unwrap(),
+        "c1 open handler runs the script",
+    )
+    .next;
+    assert!(row(&s).ends_with("(older version)"), "{}", row(&s));
+    let s = take(
+        &inst.successors(&s).unwrap(),
+        "c1 open handler: update to online applied",
+    )
+    .next;
+    assert!(row(&s).ends_with("(latest version)"), "{}", row(&s));
+
+    // With a heartbeat that takes a new version and writes it, the ordinals come back to
+    // the same ranks: the state is the same, byte for byte.
+    let d = design(&sk, "atomic+versioned+hb");
+    let inst = instance(&sk, &d, &cfg);
+    let mut s = inst.initial();
+    for step in [
+        "c1 opens",
+        "c1 open handler runs the script",
+        "c1 open handler: update to online applied",
+    ] {
+        s = take(&inst.successors(&s).unwrap(), step).next;
+    }
+    let first = s.clone();
+    for step in [
+        "c1 client sends a heartbeat",
+        "c1 heartbeat runs the script",
+        "c1 heartbeat: update to online applied",
+    ] {
+        s = take(&inst.successors(&s).unwrap(), step).next;
+    }
+    assert_eq!(s, first);
+}
+
+/// The tiny sketch, changed by `f`.
+fn tiny(f: impl FnOnce(&mut Value)) -> Sketch {
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(TINY).unwrap()).unwrap();
+    f(&mut v);
+    compile(&v.to_string()).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+fn tiny_cfg(sk: &Sketch, n: usize) -> RunConfig {
+    config(sk, &[("n".into(), n)], &[], &[], &[], &[], None).unwrap()
+}
+
+#[test]
+fn a_none_comparison_is_an_error_not_a_panic() {
+    let sk = tiny(|v| {
+        v["state"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "o", "type": "ordinal?"}));
+        v["runs"][0]["locals"] = json!([{"name": "w", "type": "ordinal"}]);
+        v["runs"][0]["steps"][0]["do"] = json!(["if o >= w: s = on"]);
+    });
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let s = take(&inst.successors(&inst.initial()).unwrap(), "x1 goes").next;
+    let err = inst.successors(&s).unwrap_err();
+    assert!(err.contains("r.set") && err.contains("none"), "{err}");
+    assert!(err.contains("runs[0].steps[0].do[0]"), "{err}");
+}
+
+#[test]
+fn a_none_in_a_guard_names_the_action_and_the_field() {
+    let sk = tiny(|v| {
+        let state = v["state"].as_array_mut().unwrap();
+        state.push(json!({"name": "o", "type": "ordinal?"}));
+        state.push(json!({"name": "q", "type": "ordinal"}));
+        v["actions"][0]["guard"] = json!("p[x] == idle && o >= q");
+    });
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let err = inst.successors(&inst.initial()).unwrap_err();
+    assert!(
+        err.contains("env.go") && err.contains("actions[0].guard") && err.contains("none"),
+        "{err}"
+    );
+}
+
+/// A tiny sketch with `o: ordinal?` (always none) and `q: ordinal` in its state.
+fn tiny_with_none(f: impl FnOnce(&mut Value)) -> Sketch {
+    tiny(|v| {
+        let state = v["state"].as_array_mut().unwrap();
+        state.push(json!({"name": "o", "type": "ordinal?"}));
+        state.push(json!({"name": "q", "type": "ordinal"}));
+        f(v);
+    })
+}
+
+#[test]
+fn a_none_in_a_hypothesis_names_the_hypothesis_and_the_field() {
+    let sk = tiny_with_none(|v| v["hypotheses"][0]["while"] = json!("o >= q"));
+    let d = sk.designs()[0].clone();
+    let cfg = config(&sk, &[("n".into(), 1)], &[], &[], &["h".into()], &[], None).unwrap();
+    let err = check(&sk, &d, &cfg, "on").unwrap_err();
+    assert!(
+        err.contains("hypothesis h") && err.contains("hypotheses[0].while"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_none_in_a_property_names_the_property_and_the_field() {
+    let sk = tiny_with_none(|v| v["properties"][0]["converge"] = json!("o >= q"));
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let err = check(&sk, &d, &cfg, "on").unwrap_err();
+    assert!(
+        err.contains("property on") && err.contains("properties[0].converge"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_run_bound_to_the_first_phase_value_runs_from_the_start() {
+    // Every index starts in its phase's first value: a run bound to it is in progress.
+    let sk = tiny(|v| {
+        v["runs"][0]["phase"] = json!("idle");
+        v["actions"][0]["guard"] = json!("false");
+    });
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let succs = inst.successors(&inst.initial()).unwrap();
+    take(&succs, "x1 run sets s");
+}
+
+#[test]
+fn a_phase_change_in_end_keeps_the_locals_for_the_rest_of_end() {
+    let sk = tiny(|v| {
+        v["runs"][0]["locals"] = json!([{"name": "w", "type": "bool"}]);
+        v["runs"][0]["steps"][0]["do"] = json!(["w = true", "s = on"]);
+        v["runs"][0]["end"] = json!(["p[self] = done", "if w: s = off"]);
+    });
+    // The design with f off: the run has one step, then its end.
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let s = take(&inst.successors(&inst.initial()).unwrap(), "x1 goes").next;
+    let s = take(&inst.successors(&s).unwrap(), "x1 run sets s").next;
+    assert_eq!(inst.describe(&s).unwrap(), "s off");
+}
+
+#[test]
+fn same_label_different_steadiness_is_an_error() {
+    let sk = tiny(|v| {
+        let mut other = v["actions"][0].clone();
+        other["key"] = json!("env.again");
+        other["steady"] = json!(true);
+        v["actions"].as_array_mut().unwrap().push(other);
+    });
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 1);
+    let inst = instance(&sk, &d, &cfg);
+    let err = inst.successors(&inst.initial()).unwrap_err();
+    assert!(err.contains("env.go") && err.contains("env.again"), "{err}");
+}
+
+#[test]
+fn lowest_takes_the_lowest_eligible_index() {
+    let sk = tiny(|v| v["actions"][0]["lowest"] = json!(true));
+    let d = sk.designs()[0].clone();
+    let cfg = tiny_cfg(&sk, 2);
+    let inst = instance(&sk, &d, &cfg);
+    let goes: Vec<String> = inst
+        .successors(&inst.initial())
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.key == "env.go")
+        .map(|s| s.label)
+        .collect();
+    assert_eq!(goes, ["x1 goes"]);
+}
+
+// ---------------------------------------------------------------- check (Task 5)
+
+fn native_cfg(faults: &[native::Fault], manual: bool, hyp: (bool, bool)) -> native::Config {
+    native::Config {
+        connections: 1,
+        faults: faults.to_vec(),
+        manual,
+        heartbeat_before_close: hyp.0,
+        heartbeat_write_before_close: hyp.1,
+        ..native::Config::default()
+    }
+}
+
+#[test]
+fn check_is_native_check() {
+    let sk = presence();
+    let d = design(&sk, "separate+loaded");
+    let nd = native::Design::parse("separate+loaded").unwrap();
+    for (hname, before, write) in HYPS {
+        let n = native::check(
+            &nd,
+            &native_cfg(&[], false, (before, write)),
+            native::Prop::Converge,
+        );
+        let cfg = presence_cfg(&sk, &[], (before, write));
+        let f = check(&sk, &d, &cfg, "converge").unwrap();
+        assert_eq!(
+            serde_json::to_value(f.verdict).unwrap(),
+            serde_json::to_value(n.verdict).unwrap(),
+            "{hname}"
+        );
+        assert_eq!(f.states, n.states, "{hname}");
+        let (fx, nx) = (f.counterexample, n.counterexample);
+        assert_eq!(fx.is_some(), nx.is_some(), "{hname}");
+        if let (Some(fx), Some(nx)) = (fx, nx) {
+            for (a, b) in [(&fx.prefix, &nx.prefix), (&fx.cycle, &nx.cycle)] {
+                assert_eq!(a.len(), b.len(), "{hname}");
+                for (x, y) in a.iter().zip(b.iter()) {
+                    assert_eq!(
+                        (&x.action, &x.state, &x.actor, x.kind.as_str()),
+                        (&y.action, &y.state, &y.actor, y.kind),
+                        "{hname}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn json_has_the_native_keys() {
+    let sk = presence();
+    let d = design(&sk, "separate+loaded");
+    let nd = native::Design::parse("separate+loaded").unwrap();
+    let n = native::check(
+        &nd,
+        &native_cfg(&[], false, (false, false)),
+        native::Prop::Converge,
+    );
+    let f = check(&sk, &d, &presence_cfg(&sk, &[], (false, false)), "converge").unwrap();
+    let (n, f) = (
+        serde_json::to_value(&n).unwrap(),
+        serde_json::to_value(&f).unwrap(),
+    );
+    let keys = |v: &Value| {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&f), keys(&n));
+    for k in [
+        "design",
+        "prop",
+        "faults",
+        "manual",
+        "connections",
+        "verdict",
+        "states",
+    ] {
+        assert_eq!(f[k], n[k], "{k}");
+    }
+}
+
+#[test]
+fn text_is_the_native_text() {
+    let sk = presence();
+    // converge, no fault, neither hypothesis.
+    let n = native::check(
+        &native::Design::parse("separate+loaded").unwrap(),
+        &native_cfg(&[], false, (false, false)),
+        native::Prop::Converge,
+    );
+    let d = design(&sk, "separate+loaded");
+    let f = check(&sk, &d, &presence_cfg(&sk, &[], (false, false)), "converge").unwrap();
+    assert_eq!(render_check(&sk, &f), native::render_check(&n));
+    // manual, with the user.
+    let n = native::check(
+        &native::Design::parse("atomic+loaded").unwrap(),
+        &native_cfg(&[], true, (false, false)),
+        native::Prop::Manual,
+    );
+    let d = design(&sk, "atomic+loaded");
+    let cfg = config(
+        &sk,
+        &[("connections".into(), 1)],
+        &[],
+        &["manual".into()],
+        &[],
+        &[],
+        None,
+    )
+    .unwrap();
+    let f = check(&sk, &d, &cfg, "manual").unwrap();
+    assert_eq!(render_check(&sk, &f), native::render_check(&n));
+}
+
+fn keel(args: &[&str]) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_keel"))
+        .args(args)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+#[test]
+fn cli_runs_a_design() {
+    let (ok, out) = keel(&[
+        "sketch",
+        PRESENCE,
+        "--design",
+        "separate+loaded",
+        "--connections",
+        "1",
+    ]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("separate+loaded converge with faults none (1 connections,"),
+        "{out}"
+    );
+    assert!(out.contains("FAILS"), "{out}");
+    assert!(out.contains("Hypotheses:"), "{out}");
+}
+
+#[test]
+fn cli_input_errors() {
+    let base = ["sketch", PRESENCE, "--design", "separate+loaded"];
+    for (extra, want) in [
+        (&["--connections", "4"][..], "connections must be 1 to 3"),
+        (&["--design", "bogus"][..], "unknown design 'bogus'"),
+        (
+            &["--faults", "nope"][..],
+            "unknown fault 'nope': lapse, crash",
+        ),
+        (
+            &[
+                "--assume",
+                "heartbeat_before_close",
+                "--withdraw",
+                "heartbeat_write_before_close",
+            ][..],
+            "the first implies the second",
+        ),
+    ] {
+        let args: Vec<&str> = base.iter().chain(extra).copied().collect();
+        let (ok, out) = keel(&args);
+        assert!(!ok, "{extra:?}: {out}");
+        assert!(out.contains(want), "{extra:?}: {out}");
+    }
+}
+
+#[test]
+fn budget_cut_is_inconclusive() {
+    let (ok, out) = keel(&[
+        "sketch",
+        PRESENCE,
+        "--design",
+        "separate+loaded+rec",
+        "--connections",
+        "1",
+        "--max-states",
+        "5",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("inconclusive"), "{out}");
+    assert!(!out.contains("holds"), "{out}");
+}

@@ -1,0 +1,132 @@
+{
+  "format": 1,
+  "sketch": "cache-aside",
+  "note": "Cache-aside with invalidation (A3), written in the sketch format (M0, on paper). A reader that misses the cache reads the database and fills the cache; a writer updates the database and deletes the cache entry. No verdict is stated here: the predictions for the variants are frozen at M5, before the first run. Time is not modelled: no TTL, no lease expiry, no delay between the two deletes of 'double'.",
+  "params": [
+    { "name": "readers", "min": 1, "max": 2, "default": 1 },
+    { "name": "writers", "min": 1, "max": 2, "default": 1 }
+  ],
+  "max_states": 4000000,
+  "index": [
+    { "name": "reader", "size": "readers", "symmetric": true, "show": "r{n}" },
+    { "name": "writer", "size": "writers", "symmetric": true, "show": "w{n}" }
+  ],
+  "enums": [
+    { "name": "View", "values": ["absent", "current", "stale"] }
+  ],
+  "phases": [
+    { "name": "rphase", "over": "reader", "values": ["waiting", "reading", "done", "dead"] },
+    { "name": "wphase", "over": "writer", "values": ["waiting", "writing", "done", "dead"] }
+  ],
+  "state": [
+    { "name": "db", "type": "ordinal" },
+    { "name": "cache", "type": "ordinal?" },
+    { "name": "leases", "type": "set reader" }
+  ],
+  "holes": [
+    { "name": "invalidate", "options": ["after", "before", "double"], "as_built": "after", "within": [["before", "double"]],
+      "note": "after: update, then delete (as built); before: delete, then update; double: delete, update, delete again" },
+    { "name": "fill", "options": ["plain", "versioned", "lease"], "as_built": "plain",
+      "note": "plain: SET; versioned: set only if the cache holds nothing newer (an atomic compare in the cache); lease: a miss takes a lease, a delete invalidates every lease, a fill needs a valid lease" }
+  ],
+  "constraints": [],
+  "actors": [
+    { "name": "caller", "title": "caller" }
+  ],
+  "runs": [
+    {
+      "name": "read", "per": "reader", "phase": "reading", "title": "{self} reader", "steady": true,
+      "locals": [
+        { "name": "hit", "type": "bool" },
+        { "name": "seen", "type": "ordinal?" }
+      ],
+      "steps": [
+        { "key": "reader.get", "text": "the reader gets the key from the cache; with a lease, a miss takes a lease in the same call",
+          "do": ["hit = cache != none", "if !hit && fill == lease: leases = leases + {self}"],
+          "cases": [
+            { "when": "hit", "label": "{run} hits the cache ({cache == db ? 'current' : 'stale'})" },
+            { "when": "fill == lease", "label": "{run} misses the cache and takes a lease" },
+            { "label": "{run} misses the cache" }
+          ] },
+        { "end_if": "hit" },
+        { "key": "reader.load", "text": "the reader reads the value from the database",
+          "do": ["seen = db"],
+          "label": "{run} reads the database" },
+        { "key": "reader.fill", "text": "the reader puts the value it read in the cache",
+          "cases": [
+            { "when": "fill == lease && !(self in leases)", "label": "{run}: fill refused (its lease was invalidated)" },
+            { "when": "fill == versioned && cache != none && cache >= seen", "label": "{run}: fill skipped (the cache holds a version not older)" },
+            { "do": ["cache = seen", "leases = leases - {self}"], "label": "{run} fills the cache with what it read ({seen == db ? 'current' : 'stale'})" }
+          ] }
+      ],
+      "end": ["rphase[self] = done"]
+    },
+    {
+      "name": "write", "per": "writer", "phase": "writing", "title": "{self} writer", "steady": true,
+      "steps": [
+        { "key": "writer.delete_first", "text": "the writer deletes the cache entry before it updates the database; the delete invalidates the leases",
+          "if": "invalidate != after",
+          "do": ["cache = none", "leases = {}"],
+          "label": "{run} deletes the cache entry" },
+        { "key": "writer.update", "text": "the writer updates the value in the database",
+          "do": ["db = new"],
+          "label": "{run} updates the database" },
+        { "key": "writer.delete", "text": "the writer deletes the cache entry after it updates the database; the delete invalidates the leases",
+          "if": "invalidate != before",
+          "do": ["cache = none", "leases = {}"],
+          "label": "{run} deletes the cache entry" }
+      ],
+      "end": ["wphase[self] = done"]
+    }
+  ],
+  "actions": [
+    { "key": "caller.read", "text": "a caller asks a reader for the key",
+      "for": "r in reader", "actor": "caller", "steady": false,
+      "guard": "rphase[r] == waiting",
+      "do": ["rphase[r] = reading"],
+      "label": "a caller asks {r} for the key" },
+    { "key": "caller.write", "text": "a caller asks a writer to change the value",
+      "for": "w in writer", "actor": "caller", "steady": false,
+      "guard": "wphase[w] == waiting",
+      "do": ["wphase[w] = writing"],
+      "label": "a caller asks {w} to change the value" }
+  ],
+  "faults": [
+    { "name": "crash", "key": "fault.crash", "text": "a reader or a writer stops between two steps",
+      "budget": 1,
+      "actions": [
+        { "for": "w in writer", "actor": "write(w)",
+          "guard": "running(write(w))",
+          "do": ["wphase[w] = dead"],
+          "label": "FAULT crash: {w} writer stops" },
+        { "for": "r in reader", "actor": "read(r)",
+          "guard": "running(read(r))",
+          "do": ["rphase[r] = dead"],
+          "label": "FAULT crash: {r} reader stops" }
+      ] }
+  ],
+  "hypotheses": [
+    { "key": "fills_before_invalidation",
+      "statement": "a reader that has read the database fills the cache before any writer deletes the entry after its update: the window between the read and the fill is short",
+      "blocks": "write", "steps": ["writer.delete"],
+      "while": "exists r in reader: at(read(r), reader.fill)" }
+  ],
+  "derived": [
+    { "name": "view", "value": "cache == none ? absent : cache == db ? current : stale" }
+  ],
+  "properties": [
+    { "name": "converge", "converge": "view != stale",
+      "ends_by": [ { "name": "cache", "value": "view" } ] }
+  ],
+  "scenarios": [
+    { "name": "conv/none", "property": "converge", "faults": [] },
+    { "name": "conv/crash", "property": "converge", "faults": ["crash"] }
+  ],
+  "describe": "cache {view} | readers: {for r in reader: '{r} {rphase[r]}' sep ', '} | writers: {for w in writer: '{w} {wphase[w]}' sep ', '}{leases != {} ? ' | leases {leases}' : ''}",
+  "report": {
+    "title": "Cache-aside sketch",
+    "size": "{readers} readers, {writers} writers",
+    "columns": "converge: once callers and faults stop, the cache holds no stale value.",
+    "stays_wrong": "the cache stays stale"
+  }
+}
