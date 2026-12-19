@@ -72,6 +72,15 @@ fn coerce(x: CExpr, from: &Ty, to: &Ty) -> Option<CExpr> {
     }
 }
 
+/// The index a slot of this type ranges over as a set, if it holds a set.
+fn set_index(t: &Ty) -> Option<usize> {
+    match t {
+        Ty::Set(i) => Some(*i),
+        Ty::Arr(_, t) => set_index(t),
+        _ => None,
+    }
+}
+
 fn b(x: CExpr) -> Box<CExpr> {
     Box::new(x)
 }
@@ -207,8 +216,10 @@ impl<'a> Compiler<'a> {
         let sk = self.sk;
         for p in &sk.phases {
             self.prog.phase_base.push(next);
-            for _ in 0..self.max(p.over) {
+            for x in 0..self.max(p.over) {
                 self.prog.owner.push(p.name.clone());
+                self.prog.index_of.push(Some((p.over, x)));
+                self.prog.set_of.push(None);
             }
             next += self.max(p.over);
         }
@@ -226,13 +237,21 @@ impl<'a> Compiler<'a> {
                     1
                 }
             };
-            for _ in 0..n {
+            for x in 0..n {
                 self.prog.owner.push(v.name.clone());
+                self.prog.index_of.push(if let Ty::Arr(i, _) = &v.ty {
+                    Some((*i, x))
+                } else {
+                    None
+                });
+                self.prog.set_of.push(set_index(&v.ty));
             }
             next += n;
         }
         for f in &sk.faults {
             self.prog.owner.push(format!("fault {}", f.name));
+            self.prog.index_of.push(None);
+            self.prog.set_of.push(None);
             self.prog.faults.push(Fault {
                 kind: 0,
                 budget: 0,
@@ -342,10 +361,14 @@ impl<'a> Compiler<'a> {
             // Slots: per instance, the position then the locals.
             let instances = per.map_or(1, |k| self.max(k));
             let base = next;
-            for _ in 0..instances {
+            for x in 0..instances {
                 self.prog.owner.push(format!("run {name}"));
+                self.prog.index_of.push(per.map(|k| (k, x)));
+                self.prog.set_of.push(None);
                 for (ln, lt) in &locals {
                     self.prog.owner.push(format!("run {name}: {ln}"));
+                    self.prog.index_of.push(per.map(|k| (k, x)));
+                    self.prog.set_of.push(set_index(lt));
                     let slot = self.prog.owner.len() - 1;
                     self.ordinal(slot, lt);
                 }

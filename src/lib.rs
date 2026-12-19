@@ -27,6 +27,7 @@ pub mod server;
 pub mod sim;
 pub mod sketch;
 pub mod sketch_file;
+pub mod sketch_interp;
 pub mod sketch_lang;
 pub mod sketch_presence;
 pub mod sketch_saga;

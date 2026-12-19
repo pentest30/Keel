@@ -5,10 +5,6 @@
 //! of its field (`holes[1].as_built`). Every error is collected: `keel sketch check` lists
 //! them all at once.
 
-// The interpreter (Task 4 of the M1 plan) reads the compiled declarations; until then
-// some are only written.
-#![allow(dead_code)]
-
 mod compile;
 pub(crate) mod ir;
 
@@ -73,6 +69,8 @@ pub(crate) enum Ty {
 pub(crate) struct Index {
     pub name: String,
     pub param: usize,
+    /// M1 accepts it and does no symmetry reduction (docs/sketch-format.md, section 5).
+    #[allow(dead_code)]
     pub symmetric: bool,
     pub show: Template,
 }
@@ -116,13 +114,14 @@ pub(crate) struct Actor {
     pub title: String,
     pub optional: bool,
     pub flag: Option<String>,
+    // Read by `check` and its report (Task 5 of the M1 plan).
+    #[allow(dead_code)]
     pub phrase: String,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct FaultDecl {
     pub name: String,
-    pub key: String,
 }
 
 #[derive(Clone, Debug)]
@@ -782,8 +781,9 @@ impl Ctx {
                 continue;
             };
             let name = self.string(o, &p, "name", true).unwrap_or_default();
-            let key = self.string(o, &p, "key", true).unwrap_or_default();
-            out.push(FaultDecl { name, key });
+            // The key is required; the compiled fault keeps its kind of step.
+            self.string(o, &p, "key", true);
+            out.push(FaultDecl { name });
         }
         self.unique("faults", out.iter().map(|x| x.name.as_str()));
         out

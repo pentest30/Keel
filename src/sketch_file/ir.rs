@@ -7,9 +7,6 @@
 
 use super::Ty;
 
-/// The rank `new` takes while a step runs; renumbering brings it back down.
-pub(crate) const NEW: u8 = 250;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cmp {
     Lt,
@@ -248,11 +245,15 @@ pub(crate) enum Rule {
 #[derive(Clone, Debug)]
 pub(crate) struct Hypothesis {
     pub key: String,
+    // Read by `check` and its report (Task 5 of the M1 plan).
+    #[allow(dead_code)]
     pub statement: String,
     pub rule: Rule,
     pub implies: Vec<usize>,
 }
 
+// Read by `check` (Task 5 of the M1 plan).
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) enum PropKind {
     Always(CExpr),
@@ -262,6 +263,8 @@ pub(crate) enum PropKind {
     },
 }
 
+// Read by `check` (Task 5 of the M1 plan).
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct Property {
     pub name: String,
@@ -288,6 +291,11 @@ pub(crate) struct Program {
     /// What each slot holds, by its declaration's name: a state class can attach to a
     /// declaration later (spec section 12) without changing the layout.
     pub owner: Vec<String>,
+    /// For a slot that belongs to one index (an array element, a phase, a run serving
+    /// it): the index and its position. Slots past the parameter's value stay unused.
+    pub index_of: Vec<Option<(usize, usize)>>,
+    /// For a slot that holds a set: the index the set ranges over.
+    pub set_of: Vec<Option<usize>>,
     pub index_show: Vec<CTemplate>,
     pub actor_titles: Vec<CTemplate>,
     pub runs: Vec<Run>,
