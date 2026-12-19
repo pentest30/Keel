@@ -1708,6 +1708,11 @@ fn presence_predictions(
         return ExitCode::from(1);
     }
     let connections = p.connections.unwrap_or(cfg.connections);
+    // The same range as --connections: the model holds at most MAX_CONN connections.
+    if !(1..=keel::sketch_presence::MAX_CONN).contains(&connections) {
+        eprintln!("{path}: connections must be 1, 2 or 3, the predictions say {connections}");
+        return ExitCode::from(1);
+    }
     let mut rows = Vec::new();
     for x in &p.predictions {
         let Some(d) = Design::parse(&x.design) else {
