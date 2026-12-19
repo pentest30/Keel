@@ -374,6 +374,42 @@ fn predictions_are_frozen_before_the_calculation() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A connection count from frozen predictions is checked as `--connections` is: out of
+/// 1 to 3, it is an input error, not a panic or a model with no connection.
+#[test]
+fn predictions_with_a_connection_count_out_of_range_are_an_input_error() {
+    let keel = env!("CARGO_BIN_EXE_keel");
+    let dir = std::env::temp_dir().join(format!("keel-predictions-range-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in [0, 4] {
+        let file = dir.join(format!("p{n}.json"));
+        let _ = std::fs::remove_file(dir.join(format!("p{n}.json.sha256")));
+        let text = format!(
+            r#"{{"sketch": "presence", "connections": {n},
+            "hypotheses": {{"heartbeat_write_before_close": false, "heartbeat_before_close": false}},
+            "predictions": [
+              {{"design": "separate+loaded", "faults": "none", "property": "converge",
+               "verdict": "fails", "confidence": 90, "why": "a late heartbeat"}}
+            ]}}"#
+        );
+        std::fs::write(&file, text).unwrap();
+        let f = file.to_str().unwrap();
+        let freeze = std::process::Command::new(keel)
+            .args(["predictions", "freeze", f])
+            .output()
+            .unwrap();
+        assert!(freeze.status.success());
+        let out = std::process::Command::new(keel)
+            .args(["sketch", "--presence", "--predictions", f])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{n} connections: {err}");
+        assert!(err.contains("connections must be 1, 2 or 3"), "{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A verdict that holds one way and fails the other, over a hypothesis no source settles,
 /// is CONDITIONAL: it rests on the hypothesis. The same verdict both ways does not.
 #[test]
