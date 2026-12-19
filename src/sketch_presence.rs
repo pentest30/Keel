@@ -69,7 +69,9 @@
 
 use crate::explore::{self, System};
 use crate::liveness::{Bottoms, bottom_components, fair_cycle_in};
-use crate::sourcing::{Export, ExportStep, Hypothesis, HypothesisUse, Sources, StepKind};
+use crate::sourcing::{
+    Export, ExportStep, Hypothesis, HypothesisUse, Sources, StateField, StepKind,
+};
 use serde::Serialize;
 use std::fmt::Write as _;
 
@@ -1299,40 +1301,77 @@ fn expected(s: &State) -> Status {
     }
 }
 
-fn describe(s: &State, cfg: &Config, d: &Design) -> String {
-    let mut out = format!("row {}", s.status.name());
+/// The state, part by part: the row, its version when versioned, each connection's entry
+/// in the registry, the connections live. `describe` writes the same parts as one line.
+fn state_fields(s: &State, cfg: &Config, d: &Design) -> Vec<StateField> {
+    let mut out = vec![StateField::new("row", s.status.name())];
     if d.write == Write::Versioned {
-        out.push_str(if s.ver == s.counter {
-            " (latest version)"
+        let v = if s.ver == s.counter {
+            "latest"
         } else {
-            " (older version)"
-        });
+            "older"
+        };
+        out.push(StateField::new("row version", v));
     }
-    let entries: Vec<String> = (0..cfg.connections)
-        .map(|i| {
-            let e = match s.entries[i] {
-                Entry::Absent => "-",
-                Entry::Fresh => "fresh",
-                Entry::Expired => "expired",
-            };
-            format!("{} {e}", conn_name(i))
-        })
-        .collect();
+    for (i, entry) in s.entries.iter().enumerate().take(cfg.connections) {
+        let e = match entry {
+            Entry::Absent => "-",
+            Entry::Fresh => "fresh",
+            Entry::Expired => "expired",
+        };
+        out.push(StateField::new(format!("registry {}", conn_name(i)), e));
+    }
     let live: Vec<String> = (0..cfg.connections)
         .filter(|&i| s.conns[i].live)
         .map(conn_name)
+        .collect();
+    out.push(StateField::new(
+        "connected",
+        if live.is_empty() {
+            "none".to_string()
+        } else {
+            live.join(", ")
+        },
+    ));
+    out
+}
+
+/// One line from `state_fields`: `row offline | registry: c1 fresh, c2 - | connected: c1`.
+fn describe_fields(fields: &[StateField]) -> String {
+    let value = |name: &str| {
+        fields
+            .iter()
+            .find(|f| f.name == name)
+            .map_or("", |f| f.value.as_str())
+    };
+    let mut out = format!("row {}", value("row"));
+    if let Some(v) = fields.iter().find(|f| f.name == "row version") {
+        let _ = write!(out, " ({} version)", v.value);
+    }
+    let entries: Vec<String> = fields
+        .iter()
+        .filter_map(|f| {
+            f.name
+                .strip_prefix("registry ")
+                .map(|c| format!("{c} {}", f.value))
+        })
         .collect();
     let _ = write!(
         out,
         " | registry: {} | connected: {}",
         entries.join(", "),
-        if live.is_empty() {
-            "none".to_string()
-        } else {
-            live.join(", ")
-        }
+        value("connected")
     );
     out
+}
+
+/// The row's status the property expects in `s`, as a state field.
+fn expected_fields(s: &State, prop: Prop) -> Vec<StateField> {
+    let want = match prop {
+        Prop::Converge => expected(s),
+        Prop::Manual => Status::Busy,
+    };
+    vec![StateField::new("row", want.name())]
 }
 
 /// The presence model as a system for the explorer: states are symmetric (the least of
@@ -1506,6 +1545,9 @@ pub struct Step {
     /// The code its kind models, from the sources; empty without a source.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// `state`, part by part (in the export and the run report, not in `--json`).
+    #[serde(skip)]
+    pub fields: Vec<StateField>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1515,6 +1557,10 @@ pub struct Counterexample {
     /// For `converge`: steady steps that come back to that state; empty when no steady
     /// step is left there.
     pub cycle: Vec<Step>,
+    /// What the property expects at the end of `prefix`, where the state is wrong (in the
+    /// run report, not in `--json`).
+    #[serde(skip)]
+    pub expected: Vec<StateField>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1543,12 +1589,14 @@ fn replay(g: &Graph, cfg: &Config, d: &Design, from: State, states: &[u32]) -> (
             .into_iter()
             .find(|x| &symmetric(x.next.clone(), cfg.connections) == want)
             .expect("a step of the path has a concrete successor");
+        let fields = state_fields(&x.next, cfg, d);
         steps.push(Step {
             action: x.label,
-            state: describe(&x.next, cfg, d),
+            state: describe_fields(&fields),
             actor: x.actor.name(),
             kind: x.kind,
             sources: Vec::new(),
+            fields,
         });
         at = x.next;
     }
@@ -1561,15 +1609,21 @@ fn counterexample(
     cfg: &Config,
     d: &Design,
     s: u32,
+    prop: Prop,
 ) -> Counterexample {
     let states = |steps: Vec<(u32, u32)>| steps.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
     let init = renumbered(State::default());
     let (prefix, at) = replay(g, cfg, d, init, &states(g.path_to(s)));
+    let expected = expected_fields(&at, prop);
     let cycle = match ends {
         Some(b) => replay(g, cfg, d, at, &states(fair_cycle_in(g, b, s))).0,
         None => Vec::new(),
     };
-    Counterexample { prefix, cycle }
+    Counterexample {
+        prefix,
+        cycle,
+        expected,
+    }
 }
 
 pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
@@ -1603,7 +1657,7 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
                     }
                 })
                 .inspect(|&s| {
-                    result.counterexample = Some(counterexample(&g, Some(&ends), cfg, d, s));
+                    result.counterexample = Some(counterexample(&g, Some(&ends), cfg, d, s, prop));
                 })
         }
     };
@@ -1611,7 +1665,7 @@ pub fn check(d: &Design, cfg: &Config, prop: Prop) -> Check {
         Some(s) => {
             result.verdict = Verdict::Fails;
             if result.counterexample.is_none() {
-                result.counterexample = Some(counterexample(&g, None, cfg, d, s));
+                result.counterexample = Some(counterexample(&g, None, cfg, d, s, prop));
             }
         }
         None if !g.complete => result.verdict = Verdict::Inconclusive,
@@ -1660,7 +1714,7 @@ pub fn wrong_ends(d: &Design, cfg: &Config) -> Vec<WrongEnd> {
                 connections: cfg.connections,
                 verdict: Verdict::Fails,
                 states: g.states.len(),
-                counterexample: Some(counterexample(&g, Some(&ends), cfg, d, s)),
+                counterexample: Some(counterexample(&g, Some(&ends), cfg, d, s, Prop::Converge)),
             },
         });
     }
@@ -1681,11 +1735,21 @@ pub struct Matrix {
 }
 
 pub fn matrix(connections: usize, values: Values, max_states: usize) -> Matrix {
+    matrix_of(&Design::all(), connections, values, max_states)
+}
+
+/// `matrix` for some designs only, in the order given; the minimal designs are those
+/// among them.
+pub fn matrix_of(
+    designs: &[Design],
+    connections: usize,
+    values: Values,
+    max_states: usize,
+) -> Matrix {
     let Values {
         heartbeat_write_before_close,
         heartbeat_before_close,
     } = values.effective();
-    let designs = Design::all();
     let mut checks = Vec::new();
     let mut minimal = Vec::new();
     for faults in fault_sets() {
@@ -1722,7 +1786,7 @@ pub fn matrix(connections: usize, values: Values, max_states: usize) -> Matrix {
         heartbeat_write_before_close,
         max_states,
     };
-    for d in &designs {
+    for d in designs {
         checks.push(check(d, &cfg, Prop::Manual));
     }
     Matrix {
@@ -1815,6 +1879,7 @@ pub fn export(c: &Check, sources: Option<&Sources>) -> Option<Export> {
         kind: s.kind.to_string(),
         text: s.action.clone(),
         state: s.state.clone(),
+        fields: s.fields.clone(),
         fault: s.kind.starts_with("fault."),
         sources: sources.map(|x| x.step(s.kind)).unwrap_or_default(),
     };

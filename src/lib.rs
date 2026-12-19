@@ -7,6 +7,7 @@ pub mod bundle;
 pub mod catalog;
 pub mod compare;
 pub mod control;
+pub mod dossier;
 pub mod engine;
 pub mod evidence;
 pub mod exceptions;
@@ -30,12 +31,14 @@ pub mod sketch_file;
 pub mod sketch_interp;
 pub mod sketch_lang;
 pub mod sketch_presence;
+pub mod sketch_report;
 pub mod sketch_saga;
 pub mod sourcing;
 pub mod spec;
 pub mod synthesis;
 pub mod unknowns;
 pub mod verify;
+pub mod web;
 
 /// Engine and model version: results are reproducible for identical inputs and version.
 pub const ENGINE_VERSION: &str = concat!("keel-core/", env!("CARGO_PKG_VERSION"), " model/2");

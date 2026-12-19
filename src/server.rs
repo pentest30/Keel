@@ -23,9 +23,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-const INDEX_HTML: &str = include_str!("../ui/index.html");
-const APP_JS: &str = include_str!("../ui/app.js");
-const STYLE_CSS: &str = include_str!("../ui/style.css");
+use crate::web;
 
 const MAX_BODY: usize = 1 << 20;
 const MAX_BUNDLE: usize = 64 << 20;
@@ -37,6 +35,8 @@ pub struct Config {
     pub jobs: usize,
     /// Most runs waiting in the queue; further submissions are refused (429).
     pub max_queued: usize,
+    /// The directory of dossiers served under `/api/dossiers` (`crate::dossier`).
+    pub dossiers: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -46,6 +46,7 @@ impl Default for Config {
             data_dir: PathBuf::from("keel-data"),
             jobs: 1,
             max_queued: 16,
+            dossiers: None,
         }
     }
 }
@@ -67,6 +68,7 @@ struct State {
     detail_cache: Mutex<HashMap<(String, String), Value>>,
     stopping: AtomicBool,
     allowed_hosts: Vec<String>,
+    dossiers: Option<crate::dossier::Dossiers>,
 }
 
 pub struct Handle {
@@ -296,6 +298,7 @@ pub fn start(cfg: Config) -> Result<Handle, String> {
         detail_cache: Mutex::new(HashMap::new()),
         stopping: AtomicBool::new(false),
         allowed_hosts,
+        dossiers: cfg.dossiers.map(|root| crate::dossier::Dossiers { root }),
     });
     state
         .load()
@@ -354,6 +357,33 @@ fn text(content_type: &'static str, body: &str) -> Reply {
     }
 }
 
+/// The web interface's page, or, in a binary built without `web/dist`, the page that says
+/// how to build it.
+fn web_index() -> Reply {
+    match web::file("index.html") {
+        Some(page) => Reply {
+            status: 200,
+            body: page.to_vec(),
+            content_type: "text/html; charset=utf-8",
+            disposition: None,
+        },
+        None => text("text/html; charset=utf-8", web::FALLBACK_HTML),
+    }
+}
+
+/// A file of the web interface, by its path under `web/dist`.
+fn web_file(path: &str) -> Reply {
+    match web::file(path) {
+        Some(bytes) => Reply {
+            status: 200,
+            body: bytes.to_vec(),
+            content_type: web::content_type(path),
+            disposition: None,
+        },
+        None => err(404, format!("no file {path} in the web interface")),
+    }
+}
+
 fn header(req: &Request, name: &'static str) -> Option<String> {
     req.headers()
         .iter()
@@ -386,7 +416,17 @@ fn percent_decode(s: &str, plus_is_space: bool) -> String {
 }
 
 fn handle(st: &State, mut req: Request) {
-    let reply = route(st, &mut req);
+    let mut reply = route(st, &mut req);
+    // The style elements the web interface adds are allowed by a nonce, fresh for each page.
+    let mut style_src = String::from("'self'");
+    if reply.content_type.starts_with("text/html")
+        && let Ok(page) = std::str::from_utf8(&reply.body)
+        && page.contains(web::NONCE_PLACEHOLDER)
+    {
+        let nonce = web::nonce();
+        reply.body = page.replace(web::NONCE_PLACEHOLDER, &nonce).into_bytes();
+        style_src = format!("'self' 'nonce-{nonce}'");
+    }
     let mut resp = Response::from_data(reply.body)
         .with_status_code(reply.status)
         .with_header(Header::from_bytes("Content-Type", reply.content_type).unwrap())
@@ -396,7 +436,9 @@ fn handle(st: &State, mut req: Request) {
         resp = resp.with_header(
             Header::from_bytes(
                 "Content-Security-Policy",
-                "default-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
+                format!(
+                    "default-src 'self'; style-src {style_src}; img-src 'self' data:; frame-ancestors 'none'"
+                ),
             )
             .unwrap(),
         );
@@ -450,10 +492,37 @@ fn route(st: &State, req: &mut Request) -> Reply {
     let method = req.method().clone();
 
     match (&method, seg.as_slice()) {
-        (Method::Get, []) => text("text/html; charset=utf-8", INDEX_HTML),
-        (Method::Get, ["app.js"]) => text("text/javascript; charset=utf-8", APP_JS),
-        (Method::Get, ["style.css"]) => text("text/css; charset=utf-8", STYLE_CSS),
+        // The web interface at `/`, its files under `/assets/`, and its deep links `/d/…`
+        // (D6); the previous interface under `/classic/`, its API calls unchanged.
+        (Method::Get, []) | (Method::Get, ["d", ..]) => web_index(),
+        (Method::Get, ["assets", ..]) => web_file(&seg.join("/")),
+        (Method::Get, ["classic"]) => text("text/html; charset=utf-8", web::CLASSIC_HTML),
+        // Browsers ask for it by themselves; neither interface has one.
+        (Method::Get, ["favicon.ico"]) => Reply {
+            status: 204,
+            body: Vec::new(),
+            content_type: "image/x-icon",
+            disposition: None,
+        },
+        (Method::Get, ["classic", "app.js"]) => {
+            text("text/javascript; charset=utf-8", web::CLASSIC_JS)
+        }
+        (Method::Get, ["classic", "style.css"]) => {
+            text("text/css; charset=utf-8", web::CLASSIC_CSS)
+        }
         (Method::Get, ["meta"]) => meta(),
+        (Method::Get, ["api", "dossiers", rest @ ..]) => {
+            match crate::dossier::api(st.dossiers.as_ref(), rest, &query) {
+                Ok(crate::dossier::Body::Json(v)) => json_reply(200, &v),
+                Ok(crate::dossier::Body::File(body)) => Reply {
+                    status: 200,
+                    body,
+                    content_type: "application/json",
+                    disposition: None,
+                },
+                Err((code, e)) => err(code, e),
+            }
+        }
         (Method::Post, ["problems"]) => match read_body(req, MAX_BODY) {
             Ok(b) => post_problem(st, &b),
             Err(r) => r,

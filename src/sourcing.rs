@@ -185,6 +185,24 @@ impl Sources {
     }
 }
 
+/// One part of a state, by name: `row` is `offline`, `registry c1` is `fresh`. A step's
+/// `fields` say the same as its `state` string, part by part, so that a reader can tell
+/// what the step changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StateField {
+    pub name: String,
+    pub value: String,
+}
+
+impl StateField {
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> StateField {
+        StateField {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+}
+
 /// One step of a counterexample, structured: who takes it, its kind, what it does, the
 /// state after it, whether it is a fault, and the code its kind models.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -193,6 +211,9 @@ pub struct ExportStep {
     pub kind: String,
     pub text: String,
     pub state: String,
+    /// The state after it, part by part; empty when the sketch does not give them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<StateField>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub fault: bool,
     /// Citations of its kind; empty when no source cites it.

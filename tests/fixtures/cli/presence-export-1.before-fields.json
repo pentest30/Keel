@@ -1,0 +1,175 @@
+[
+  {
+    "sketch": "presence",
+    "design": "separate+loaded",
+    "property": "converge",
+    "faults": [],
+    "verdict": "FAILS",
+    "assumed": [
+      "heartbeat_write_before_close"
+    ],
+    "withdrawn": [
+      "heartbeat_before_close"
+    ],
+    "sources_about": "Demo code base of the test fixtures (tests/fixtures/report/demo-code), tag v1, with the demo framework (demo-framework, tag v2). Not a real service.",
+    "actors": [
+      "c1 client",
+      "c1 open handler",
+      "user",
+      "c1 heartbeat"
+    ],
+    "steps": [
+      {
+        "actor": "c1 client",
+        "kind": "client.open",
+        "text": "c1 opens",
+        "state": "row offline | registry: c1 - | connected: c1",
+        "sources": [
+          "src/client.ts:10"
+        ]
+      },
+      {
+        "actor": "c1 open handler",
+        "kind": "open.entry",
+        "text": "c1 open handler writes its entry (fresh)",
+        "state": "row offline | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:14"
+        ]
+      },
+      {
+        "actor": "c1 open handler",
+        "kind": "open.load",
+        "text": "c1 open handler loads the row (offline)",
+        "state": "row offline | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:15"
+        ]
+      },
+      {
+        "actor": "user",
+        "kind": "user.load",
+        "text": "the user sets busy: loads the row (offline)",
+        "state": "row offline | registry: c1 fresh | connected: c1",
+        "sources": []
+      },
+      {
+        "actor": "user",
+        "kind": "user.save",
+        "text": "the user saves busy",
+        "state": "row busy | registry: c1 fresh | connected: c1",
+        "sources": []
+      },
+      {
+        "actor": "c1 open handler",
+        "kind": "open.save",
+        "text": "c1 open handler saves online",
+        "state": "row online | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:16",
+          "src/status.ts:13-15"
+        ]
+      }
+    ],
+    "cycle": [
+      {
+        "actor": "c1 client",
+        "kind": "client.heartbeat",
+        "text": "c1 client sends a heartbeat",
+        "state": "row online | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/client.ts:11"
+        ]
+      },
+      {
+        "actor": "c1 heartbeat",
+        "kind": "heartbeat.entry",
+        "text": "c1 heartbeat writes its entry (fresh)",
+        "state": "row online | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:29"
+        ]
+      }
+    ],
+    "unsourced": [
+      "user.load",
+      "user.save"
+    ]
+  },
+  {
+    "sketch": "presence",
+    "design": "separate+loaded",
+    "property": "manual",
+    "faults": [],
+    "verdict": "FAILS",
+    "assumed": [
+      "heartbeat_write_before_close"
+    ],
+    "withdrawn": [
+      "heartbeat_before_close"
+    ],
+    "sources_about": "Demo code base of the test fixtures (tests/fixtures/report/demo-code), tag v1, with the demo framework (demo-framework, tag v2). Not a real service.",
+    "actors": [
+      "c1 client",
+      "c1 open handler",
+      "user"
+    ],
+    "steps": [
+      {
+        "actor": "c1 client",
+        "kind": "client.open",
+        "text": "c1 opens",
+        "state": "row offline | registry: c1 - | connected: c1",
+        "sources": [
+          "src/client.ts:10"
+        ]
+      },
+      {
+        "actor": "c1 open handler",
+        "kind": "open.entry",
+        "text": "c1 open handler writes its entry (fresh)",
+        "state": "row offline | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:14"
+        ]
+      },
+      {
+        "actor": "c1 open handler",
+        "kind": "open.load",
+        "text": "c1 open handler loads the row (offline)",
+        "state": "row offline | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:15"
+        ]
+      },
+      {
+        "actor": "user",
+        "kind": "user.load",
+        "text": "the user sets busy: loads the row (offline)",
+        "state": "row offline | registry: c1 fresh | connected: c1",
+        "sources": []
+      },
+      {
+        "actor": "user",
+        "kind": "user.save",
+        "text": "the user saves busy",
+        "state": "row busy | registry: c1 fresh | connected: c1",
+        "sources": []
+      },
+      {
+        "actor": "c1 open handler",
+        "kind": "open.save",
+        "text": "c1 open handler saves online",
+        "state": "row online | registry: c1 fresh | connected: c1",
+        "sources": [
+          "src/hub.ts:16",
+          "src/status.ts:13-15"
+        ]
+      }
+    ],
+    "unsourced": [
+      "user.load",
+      "user.save"
+    ]
+  }
+]

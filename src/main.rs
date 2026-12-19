@@ -78,6 +78,7 @@ USAGE:
                          [--manual] [--max-states <n>] [--json | --export] [--every-end]
                          [--sources <file>] [--assume <h>] [--withdraw <h>]
                          [--heartbeat-before-close] [--predictions <file>]
+                         [--report <file>] [--every-value]
                                     Experiment, presence variant: the decision to show a user
                                     offline reads a connection registry in a cache and writes
                                     a database row. Without --design, every design against
@@ -102,7 +103,12 @@ USAGE:
                                     wrong end (the row's status against the expected one),
                                     not only the shortest. --predictions: frozen predictions
                                     (keel predictions freeze), compared with the computed
-                                    verdicts.
+                                    verdicts. --report (without --design): also writes the
+                                    run report (JSON, schema 1: keel schema report) to <file>.
+                                    --every-value (without --design): also runs the values of
+                                    the hypotheses the sources or the command line rule out,
+                                    for comparison, after the usual output.
+  keel schema report                Prints the JSON schema of the run report.
   keel sketch [--messages <1|2>] [--strict | --rows-settle] [--business-row] [--exhaustive]
               [--updates | --deletes] [--consumers <1|2>] [--keyed-effect] [--db-errors]
               [--state-effect [--versioned-write]] [--requeue <any|head|tail>] [--no-compare]
@@ -142,8 +148,10 @@ USAGE:
   keel adr <bundle.json>             Render a bundle as a Markdown ADR
   keel reproduce <bundle.json | report.json>
                                     Re-run an exported bundle or comparison; check it is identical
-  keel serve [--addr 127.0.0.1:8080] [--data <dir>] [--jobs <n>]
-                                    Start the local web UI and HTTP API
+  keel serve [--addr 127.0.0.1:8080] [--data <dir>] [--jobs <n>] [--dossiers <dir>]
+                                    Start the local web UI and HTTP API. --dossiers: serve
+                                    the dossiers of <dir> (each a directory with a
+                                    dossier.json) under /api/dossiers, read-only
   keel mcp                           Serve the Model Context Protocol on stdin/stdout
                                     (tools for Claude and other MCP clients)
   keel workload <preset>             Print a workload preset as JSON (a template)
@@ -180,6 +188,16 @@ fn main() -> ExitCode {
         Some("sketch") => sketch(&args[1..]),
         Some("predictions") => predictions(&args[1..]),
         Some("sources") => sources(&args[1..]),
+        Some("schema") => match args.get(1).map(String::as_str) {
+            Some("report") if args.len() == 2 => {
+                print!("{}", keel::sketch_report::SCHEMA_JSON);
+                ExitCode::SUCCESS
+            }
+            _ => {
+                eprintln!("usage: keel schema report\n\n{USAGE}");
+                ExitCode::from(1)
+            }
+        },
         Some("simulate") => simulate(&args[1..]),
         Some("reproduce") => reproduce(&args[1..]),
         Some("serve") => serve(&args[1..]),
@@ -625,6 +643,7 @@ fn serve(args: &[String]) -> ExitCode {
         match a.as_str() {
             "--addr" => cfg.addr = v,
             "--data" => cfg.data_dir = v.into(),
+            "--dossiers" => cfg.dossiers = Some(v.into()),
             "--jobs" => match v.parse() {
                 Ok(n) if n >= 1 => cfg.jobs = n,
                 _ => {
@@ -1430,7 +1449,9 @@ fn sketch_presence(args: &[String]) -> ExitCode {
     let mut cfg = Config::default();
     let (mut json, mut exported, mut every_end, mut design) = (false, false, false, None);
     let mut sources: Option<Sources> = None;
+    let mut sources_bytes: Vec<u8> = Vec::new();
     let mut predictions: Option<String> = None;
+    let (mut report_file, mut every_value): (Option<String>, bool) = (None, false);
     let mut chosen: BTreeMap<String, bool> = BTreeMap::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -1439,6 +1460,14 @@ fn sketch_presence(args: &[String]) -> ExitCode {
             "--json" => json = true,
             "--export" => exported = true,
             "--every-end" => every_end = true,
+            "--every-value" => every_value = true,
+            "--report" => match it.next() {
+                Some(path) => report_file = Some(path.clone()),
+                None => {
+                    eprintln!("--report expects a file\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            },
             "--manual" => cfg.manual = true,
             "--heartbeat-before-close" => {
                 chosen.insert("heartbeat_before_close".to_string(), true);
@@ -1465,6 +1494,7 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                             return ExitCode::from(1);
                         }
                         sources = Some(s);
+                        sources_bytes = std::fs::read(path).unwrap_or_default();
                     }
                     Err(e) => {
                         eprintln!("{e}");
@@ -1531,6 +1561,27 @@ fn sketch_presence(args: &[String]) -> ExitCode {
     }
     if every_end && design.is_none() {
         eprintln!("--every-end needs --design\n\n{USAGE}");
+        return ExitCode::from(1);
+    }
+    for (on, flag) in [
+        (report_file.is_some(), "--report"),
+        (every_value, "--every-value"),
+    ] {
+        if on && (design.is_some() || predictions.is_some()) {
+            eprintln!(
+                "{flag} runs the matrix: it takes neither --design nor --predictions\n\n{USAGE}"
+            );
+            return ExitCode::from(1);
+        }
+        if on && (cfg.manual || !cfg.faults.is_empty()) {
+            eprintln!(
+                "{flag} runs every scenario: it takes neither --faults nor --manual\n\n{USAGE}"
+            );
+            return ExitCode::from(1);
+        }
+    }
+    if every_value && json {
+        eprintln!("--every-value prints text: it does not take --json\n\n{USAGE}");
         return ExitCode::from(1);
     }
     let empty = Sources::default();
@@ -1632,12 +1683,25 @@ fn sketch_presence(args: &[String]) -> ExitCode {
             }
         }
         None => {
+            let sets = match keel::sketch_report::presence::sets_to_run(&uses, every_value) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("{e}\n\n{USAGE}");
+                    return ExitCode::from(1);
+                }
+            };
+            // One set of values at a time: each check releases its graph before the next.
             let mut ms: Vec<_> = runs
                 .iter()
                 .map(|&v| matrix(cfg.connections, v, cfg.max_states))
                 .collect();
+            let mut compared: Vec<_> = sets
+                .iter()
+                .filter(|(v, _)| !runs.contains(v))
+                .map(|&(v, _)| matrix(cfg.connections, v, cfg.max_states))
+                .collect();
             if let Some(s) = &sources {
-                for m in &mut ms {
+                for m in ms.iter_mut().chain(compared.iter_mut()) {
                     for c in &mut m.checks {
                         cite(c, s);
                     }
@@ -1671,6 +1735,40 @@ fn sketch_presence(args: &[String]) -> ExitCode {
                 if ms.len() > 1 {
                     println!();
                     print!("{}", render_dependence(&ms, &unsettled));
+                }
+                if !compared.is_empty() {
+                    println!(
+                        "\nFor comparison (--every-value), values of the hypotheses the sources or the command line rule out:"
+                    );
+                    for m in &compared {
+                        println!();
+                        print!("{}", render_matrix(m));
+                    }
+                }
+            }
+            if let Some(path) = report_file {
+                let role = |m: &keel::sketch_presence::Matrix| {
+                    sets.iter()
+                        .find(|(v, _)| v.effective() == m_values(m).effective())
+                        .map_or(keel::sketch_report::Role::InPlay, |(_, r)| *r)
+                };
+                let mut all: Vec<_> = ms.iter().chain(&compared).map(|m| (m, role(m))).collect();
+                all.sort_by_key(|(m, _)| {
+                    let v = m_values(m).effective();
+                    u8::from(v.heartbeat_write_before_close) + u8::from(v.heartbeat_before_close)
+                });
+                let run = keel::sketch_report::presence::Run {
+                    connections: cfg.connections,
+                    max_states: cfg.max_states,
+                    uses: &uses,
+                    sources: sources.as_ref().map(|s| (s, sources_bytes.as_slice())),
+                    command: std::env::args().skip(1).collect(),
+                };
+                let report = keel::sketch_report::presence::build(&run, &all);
+                let text = serde_json::to_string(&report).unwrap() + "\n";
+                if let Err(e) = std::fs::write(&path, text) {
+                    eprintln!("{path}: {e}");
+                    return ExitCode::from(1);
                 }
             }
         }

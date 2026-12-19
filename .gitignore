@@ -1,3 +1,7 @@
 /target
 /keel-data
 *.json.tmp
+/web/node_modules
+/web/dist
+/web/test-results
+/web/playwright-report
