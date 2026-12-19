@@ -52,11 +52,12 @@ test("opens the palette, the popovers, the hover cards, the tooltips and the she
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
 
+  // A hover card opens on focus as on hover; focus does not depend on where the pointer was.
+  await page.getByRole("button", { name: "heartbeat_write_before_close" }).first().focus();
+  await expect(page.getByText("Supported by the sources · assumed").first()).toBeVisible();
+
   await page.locator('a[data-verdict="fails"]').first().hover();
   await expect(page.getByRole("tooltip").first()).toBeVisible();
-
-  await page.getByRole("button", { name: "heartbeat_write_before_close" }).first().hover();
-  await expect(page.getByText("Supported by the sources · assumed").first()).toBeVisible();
 
   await page.setViewportSize({ width: NARROW_WIDTH, height: NARROW_HEIGHT });
   await page.goto(`${ANNOTATED}?set=none`);
