@@ -1,5 +1,6 @@
 // Makes the demo dossiers of the tests in a directory: the demo repositories (one commit
-// each, tagged as the fixtures' sources cite them) and one dossier per fixture report.
+// each, tagged as the fixtures' sources cite them) and the dossiers: one per fixture
+// report, one whose sources file has a citation in each state, one with no sources file.
 // The same dossiers as tests/dossier_api.rs. Usage: node e2e/demo-dossiers.mjs <dir>
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -90,6 +91,19 @@ export function makeDemoDossiers(out) {
     "presence-demo.sources.json",
     "presence-2.report.json",
     { recommended: ["separate+guarded+rec"] },
+  );
+  dossier(
+    "presence-sources",
+    "Presence, citations in default (demo)",
+    "presence-demo-faults.sources.json",
+    "presence-1.report.json",
+  );
+  dossier(
+    "presence-unsourced",
+    "Presence, no sources file (demo)",
+    "presence-demo-steps.sources.json",
+    "presence-1.report.json",
+    { sources: undefined },
   );
   return root;
 }

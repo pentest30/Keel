@@ -6,6 +6,7 @@ import {
   Circle,
   CircleHelp,
   Diamond,
+  FileQuestionMark,
   Hourglass,
   Link,
   type LucideIcon,
@@ -21,6 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ReactElement } from "react";
+import type { CitationState } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { en } from "@/messages/en";
 import type { VerdictKind } from "@/report/model";
@@ -71,12 +73,11 @@ export const SUPPORT_TEXT: Readonly<Record<SupportKind, string>> = {
   unsourced: en.hypotheses.unsourced,
 };
 
-export type CitationState = "found" | "elsewhere" | "missing";
-
 export const CITATION_SYMBOLS = {
   found: { char: "=", Icon: Link, label: "Found at its line" },
   elsewhere: { char: "≈", Icon: MoveVertical, label: "Found elsewhere in the file" },
   missing: { char: "∅", Icon: Unlink, label: "Not found" },
+  unreadable: { char: "◌", Icon: FileQuestionMark, label: "Could not be checked" },
 } as const satisfies Record<CitationState, SymbolDef>;
 
 /** The classes of a verdict's colours (index.css). */

@@ -84,7 +84,7 @@ export function fakeExcerpt(report: Report, id: string): Excerpt | undefined {
     lines: all.slice(first - 1, last),
     highlight: { from, to },
     quote: null,
-    check: { ok: true, detail: "" },
+    check: { id: c.id, fact: c.fact, citation: c.text, state: "found", lines: [], detail: "" },
     state: "found",
   };
 }

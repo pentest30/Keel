@@ -11,7 +11,9 @@
 
 use crate::evidence::Evidence;
 use crate::sketch_report::{Citation, citations, digest, find_citation};
-use crate::sourcing::{Sources, check_quote, locate};
+use crate::sourcing::{
+    Location, ReadFailure, Sources, check_citation, check_citations, git_show, locate,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -321,27 +323,6 @@ fn report(f: &Found, id: &str) -> Result<Vec<u8>, Failure> {
     std::fs::read(f.path(file)).map_err(|e| (500, format!("cannot read report '{id}': {e}")))
 }
 
-/// Reads a file at a revision with `git show`.
-fn git_show(dir: &Path, rev: &str, path: &str) -> Result<String, String> {
-    if rev.starts_with('-') {
-        return Err(format!("invalid revision '{rev}'"));
-    }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["show", &format!("{rev}:{path}")])
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "git show {rev}:{path}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
-}
-
 /// The lines of a citation, and `CONTEXT_LINES` around them, at its revision.
 fn excerpt(f: &Found, q: &HashMap<String, String>) -> Result<Value, Failure> {
     let id = q
@@ -376,90 +357,188 @@ fn excerpt(f: &Found, q: &HashMap<String, String>) -> Result<Value, Failure> {
         .into_iter()
         .find(|c| c.id == *id)
         .ok_or_else(|| (404, format!("unknown citation '{id}'")))?;
-    let at = locate(&e.source, s.commit.as_deref()).map_err(|m| (422, m))?;
-    let Some(line) = e.line else {
-        return Err((422, format!("citation '{id}' names no line")));
+    // Read when there are lines to show: the check says why otherwise.
+    let file = match (e.line, locate(&e.source, s.commit.as_deref())) {
+        (Some(_), Ok(at)) => read_cited(f, &d, at.repo.as_deref(), &at.rev, &at.path),
+        _ => Err(ReadFailure::NoClone),
     };
-    let dir = match &at.repo {
-        None => d
-            .codebase
-            .as_ref()
-            .map(|c| c.path.as_str())
-            .ok_or_else(|| {
-                (
-                    422,
-                    format!("dossier '{}' declares no clone of the code base", f.id),
-                )
-            })?,
-        Some(n) => d.repositories.get(n).map(String::as_str).ok_or_else(|| {
-            (
-                422,
-                format!("dossier '{}' declares no clone of repository '{n}'", f.id),
-            )
-        })?,
-    };
-    let text = git_show(&f.path(dir), &at.rev, &at.path).map_err(|m| (422, m))?;
-    Ok(excerpt_of(
-        citation,
-        e,
-        at.repo.as_deref(),
-        &at.rev,
-        &at.path,
-        line,
-        &text,
-    ))
+    Ok(excerpt_of(citation, e, s.commit.as_deref(), file))
 }
 
-fn excerpt_of(
-    citation: Citation,
-    e: &Evidence,
+/// Reads a cited file in the clone the dossier declares for its repository.
+fn read_cited(
+    f: &Found,
+    d: &Dossier,
     repo: Option<&str>,
     rev: &str,
     path: &str,
-    line: u32,
-    text: &str,
+) -> Result<String, ReadFailure> {
+    let dir = match repo {
+        None => d.codebase.as_ref().map(|c| c.path.as_str()),
+        Some(n) => d.repositories.get(n).map(String::as_str),
+    }
+    .ok_or(ReadFailure::NoClone)?;
+    git_show(&f.path(dir), rev, path)
+}
+
+/// A citation's check, and its lines with `CONTEXT_LINES` around them when it names lines
+/// and its file was read.
+fn excerpt_of(
+    citation: Citation,
+    e: &Evidence,
+    commit: Option<&str>,
+    file: Result<String, ReadFailure>,
 ) -> Value {
-    let lines: Vec<&str> = text.lines().collect();
-    let end = e.end_line.unwrap_or(line).max(line) as usize;
-    let first = (line as usize).saturating_sub(CONTEXT_LINES).max(1);
-    let last = (end + CONTEXT_LINES).min(lines.len());
-    let shown: Vec<&str> = if first <= last {
-        lines[first - 1..last].to_vec()
-    } else {
-        Vec::new()
-    };
-    let check = check_quote(e, text);
-    let state = match &check {
-        Ok(()) => "found",
-        Err(_)
-            if e.quote
-                .as_deref()
-                .is_some_and(|q| !squeeze(q).is_empty() && squeeze(text).contains(&squeeze(q))) =>
-        {
-            "elsewhere"
+    let at = e.line.and_then(|_| locate(&e.source, commit).ok());
+    let check = check_citation(
+        &citation.fact,
+        citation.index as usize,
+        e,
+        commit,
+        &mut |_: Option<&str>, _: &str, _: &str| file.clone(),
+    );
+    let shown = match (e.line, &at, &file) {
+        (Some(line), Some(_), Ok(text)) => {
+            let lines: Vec<&str> = text.lines().collect();
+            let end = e.end_line.unwrap_or(line).max(line) as usize;
+            let first = (line as usize).saturating_sub(CONTEXT_LINES).max(1);
+            let last = (end + CONTEXT_LINES).min(lines.len());
+            let shown: Vec<&str> = if first <= last {
+                lines[first - 1..last].to_vec()
+            } else {
+                Vec::new()
+            };
+            Some((first, shown, json!({ "from": line, "to": end })))
         }
-        Err(_) => "missing",
+        _ => None,
+    };
+    let (first, lines, highlight) = match shown {
+        Some((first, lines, highlight)) => (json!(first), lines, highlight),
+        None => (Value::Null, Vec::new(), Value::Null),
     };
     json!({
         "citation": citation,
-        "repository": repo,
-        "revision": rev,
-        "path": path,
-        "language": language(path),
+        "repository": at.as_ref().and_then(|a| a.repo.clone()),
+        "revision": at.as_ref().map(|a| &a.rev),
+        "path": at.as_ref().map(|a| &a.path),
+        "language": at.as_ref().and_then(|a| language(&a.path)),
         "first": first,
-        "lines": shown,
-        "highlight": { "from": line, "to": end },
+        "lines": lines,
+        "highlight": highlight,
         "quote": e.quote,
-        "check": { "ok": check.is_ok(), "detail": check.err().unwrap_or_default() },
-        // Where the quote is: at its lines (=), elsewhere in the file (≈), nowhere (∅).
-        "state": state,
+        // Where the quote is: at its lines (=), elsewhere in the file (≈), nowhere (∅),
+        // or not checked (◌). The same check as `keel sources check`.
+        "state": check.state,
+        "check": check,
     })
 }
 
-/// A text with its runs of whitespace taken as one space, as `keel sources check` reads
-/// quotes.
-fn squeeze(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// The sources file checked, as `keel sources check --json` checks it: each citation's
+/// state, and for each repository the sources cite, the revisions cited and the commits
+/// of the clone's HEAD since each. No clone's path is in it.
+fn sources_check(f: &Found) -> Result<Value, Failure> {
+    let d = f.read().map_err(|e| (500, e))?;
+    let Some((s, dg)) = sources(f, &d)? else {
+        return Ok(json!({ "sources": null, "codebases": [], "checks": [] }));
+    };
+    let checks = check_citations(&s, &mut |repo: Option<&str>, rev: &str, path: &str| {
+        read_cited(f, &d, repo, rev, path)
+    });
+    // The revisions of the citations that name lines in a repository, the code base first.
+    let mut cited: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
+    let items = s
+        .evidence
+        .values()
+        .chain(s.contradicted_by.values())
+        .flatten();
+    for e in items.filter(|e| e.line.is_some()) {
+        if let Ok(at) = locate(&e.source, s.commit.as_deref()) {
+            let revs = cited.entry(at.repo).or_default();
+            if !revs.contains(&at.rev) {
+                revs.push(at.rev);
+            }
+        }
+    }
+    let codebases: Vec<Value> = cited
+        .into_iter()
+        .map(|(repo, revs)| {
+            let (name, dir) = match &repo {
+                None => (
+                    d.codebase.as_ref().map(|c| c.name.clone()),
+                    d.codebase.as_ref().map(|c| f.path(&c.path)),
+                ),
+                Some(n) => (Some(n.clone()), d.repositories.get(n).map(|p| f.path(p))),
+            };
+            let revisions: Vec<Value> = revs
+                .into_iter()
+                .map(|rev| {
+                    let at = Location {
+                        repo: repo.clone(),
+                        rev,
+                        path: String::new(),
+                    };
+                    match commits_since(dir.as_deref(), &at) {
+                        Ok(n) => json!({ "revision": at.rev, "commits_since": n }),
+                        Err(reason) => {
+                            json!({ "revision": at.rev, "commits_since": null, "reason": reason })
+                        }
+                    }
+                })
+                .collect();
+            json!({ "repository": repo, "name": name, "revisions": revisions })
+        })
+        .collect();
+    Ok(json!({
+        "sources": { "about": s.about, "commit": s.commit, "digest": dg },
+        "codebases": codebases,
+        "checks": checks,
+    }))
+}
+
+/// The commits of the clone's HEAD since a revision, as the clone is: never fetched.
+fn commits_since(dir: Option<&Path>, at: &Location) -> Result<u64, String> {
+    let dir = dir.ok_or_else(|| ReadFailure::NoClone.reason(at))?;
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .map_err(|e| ReadFailure::Git(e.kind().to_string()).reason(at))
+    };
+    if !dir.is_dir() || !git(&["rev-parse", "--git-dir"])?.status.success() {
+        return Err(ReadFailure::NotAClone.reason(at));
+    }
+    let rev = at.rev.as_str();
+    let commit = format!("{rev}^{{commit}}");
+    if rev.starts_with('-')
+        || !git(&["rev-parse", "--verify", "--quiet", &commit])?
+            .status
+            .success()
+    {
+        return Err(ReadFailure::UnknownRevision.reason(at));
+    }
+    match git(&["merge-base", "--is-ancestor", rev, "HEAD"])?
+        .status
+        .code()
+    {
+        Some(0) => {}
+        Some(1) => {
+            return Err(format!(
+                "revision '{rev}' is not an ancestor of the clone's HEAD"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "git could not compare revision '{rev}' with the clone's HEAD"
+            ));
+        }
+    }
+    let out = git(&["rev-list", "--count", &format!("{rev}..HEAD")])?;
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .map_err(|_| format!("git could not count the commits since revision '{rev}'"))
 }
 
 /// The language of a file, for highlighting, from its extension.
@@ -516,6 +595,7 @@ pub fn api(
         [id] => Ok(Body::Json(get(&found(id)?)?)),
         [id, "reports", r] => Ok(Body::File(report(&found(id)?, r)?)),
         [id, "excerpt"] => Ok(Body::Json(excerpt(&found(id)?, q)?)),
+        [id, "sources"] => Ok(Body::Json(sources_check(&found(id)?)?)),
         [id, "annotations"] => Ok(Body::Json(annotations(&found(id)?)?)),
         _ => Err((404, "no such resource".into())),
     }
@@ -532,19 +612,19 @@ mod tests {
         assert_eq!(report_id("run"), "run");
     }
 
-    #[test]
-    fn an_excerpt_holds_the_lines_and_their_context() {
-        let text = (1..=20)
-            .map(|i| format!("line {i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let e = Evidence {
+    fn evidence(line: Option<u32>, end_line: Option<u32>, quote: Option<&str>) -> Evidence {
+        Evidence {
             source: "src/a.ts".into(),
-            line: Some(10),
-            end_line: Some(11),
-            quote: Some("line 10 line 11".into()),
+            line,
+            end_line,
+            quote: quote.map(str::to_string),
             note: None,
-        };
+        }
+    }
+
+    /// The excerpt of `e`, the `step.x/0` citation of sources at `v1`, in a file whose text
+    /// is `text` (`None`: it could not be read).
+    fn excerpt(e: &Evidence, text: Option<&str>) -> Value {
         let c = Citation {
             id: "step.x/0".into(),
             fact: "step.x".into(),
@@ -555,41 +635,62 @@ mod tests {
             note: None,
             text: String::new(),
         };
-        let v = excerpt_of(c, &e, None, "v1", "src/a.ts", 10, &text);
+        let file = text.map(str::to_string).ok_or(ReadFailure::NotAtRevision);
+        excerpt_of(c, e, Some("v1"), file)
+    }
+
+    #[test]
+    fn an_excerpt_holds_the_lines_and_their_context() {
+        let text = (1..=20)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let v = excerpt(
+            &evidence(Some(10), Some(11), Some("line 10 line 11")),
+            Some(&text),
+        );
         assert_eq!(v["first"], 7);
         assert_eq!(v["lines"].as_array().unwrap().len(), 8);
         assert_eq!(v["lines"][0], "line 7");
         assert_eq!(v["highlight"]["to"], 11);
-        assert_eq!(v["check"]["ok"], true);
+        assert_eq!(v["revision"], "v1");
         assert_eq!(v["state"], "found");
+        assert_eq!(v["check"]["state"], "found");
+        assert_eq!(v["check"]["id"], "step.x/0");
         assert_eq!(v["language"], "typescript");
     }
 
     #[test]
     fn an_excerpt_near_the_edges_stays_in_the_file() {
-        let text = "a\nb\nc";
-        let e = Evidence {
-            source: "x".into(),
-            line: Some(1),
-            end_line: Some(9),
-            quote: Some("a".into()),
-            note: None,
-        };
-        let c = Citation {
-            id: "step.x/0".into(),
-            fact: "step.x".into(),
-            index: 0,
-            source: "x".into(),
-            line: Some(1),
-            end_line: Some(9),
-            note: None,
-            text: String::new(),
-        };
-        let v = excerpt_of(c, &e, None, "v1", "x", 1, text);
+        let v = excerpt(&evidence(Some(1), Some(9), Some("a")), Some("a\nb\nc"));
         assert_eq!(v["first"], 1);
         assert_eq!(v["lines"].as_array().unwrap().len(), 3);
-        assert_eq!(v["check"]["ok"], false);
         // The quote is in the file, not within lines 1-9 it does not have.
         assert_eq!(v["state"], "elsewhere");
+        assert_eq!(v["check"]["lines"], json!([1]));
+    }
+
+    #[test]
+    fn an_unreadable_citation_gives_its_reason_and_the_lines_it_can() {
+        let v = excerpt(&evidence(None, None, Some("a")), Some("a"));
+        assert_eq!(v["state"], "unreadable");
+        assert_eq!(v["check"]["detail"], "the citation names no line");
+        assert_eq!(v["lines"], json!([]));
+        assert_eq!(
+            (&v["first"], &v["highlight"], &v["revision"]),
+            (&Value::Null, &Value::Null, &Value::Null)
+        );
+        let v = excerpt(&evidence(Some(2), None, Some("b")), None);
+        assert_eq!(v["state"], "unreadable");
+        assert_eq!(
+            v["check"]["detail"],
+            "src/a.ts is not in revision 'v1' of the code base"
+        );
+        assert_eq!(v["lines"], json!([]));
+        // A line without a quote: nothing to look for, but the lines are shown.
+        let v = excerpt(&evidence(Some(2), None, None), Some("a\nb\nc"));
+        assert_eq!(v["state"], "unreadable");
+        assert_eq!(v["highlight"]["from"], 2);
+        assert_eq!(v["lines"].as_array().unwrap().len(), 3);
     }
 }

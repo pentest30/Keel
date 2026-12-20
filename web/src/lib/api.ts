@@ -75,19 +75,37 @@ export interface DossierDetail {
   reports: ReportSummary[];
 }
 
+/** Where a citation's quote is: at the cited lines, elsewhere in the file, nowhere, or
+ * not checked (no line or quote, or its file could not be read). */
+export type CitationState = "found" | "elsewhere" | "missing" | "unreadable";
+
+/** A citation checked, as `keel sources check --json` writes it (src/sourcing.rs). */
+export interface CitationCheck {
+  readonly id: string;
+  readonly fact: string;
+  /** As the text outputs write it: `src/a.ts:12-14`. */
+  readonly citation: string;
+  readonly state: CitationState;
+  /** The lines the quote starts at when it is elsewhere. */
+  readonly lines: readonly number[];
+  /** Why it is not found, or why it could not be checked. */
+  readonly detail: string;
+}
+
 export interface Excerpt {
-  citation: Citation;
-  repository: string | null;
-  revision: string;
-  path: string;
-  language: string | null;
-  first: number;
-  lines: string[];
-  highlight: { from: number; to: number };
-  quote: string | null;
-  check: { ok: boolean; detail: string };
-  /** Where the quote is: at the cited lines, elsewhere in the file, or nowhere. */
-  state: "found" | "elsewhere" | "missing";
+  readonly citation: Citation;
+  readonly repository: string | null;
+  /** Where the file was read; null when the citation names no line or no revision. */
+  readonly revision: string | null;
+  readonly path: string | null;
+  readonly language: string | null;
+  /** The first line shown; null when no line is shown. */
+  readonly first: number | null;
+  readonly lines: readonly string[];
+  readonly highlight: { readonly from: number; readonly to: number } | null;
+  readonly quote: string | null;
+  readonly check: CitationCheck;
+  readonly state: CitationState;
 }
 
 export interface Annotation {

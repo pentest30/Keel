@@ -86,8 +86,9 @@ fn write_dossier(root: &Path, id: &str, d: &Value) -> PathBuf {
     dir
 }
 
-/// The demo dossiers: the presence at 1 and 2 connections, and one whose report was not
-/// computed with its sources file.
+/// The demo dossiers: the presence at 1 and 2 connections, one whose report was not
+/// computed with its sources file, one whose sources file has a citation in each state,
+/// and one with no sources file.
 fn dossiers(name: &str) -> PathBuf {
     let tmp = temp_dir(name);
     let code = demo_repo(&tmp.join("repos"), "demo-code", "v1");
@@ -140,6 +141,22 @@ fn dossiers(name: &str) -> PathBuf {
             "presence-1.report.json",
         ),
     );
+    write_dossier(
+        &root,
+        "presence-sources",
+        &base(
+            "Presence, citations in default (demo)",
+            "presence-demo-faults.sources.json",
+            "presence-1.report.json",
+        ),
+    );
+    let mut unsourced = base(
+        "Presence, no sources file (demo)",
+        "presence-demo-steps.sources.json",
+        "presence-1.report.json",
+    );
+    unsourced.as_object_mut().unwrap().remove("sources");
+    write_dossier(&root, "presence-unsourced", &unsourced);
     // Not a dossier: no dossier.json.
     std::fs::create_dir_all(root.join("notes")).unwrap();
     root
@@ -235,7 +252,16 @@ fn the_list_names_each_dossier_and_its_latest_report() {
         .iter()
         .map(|d| d["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["mismatch", "presence-1", "presence-2"]);
+    assert_eq!(
+        ids,
+        [
+            "mismatch",
+            "presence-1",
+            "presence-2",
+            "presence-sources",
+            "presence-unsourced"
+        ]
+    );
     let two = &v["dossiers"][2];
     assert_eq!(two["title"], "Presence, 2 connections (demo)");
     assert_eq!(two["codebase"], "demo-code");
@@ -321,8 +347,8 @@ fn every_citation_reads_its_lines_at_its_revision() {
         assert_eq!(r.status, 200, "{id}: {}", String::from_utf8_lossy(&r.body));
         let v = r.json();
         assert_eq!(v["citation"], *c, "{id}");
-        assert_eq!(v["check"]["ok"], true, "{id}: {}", v["check"]["detail"]);
-        assert_eq!(v["state"], "found", "{id}");
+        assert_eq!(v["state"], "found", "{id}: {}", v["check"]["detail"]);
+        assert_eq!(v["check"]["state"], "found", "{id}");
         let first = v["first"].as_u64().unwrap();
         let (from, to) = (
             v["highlight"]["from"].as_u64().unwrap(),
@@ -429,6 +455,201 @@ fn the_api_keeps_the_host_guard() {
     assert_eq!(
         get_with_host(&h, "/api/dossiers", &format!("localhost:{port}")).status,
         200
+    );
+    h.shutdown();
+}
+
+/// The demo repositories of the dossiers `dossiers(name)` made.
+fn repos(root: &Path) -> PathBuf {
+    root.parent().unwrap().join("repos")
+}
+
+/// `keel sources check --json` on a fixture sources file, with the demo repositories: its
+/// output, as written and read.
+fn cli_check(sources: &str, repos: &Path) -> (String, Value) {
+    let out = Command::new(env!("CARGO_BIN_EXE_keel"))
+        .args(["sources", "check", &fixture(sources)])
+        .arg(repos.join("demo-code"))
+        .arg("--repo")
+        .arg(format!(
+            "demo-framework={}",
+            repos.join("demo-framework").display()
+        ))
+        .arg("--json")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let v = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{e}: {text}{}", String::from_utf8_lossy(&out.stderr)));
+    (text, v)
+}
+
+/// The dossiers with a sources file, and the file each cites with.
+const CHECKED: [(&str, &str); 3] = [
+    ("presence-1", "presence-demo-steps"),
+    ("presence-2", "presence-demo"),
+    ("presence-sources", "presence-demo-faults"),
+];
+
+fn row<'a>(v: &'a Value, id: &str) -> &'a Value {
+    v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap_or_else(|| panic!("no check of {id}"))
+}
+
+/// A8, from the server: the sources route gives each citation the row `keel sources check
+/// --json` gives it, and the CLI's output is the recorded fixture the interface's tests
+/// read (`KEEL_UPDATE_FIXTURES=1` writes it again).
+#[test]
+fn the_sources_route_checks_each_citation_as_the_cli_does() {
+    let root = dossiers("dossiers-sources");
+    let h = serve(Some(root.clone()), "dossiers-sources");
+    let update = std::env::var_os("KEEL_UPDATE_FIXTURES").is_some();
+    for (d, file) in CHECKED {
+        let r = get(&h, &format!("/api/dossiers/{d}/sources"));
+        assert_eq!(r.status, 200, "{d}");
+        let body = String::from_utf8_lossy(&r.body);
+        assert!(
+            !body.contains("keel-test-"),
+            "{d}: a clone's path in {body}"
+        );
+        let v = r.json();
+        let (written, cli) = cli_check(&format!("{file}.sources.json"), &repos(&root));
+        assert_eq!(v["checks"], cli["checks"], "{d}");
+        let ids: Vec<&Value> = v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["id"])
+            .collect();
+        let report = get(&h, &format!("/api/dossiers/{d}")).json();
+        assert_eq!(v["sources"]["digest"], report["sources"]["digest"], "{d}");
+        assert_eq!(v["sources"]["commit"], "v1");
+        assert_eq!(
+            ids.len() as u64,
+            report["sources"]["citations"].as_u64().unwrap()
+        );
+        let recorded = Path::new(FIXTURES).join(format!("{file}.check.json"));
+        if update {
+            std::fs::write(&recorded, written).unwrap();
+        } else {
+            let want: Value = serde_json::from_slice(&std::fs::read(&recorded).unwrap()).unwrap();
+            assert!(
+                want == cli,
+                "{} differs from what keel writes now: run the tests with KEEL_UPDATE_FIXTURES=1 and review the change",
+                recorded.display()
+            );
+        }
+    }
+    let v = get(&h, "/api/dossiers/presence-sources/sources").json();
+    let moved = row(&v, "step.close.purge/1");
+    assert_eq!(
+        (&moved["state"], &moved["lines"]),
+        (&json!("elsewhere"), &json!([22]))
+    );
+    assert_eq!(row(&v, "step.close.save/1")["state"], "missing");
+    let document = row(&v, "step.client.open/1");
+    assert_eq!(document["state"], "unreadable");
+    assert_eq!(document["detail"], "the citation names no line");
+    let undeclared = row(&v, "step.heartbeat.entry/1");
+    assert_eq!(undeclared["state"], "unreadable");
+    assert_eq!(
+        undeclared["detail"],
+        "no clone of repository 'demo-transport' is given"
+    );
+    let found = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "found")
+        .count();
+    assert_eq!(found + 4, v["checks"].as_array().unwrap().len());
+    // No sources file: nothing to check.
+    assert_eq!(
+        get(&h, "/api/dossiers/presence-unsourced/sources").json(),
+        json!({"sources": null, "codebases": [], "checks": []})
+    );
+    assert_eq!(get(&h, "/api/dossiers/nothing/sources").status, 404);
+    h.shutdown();
+}
+
+/// A9: the excerpt of each citation has the state the sources route gives it, and none
+/// is an error, a citation that cannot be checked included.
+#[test]
+fn each_excerpt_has_the_state_the_sources_route_gives() {
+    let h = serve(Some(dossiers("dossiers-states")), "dossiers-states");
+    for (d, _) in CHECKED {
+        let v = get(&h, &format!("/api/dossiers/{d}/sources")).json();
+        for r in v["checks"].as_array().unwrap() {
+            let id = r["id"].as_str().unwrap();
+            let e = get(&h, &format!("/api/dossiers/{d}/excerpt?citation={id}"));
+            assert_eq!(
+                e.status,
+                200,
+                "{d} {id}: {}",
+                String::from_utf8_lossy(&e.body)
+            );
+            let e = e.json();
+            assert_eq!(e["state"], r["state"], "{d} {id}");
+            assert_eq!(e["check"], *r, "{d} {id}");
+            let shown = !e["lines"].as_array().unwrap().is_empty();
+            assert_eq!(shown, r["state"] != "unreadable", "{d} {id}");
+        }
+    }
+    h.shutdown();
+}
+
+/// D13: for each repository the sources cite, the revisions they cite and the commits of
+/// the clone's HEAD since each, as the clone is: Keel never fetches.
+#[test]
+fn each_cited_revision_counts_the_commits_since_it() {
+    let root = dossiers("dossiers-revisions");
+    let h = serve(Some(root.clone()), "dossiers-revisions");
+    let codebases =
+        |d: &str| get(&h, &format!("/api/dossiers/{d}/sources")).json()["codebases"].clone();
+    assert_eq!(
+        codebases("presence-sources"),
+        json!([
+            {"repository": null, "name": "demo-code", "revisions": [{"revision": "v1", "commits_since": 0}]},
+            {"repository": "demo-transport", "name": "demo-transport", "revisions": [
+                {"revision": "v3", "commits_since": null, "reason": "no clone of repository 'demo-transport' is given"}
+            ]},
+        ])
+    );
+    let repos = repos(&root);
+    git(
+        &repos.join("demo-framework"),
+        &["commit", "-q", "--allow-empty", "-m", "later"],
+    );
+    // The code base's HEAD on a history that does not hold v1.
+    git(
+        &repos.join("demo-code"),
+        &["checkout", "-q", "--orphan", "rewritten"],
+    );
+    git(
+        &repos.join("demo-code"),
+        &["commit", "-q", "-m", "rewritten"],
+    );
+    assert_eq!(
+        codebases("presence-2"),
+        json!([
+            {"repository": null, "name": "demo-code", "revisions": [
+                {"revision": "v1", "commits_since": null, "reason": "revision 'v1' is not an ancestor of the clone's HEAD"}
+            ]},
+            {"repository": "demo-framework", "name": "demo-framework", "revisions": [{"revision": "v2", "commits_since": 1}]},
+        ])
+    );
+    // The citations are still read at the revision they cite.
+    let v = get(&h, "/api/dossiers/presence-2/sources").json();
+    assert!(
+        v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["state"] == "found")
     );
     h.shutdown();
 }
