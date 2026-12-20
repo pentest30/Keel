@@ -20,6 +20,7 @@
   - §8 A1, the 2-connection part: the same 240 verdicts (48 designs × 5 columns) and the same minimal designs per fault set; the same number of states for each check; for each failure, a counterexample of the same length, with the same sequence of step keys or the gap explained by the order of successors.
   - §9 M2: "Symétrie, renumérotation, équité, budget — A1 à 2 connexions".
 - The rest of A1 waits: 3 connections (M3), CONDITIONAL and the frozen predictions (M4).
+- Renumbering and fairness, also in the M2 row, were built in M1 (`Ev::renumber`, `steady` → `Step::fair`). Equal state counts and cycles present on the same side at 2 connections are what verify them here.
 
 ## Precondition
 
@@ -31,10 +32,10 @@ Work on `feature/declarative-sketches-m2`, cut from `feature/declarative-sketche
 - **Native code.** `src/sketch_presence.rs` and its tests are not modified. It is the oracle.
 - **The format.** Unchanged, except one rejection added in Task 2: a file without `max_states`. It goes into §9 of `docs/sketch-format.md` with the M1 additions.
 - **Exactness.** The state count of every check equals the native one. A gap is a defect, never something to explain away.
-- **Counterexamples.** Their prefix length equals the native one. A different sequence of step keys, or a cycle of another length, is allowed if the test lists it and the commit message explains it by the order of successors.
+- **Counterexamples.** Their prefix length equals the native one. A different sequence of step keys, or a cycle of another length, is allowed only if it is in the test's fixed list of allowed differences, and the commit message explains it. The likely cause is the representative: the least state in byte order is not the native representative, the least in the order of native's `State` struct, so breadth-first order can reach another state of the same depth first.
 - **Cache-aside is never explored in M2.** Its predictions are frozen at M5, before any calculation.
 - **No private material in the repository.** Nothing from the private presence study folder: no file, no verdict table, no state count taken from it. The local comparison of Task 4 is reported in chat only.
-- **CI time.** The CI's test job has a 30-minute timeout and runs the whole suite. The 2-connection tests that run in CI take at most 5 minutes of wall time on the development machine. Anything slower is `#[ignore]`, run locally before the commit, and named in the commit message.
+- **CI time.** The CI's test job has a 30-minute timeout. Its last green run on #30 took 10 minutes, compilation included, on a runner with 4 cores. The 2-connection tests that run in CI take at most 10 minutes of CPU time on the development machine, measured with `--test-threads 1`, which keeps the job under about 20 minutes. A wall time measured on the 12 cores of the development machine says nothing about the runner. Anything over that budget is `#[ignore]`, run locally before the commit, and named in the commit message.
 - **Errors.** Command-line values are validated as in M1: an input error, never a panic.
 - **Before each commit:** `cargo fmt --all --check` and `cargo clippy --release --all-targets -- -D warnings`.
 - **Commit messages** end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -201,7 +202,7 @@ The test compares each check of the 48 designs × 5 columns with `native::check`
 - the prefix length must be equal;
 - a cycle must be present on both sides or on neither.
 
-A different sequence of step keys, or a cycle of another length, is collected and printed with `eprintln!` without failing. The commit message explains each kind of difference by the order of successors.
+A different sequence of step keys, or a cycle of another length, must be in `ALLOWED_2`: a constant list of `"{code} {scenario} {hypothesis value}: keys"` or `"…: cycle length"` entries. The test fails on a difference that is not in the list, and on an entry of the list that no longer differs. The list is filled from the first run, after reading each difference. The commit message explains each kind.
 
 - [ ] **Step 1: Write the tests.**
   - Factor M1's loop into `fn compare(connections: usize, hyps: &[(&str, bool, bool)], designs: impl Fn(usize) -> bool) -> (usize, Vec<String>, Vec<String>)`. It returns the checks run, the failures and the allowed differences. `presence_file_equals_native_at_one_connection` keeps its assertions through it, `checks == 720` included.
@@ -211,7 +212,9 @@ A different sequence of step keys, or a cycle of another length, is collected an
 
 - [ ] **Step 2: Run them.**
   Run: `cargo test --release --test sketch_differential -- --include-ignored --nocapture`
-  Expected: PASS, with the list of allowed differences printed. Note the wall time of the four CI parts together, from `cargo test`'s report. If it is over 5 minutes, mark the slowest parts `#[ignore]` and record a ruling. If a state count differs, return to Task 1: exactness is not negotiable.
+  Expected on the first run: no failure other than the differences not yet in `ALLOWED_2`, all printed. Read each one, fill `ALLOWED_2`, and run again. Expected then: PASS.
+  If a state count differs, return to Task 1: exactness is not negotiable.
+  Then measure the CI parts' CPU time: `cargo test --release --test sketch_differential -- part_ --test-threads 1`. Expected: at most 10 minutes. If it is over, mark parts `#[ignore]` until it fits, and record a ruling.
 
 - [ ] **Step 3: Local check, outside the repository (report in chat only).**
   Run `keel sketch docs/sketches/presence.sketch.json --connections 2 --assume heartbeat_write_before_close` and compare with the reference matrix kept outside the repository, from its first table line to the end of its minimal designs block, and the counterexamples' prefix lengths. Expected: identical. Nothing from that file, and nothing from the comparison, is written into the repository.
