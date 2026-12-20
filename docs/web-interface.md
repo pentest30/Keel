@@ -73,7 +73,8 @@ hypotheses) may be left out: the annotation then holds under every set.
 | `GET /api/dossiers` | the dossiers: id, title, code base, revision, latest report |
 | `GET /api/dossiers/:id` | the dossier, its sources' digest and revision, and its reports |
 | `GET /api/dossiers/:id/reports/:report` | a report, as Keel wrote it |
-| `GET /api/dossiers/:id/excerpt?citation=<fact>/<n>&report=<report>` | the `n`-th citation of a fact of the sources file (`step.close.read/0`), its lines and three lines around them, read with `git show` at the citation's revision, and where its quote is: at its lines (`found`), elsewhere in the file (`elsewhere`) or nowhere (`missing`) |
+| `GET /api/dossiers/:id/excerpt?citation=<fact>/<n>&report=<report>` | the `n`-th citation of a fact of the sources file (`step.close.read/0`), its lines and three lines around them, read with `git show` at the citation's revision, and its check (`check`, as in the sources route): at its lines (`found`), elsewhere in the file (`elsewhere`), nowhere (`missing`), or not checked (`unreadable`, with the reason and no lines when they cannot be read) |
+| `GET /api/dossiers/:id/sources` | the sources file checked as `keel sources check --json` checks it: its `about`, `commit` and digest; for each repository it cites, the revisions cited and the commits of the clone's `HEAD` since each (`commits_since`, or a `reason`: Keel never fetches); and one row per citation (`checks`). No clone's path. Without a sources file: `{"sources": null, "codebases": [], "checks": []}` |
 | `GET /api/dossiers/:id/annotations` | the annotations |
 
 An excerpt is asked for by a citation's id, never by a path: only what the sources file cites
