@@ -87,11 +87,12 @@ bundle and reports `identical` or `differs`.
 | `POST /runs/import` | Re-run a bundle and compare its results |
 | `GET /meta` | Engine version, scenario and workload templates, metrics, catalog |
 
-Errors come back as `{"errors": [...]}` with status 400, 404, 409, 415 or 422, and 429
+Errors come back as `{"errors": [...]}` with status 400, 403, 404, 409, 415 or 422, and 429
 when the queue is full. The server binds to 127.0.0.1 by default. It answers only
-requests whose `Host` is its own address, which guards against DNS rebinding. It accepts
-only `application/json` POST bodies, which blocks cross-site form posts. The UI is
-served with a strict Content-Security-Policy. There is no authentication: this is a
+requests whose `Host` is its own address, which guards against DNS rebinding. It refuses
+(403) a POST whose `Origin` is another site's, and accepts only `application/json` POST
+bodies; a script sends no `Origin` and is not affected. The UI is served with a strict
+Content-Security-Policy. There is no authentication: this is a
 local, single-user tool.
 
 **Persistence.** Each run is stored in `<data>/runs/<id>.json`, written atomically

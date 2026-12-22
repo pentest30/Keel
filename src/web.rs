@@ -1,5 +1,5 @@
 //! The web interface `keel serve` serves: the one `build.rs` embedded from `web/dist` (at
-//! `/`, its files under `/assets/`, a deep link `/d/…` rendering its `index.html`), and the
+//! `/`, its files under `/assets/`, a deep link `/d/…` or `/r/…` rendering its `index.html`), and the
 //! previous one, `ui/`, under `/classic/`. Without `web/dist` at build time, `/` is a page
 //! that says how to build the interface.
 

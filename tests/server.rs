@@ -52,12 +52,30 @@ fn http(
     host: Option<&str>,
     ctype: &str,
 ) -> Resp {
-    let mut s = TcpStream::connect(h.addr).unwrap();
     let host = host.map(String::from).unwrap_or_else(|| h.addr.to_string());
-    let body = body.unwrap_or("");
+    send(
+        h,
+        method,
+        path,
+        body.unwrap_or(""),
+        &format!("Host: {host}\r\nContent-Type: {ctype}\r\n"),
+    )
+}
+
+/// A POST as a page of `origin` sends it.
+fn post_from(h: &Handle, path: &str, body: &str, ctype: &str, origin: &str) -> Resp {
+    let headers = format!(
+        "Host: {}\r\nContent-Type: {ctype}\r\nOrigin: {origin}\r\n",
+        h.addr
+    );
+    send(h, "POST", path, body, &headers)
+}
+
+fn send(h: &Handle, method: &str, path: &str, body: &str, headers: &str) -> Resp {
+    let mut s = TcpStream::connect(h.addr).unwrap();
     write!(
         s,
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\n{headers}Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -161,7 +179,7 @@ fn page(r: &Resp) -> String {
 }
 
 /// The routes of the web interface (D6): the interface at `/`, its files under `/assets/`,
-/// a deep link `/d/…` rendering its page, the previous interface under `/classic/` with
+/// a deep link `/d/…` or `/r/…` rendering its page, the previous interface under `/classic/` with
 /// its API calls unchanged. A binary built without `web/dist` shows at `/` how to build it.
 #[test]
 fn web_interface_routes() {
@@ -171,8 +189,13 @@ fn web_interface_routes() {
     let index = get(&h, "/");
     assert_eq!(index.status, 200);
     assert!(index.headers.contains("text/html"));
-    let deep = get(&h, "/d/presence-2/cex/a%2Bb/conv%2Fnone");
-    assert_eq!(page(&deep), page(&index));
+    for deep in [
+        "/d/presence-2/cex/a%2Bb/conv%2Fnone",
+        "/r/new",
+        "/r/run-00001/candidates/db%3AS%3EC.ce%7Cres%2B%7Cdedup",
+    ] {
+        assert_eq!(page(&get(&h, deep)), page(&index), "{deep}");
+    }
     if keel::web::embedded() {
         assert!(index.text().contains(r#"<div id="root">"#));
         // Each page gets its own nonce, the one its CSP allows for the interface's styles.
@@ -523,6 +546,52 @@ fn api_rejects_bad_requests() {
     let meta = get(&h, "/meta").json();
     assert_eq!(meta["engine_version"], keel::ENGINE_VERSION);
     assert!(meta["scenarios"]["db-first"].is_object());
+    h.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A POST that a page of another site sends is refused on every route, those that read no
+/// body among them; the interface's own POSTs and those of a script (no Origin) pass.
+#[test]
+fn posts_from_another_origin_are_refused() {
+    let dir = temp_dir("origin");
+    let h = serve(&dir);
+    let port = h.addr.port();
+    let own = format!("http://{}", h.addr);
+    let id = post(&h, "/runs", &json!({"problem": event_first_problem()})).json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let json_type = "application/json";
+    let form = "application/x-www-form-urlencoded";
+    let cancel = format!("/runs/{id}/cancel");
+    let decisions = format!("/runs/{id}/decisions");
+    for origin in [
+        "http://evil.example".to_string(),
+        "null".to_string(),
+        format!("https://127.0.0.1:{port}"),
+        format!("http://127.0.0.1:{}", port.wrapping_add(1)),
+        format!("http://127.0.0.1:{port}.evil.example"),
+    ] {
+        for (path, ctype) in [
+            (cancel.as_str(), form),
+            ("/problems", json_type),
+            ("/runs", json_type),
+            ("/runs/import", json_type),
+            (decisions.as_str(), json_type),
+        ] {
+            let r = post_from(&h, path, "", ctype, &origin);
+            assert_eq!(r.status, 403, "{path} from {origin}: {}", r.text());
+        }
+    }
+    let run = wait(&h, &id);
+    assert_eq!(run["status"], "completed", "no refused POST cancelled it");
+
+    // The run is over: 409 says that the request reached its route.
+    assert_eq!(post_from(&h, &cancel, "", form, &own).status, 409);
+    let localhost = format!("http://localhost:{port}");
+    assert_eq!(post_from(&h, &cancel, "", form, &localhost).status, 409);
+    assert_eq!(http(&h, "POST", &cancel, None, None, form).status, 409);
     h.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
