@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the reader on the two test programs and compares with the inventories in the repository.
 # Each program is copied to a repository of its own, tagged v1: the inventory names that revision.
-# With --update, writes the inventories instead.
+# Then changes the accounts program: moved lines keep the ids, a removed call loses its own only.
+# With --update, writes the inventories first.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fixtures=tests/fixtures/effects
@@ -9,11 +10,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dotnet build tools/csharp-effects --configuration Release --verbosity quiet --nologo
 
-read_program() { # name, project, entries...
-  local name=$1 project=$2 repo="$work/$1" entries=()
-  shift 2
+copy() { # program, directory
+  cp -r "$fixtures/$1" "$work/$2"
+}
+
+read_flow() { # directory, program, project, entries...
+  local repo="$work/$1" out="$work/$1.effects.json" program=$2 project=$3 entries=()
+  shift 3
   for e in "$@"; do entries+=(--entry "$e"); done
-  cp -r "$fixtures/$name" "$repo"
   local git=(git -C "$repo" -c core.autocrlf=false -c user.name=Keel -c user.email=tests@example.invalid
     -c commit.gpgsign=false -c tag.gpgsign=false)
   "${git[@]}" init -q
@@ -21,16 +25,44 @@ read_program() { # name, project, entries...
   "${git[@]}" commit -q -m demo
   "${git[@]}" tag v1
   dotnet tools/csharp-effects/bin/Release/net10.0/csharp-effects.dll "$repo/$project" \
-    "${entries[@]}" --commit v1 --program "$name" --out "$work/$name.effects.json"
+    "${entries[@]}" --commit v1 --program "$program" --out "$out"
 }
 
-read_program accounts src/Accounts.App/Accounts.App.csproj Accounts.AccountHandler.CreateAsync
-read_program constructs Constructs.csproj Constructs.Flow.Run Constructs.Flow.Catches
+ids() {
+  grep '"id":' "$1"
+}
+
+app=src/Accounts.App/Accounts.App.csproj
+handler=src/Accounts.Core/AccountHandler.cs
+entry=Accounts.AccountHandler.CreateAsync
+copy accounts accounts
+copy constructs constructs
+copy accounts moved
+find "$work/moved" -name '*.cs' -exec sed -i '1i // One line more.\n' {} +
+copy accounts shorter
+sed -i '/remote.AuditAsync/d' "$work/shorter/$handler"
+
+# Independent of one another: at the same time.
+pids=()
+read_flow accounts accounts "$app" "$entry" & pids+=($!)
+read_flow constructs constructs Constructs.csproj \
+  Constructs.Flow.Run Constructs.Flow.Catches Constructs.Flow.Shares & pids+=($!)
+read_flow moved accounts "$app" "$entry" & pids+=($!)
+read_flow shorter accounts "$app" "$entry" & pids+=($!)
+for p in "${pids[@]}"; do wait "$p"; done
+
 for name in accounts constructs; do
   if [ "${1:-}" = --update ]; then
     cp "$work/$name.effects.json" "$fixtures/$name.effects.json"
-  else
-    diff -u "$fixtures/$name.effects.json" "$work/$name.effects.json"
-    echo "$name: the inventory is the one in the repository"
   fi
+  diff -u "$fixtures/$name.effects.json" "$work/$name.effects.json"
+  echo "$name: the inventory is the one in the repository"
 done
+if cmp -s "$work/accounts.effects.json" "$work/moved.effects.json"; then
+  echo "moved: the lines did not move" >&2
+  exit 1
+fi
+diff <(ids "$work/accounts.effects.json") <(ids "$work/moved.effects.json")
+echo "moved lines: the same ids"
+diff <(ids "$work/accounts.effects.json" | grep -v AuditAsync) <(ids "$work/shorter.effects.json")
+echo "a call removed: its ids gone, the others the same"

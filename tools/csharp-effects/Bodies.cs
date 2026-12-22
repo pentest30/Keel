@@ -155,6 +155,9 @@ public sealed class Bodies(Code code)
                     case IUsingDeclarationOperation u:
                         Disposed(u.DeclarationGroup, u.IsAsynchronous);
                         break;
+                    case ILockOperation l:
+                        Locked(l);
+                        break;
                     case ICatchClauseOperation { Syntax: CatchClauseSyntax clause } c:
                         Caught(c, clause, model);
                         break;
@@ -319,6 +322,16 @@ public sealed class Bodies(Code code)
                     Implicit(type, name, syntax);
                 }
             }
+        }
+
+        // A lock on an object enters its monitor; System.Threading.Lock has its own scope.
+        private void Locked(ILockOperation l)
+        {
+            var own = Names.FullType(l.LockedValue.Type) == "System.Threading.Lock";
+            Add(
+                own ? "Lock.EnterScope" : "Monitor.Enter", "call",
+                own ? "System.Threading.Lock.EnterScope" : "System.Threading.Monitor.Enter",
+                null, null, null, l.LockedValue.Syntax);
         }
 
         private static IMethodSymbol? Declared(ITypeSymbol type, string name)

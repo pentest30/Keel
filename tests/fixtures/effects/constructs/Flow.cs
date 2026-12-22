@@ -74,6 +74,14 @@ public sealed class Flow(IQueryable<string> rows, IStep<int> step, INobody nobod
             }
         }
     }
+
+    public void Shares()
+    {
+        lock (_log)
+        {
+            Remove("shared.txt");
+        }
+    }
 }
 
 public interface INobody

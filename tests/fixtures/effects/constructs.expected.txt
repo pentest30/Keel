@@ -1,5 +1,6 @@
 # What the reader must list for tests/fixtures/effects/constructs, written before it was run on it.
 # Only the order of two `not reached` lines was corrected since: they come by line of the source.
+# The lines of Flow.Shares were added later, with the reading of `lock`, before the reader ran on them.
 # form | id | callee | flags. `loop`: on a path that a loop repeats. `unresolved`: see the inventory.
 entry | Flow.Run | Constructs.Flow.Run |
 call | Flow.Run > IQueryable.GetEnumerator#1 | System.Linq.IQueryable.GetEnumerator |
@@ -30,6 +31,9 @@ catch | Flow.Catches > catch TimeoutException#1 | System.TimeoutException |
 call | Flow.Catches > Queryable.Any#1 | System.Linq.Queryable.Any |
 catch | Flow.Catches > catch Exception#1 | System.Exception |
 call | Flow.Catches > Queryable.Any#2 | System.Linq.Queryable.Any |
+entry | Flow.Shares | Constructs.Flow.Shares |
+call | Flow.Shares > Monitor.Enter#1 | System.Threading.Monitor.Enter |
+call | Flow.Shares > Flow.Remove#1 > File.Delete#1 | System.IO.File.Delete |
 not reached | Flow.static | System.Threading.Timer.new |
 not reached | Flow.new | System.IO.File.OpenRead |
 not reached | TextStep.Do | System.IO.File.Delete |

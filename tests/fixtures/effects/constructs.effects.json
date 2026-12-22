@@ -4,12 +4,13 @@
   "commit": "v1",
   "entries": [
     "Constructs.Flow.Run",
-    "Constructs.Flow.Catches"
+    "Constructs.Flow.Catches",
+    "Constructs.Flow.Shares"
   ],
   "read": {
     "projects": 1,
     "files": 1,
-    "methods_reached": 11,
+    "methods_reached": 12,
     "property_reads": 0,
     "operators": 0,
     "compile_errors": 1
@@ -77,7 +78,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 91,
+      "line": 99,
       "quote": "File.Delete(\"number.txt\")"
     },
     {
@@ -94,7 +95,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 101,
+      "line": 109,
       "quote": "File.Delete(\"base.txt\")"
     },
     {
@@ -102,7 +103,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 101,
+      "line": 109,
       "quote": "File.Delete(\"base.txt\")"
     },
     {
@@ -110,7 +111,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 109,
+      "line": 117,
       "quote": "File.Delete(\"derived.txt\")"
     },
     {
@@ -202,7 +203,7 @@
       "form": "call",
       "callee": "System.IO.Stream.Dispose",
       "source": "Flow.cs",
-      "line": 117,
+      "line": 125,
       "quote": "_file.Dispose()"
     },
     {
@@ -210,7 +211,7 @@
       "form": "call",
       "callee": "System.IO.File.OpenRead",
       "source": "Flow.cs",
-      "line": 115,
+      "line": 123,
       "quote": "File.OpenRead(\"held.txt\")"
     },
     {
@@ -252,6 +253,30 @@
       "source": "Flow.cs",
       "line": 71,
       "quote": "rows.Any()"
+    },
+    {
+      "id": "Flow.Shares",
+      "form": "entry",
+      "callee": "Constructs.Flow.Shares",
+      "source": "Flow.cs",
+      "line": 78,
+      "quote": "public void Shares()"
+    },
+    {
+      "id": "Flow.Shares > Monitor.Enter#1",
+      "form": "call",
+      "callee": "System.Threading.Monitor.Enter",
+      "source": "Flow.cs",
+      "line": 80,
+      "quote": "_log"
+    },
+    {
+      "id": "Flow.Shares > Flow.Remove#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 50,
+      "quote": "File.Delete(path)"
     }
   ],
   "not_reached": [
@@ -274,7 +299,7 @@
     {
       "member": "TextStep.Do",
       "source": "Flow.cs",
-      "line": 96,
+      "line": 104,
       "callees": [
         "System.IO.File.Delete"
       ]

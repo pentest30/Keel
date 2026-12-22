@@ -190,6 +190,13 @@ pub struct Model {
     pub map_sha256: String,
 }
 
+impl Model {
+    /// The event a step gives; `None` for an invisible one.
+    pub fn event_of(&self, step: &str) -> Option<&str> {
+        self.views.get(step).map(|v| v.event.as_str())
+    }
+}
+
 /// Compiles a sketch with its map. The errors of the map have a path that starts with
 /// `map`.
 pub fn model(sketch: &str, map: &str) -> Result<Model, Vec<CheckError>> {
