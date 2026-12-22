@@ -267,6 +267,7 @@ function ValuesTable({
   readonly times: readonly number[];
   readonly format: (value: number) => string;
 }): ReactElement {
+  const columns = series.map((s) => ({ key: s.key, values: new Map(s.points) }));
   return (
     <div className="max-h-80 overflow-auto" tabIndex={0} role="region" aria-label={title}>
       <Table aria-label={title}>
@@ -286,11 +287,11 @@ function ValuesTable({
               <TableHead scope="row" className="text-right font-normal">
                 {formatNumber(t)}
               </TableHead>
-              {series.map((s) => {
-                const at = sampleAt(s, t);
+              {columns.map(({ key, values }) => {
+                const value = values.get(t);
                 return (
-                  <TableCell key={s.key} className="text-right">
-                    {at ? format(at[1]) : "–"}
+                  <TableCell key={key} className="text-right">
+                    {value === undefined ? "–" : format(value)}
                   </TableCell>
                 );
               })}

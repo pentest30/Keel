@@ -1,6 +1,6 @@
 // What the form sends (A14): the pure part, on the templates and presets Keel gives.
 import { withAt } from "@/test/form";
-import { recordedMeta } from "@/test/runs";
+import { recordedMeta, recordedRun, RUN_CASES } from "@/test/runs";
 import type { RunRequest } from "./types";
 import {
   asProblem,
@@ -105,10 +105,19 @@ describe("the objectives", () => {
 });
 
 describe("the JSON of a problem or a workload", () => {
-  it("is taken as it is when the form can show it", () => {
-    expect(asProblem(start.problem)).toEqual({ value: start.problem });
-    expect(asWorkload(start.workload)).toEqual({ value: start.workload });
-  });
+  it.each([
+    ...Object.entries(meta.scenarios),
+    ...RUN_CASES.map((name) => [`the run ${name}`, recordedRun(name).request.problem] as const),
+  ])("is taken as Keel writes it: %s", (_name, problem) =>
+    expect(asProblem(problem)).toEqual({ value: problem }),
+  );
+
+  it.each([
+    ...Object.entries(meta.workload_presets),
+    ...RUN_CASES.map((name) => [`the run ${name}`, recordedRun(name).request.workload] as const),
+  ])("of a workload is taken as Keel writes it: %s", (_name, workload) =>
+    expect(workload && asWorkload(workload)).toEqual(workload && { value: workload }),
+  );
 
   it("is refused with what it lacks", () => {
     const { failures, domain, ...rest } = start.problem;

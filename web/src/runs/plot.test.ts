@@ -76,6 +76,13 @@ describe("the scales", () => {
     expect(time(PLOT.width)).toBe(LAST);
   });
 
+  it("hold for a simulation of any length", () => {
+    const SAMPLES = 300_000;
+    const points = Array.from({ length: SAMPLES }, (_, i): Point => [i, i]);
+    const long = { key: "long", name: "long", points };
+    expect(scalesOf([long], [long]).x(SAMPLES - 1)).toBe(PLOT.width - PLOT.right);
+  });
+
   it("hold when there is nothing to draw", () => {
     const scales = scalesOf([], []);
     expect([scales.x(0), scales.y(0)].every(Number.isFinite)).toBe(true);

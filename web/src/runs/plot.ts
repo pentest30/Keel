@@ -66,7 +66,7 @@ export function scalesOf(
   unitAt: (max: number) => number = () => 1,
 ): Scales {
   const max = (series: readonly Series[], axis: 0 | 1): number =>
-    Math.max(1, ...series.flatMap((s) => s.points.map((p) => p[axis])));
+    series.reduce((most, s) => s.points.reduce((m, p) => Math.max(m, p[axis]), most), 1);
   const xMax = max(all, 0);
   const highest = max(visible, 1);
   const unit = unitAt(highest);
