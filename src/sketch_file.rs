@@ -266,6 +266,19 @@ pub fn compile(json: &str) -> Result<Sketch, Vec<CheckError>> {
     let mut c = Ctx::default();
     let sk = c.sketch(&v);
     if c.errs.is_empty() {
+        for (run, d) in crate::sketch_interp::runs_without_a_step(&sk) {
+            let design = if d == sk.as_built() {
+                "the design as built".to_string()
+            } else {
+                format!("design {}", sk.code(&d))
+            };
+            c.error(
+                item("runs", run),
+                format!("the run ends as it starts, with no step taken, in {design}"),
+            );
+        }
+    }
+    if c.errs.is_empty() {
         Ok(sk)
     } else {
         Err(c.errs)

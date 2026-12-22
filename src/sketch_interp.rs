@@ -183,9 +183,6 @@ struct Ev<'a> {
     stepping: Cell<Option<(usize, usize)>>,
 }
 
-/// How deep runs may start each other inside one transition.
-const MAX_DEPTH: usize = 32;
-
 impl<'a> Ev<'a> {
     fn new(sk: &'a Sketch, d: &'a Design, cfg: &'a RunConfig) -> Ev<'a> {
         let p = &sk.program;
@@ -225,7 +222,7 @@ impl<'a> Ev<'a> {
             for x in 0..n {
                 for (k, r) in self.p.runs.iter().enumerate() {
                     if r.per == Some(i) && matches!(r.phase, Some((_, 0))) {
-                        self.start_run(k, x, &mut t, 0)
+                        self.start_run(k, x, &mut t)
                             .map_err(|e| format!("the initial state: {e}"))?;
                     }
                 }
@@ -397,8 +394,8 @@ impl<'a> Ev<'a> {
 
     // ------------------------------------------------------------ runs
 
-    /// The first position of a run instance, on its initial locals; `None` when it ends at
-    /// once.
+    /// The first position of a run instance, on its initial locals; `None` when no step of
+    /// it is taken.
     fn first(&self, run: usize, x: usize, s: &[u8]) -> R<Option<u8>> {
         let r = &self.p.runs[run];
         let mut t = s.to_vec();
@@ -446,30 +443,30 @@ impl<'a> Ev<'a> {
         }
     }
 
-    fn start_run(&self, run: usize, x: usize, t: &mut [u8], depth: usize) -> R<()> {
+    /// Starts a run at its first step. A run without one is an error: its `end` would apply
+    /// in the middle of the statement that starts it, one index before the other in
+    /// `p[{set}] = v`, and the positions of the index would no longer be interchangeable.
+    fn start_run(&self, run: usize, x: usize, t: &mut [u8]) -> R<()> {
         self.stop_run(run, x, t);
-        match self.first(run, x, t)? {
-            Some(pos) => t[self.p.runs[run].slot(x)] = pos,
-            None => self.end_run(run, x, t, depth + 1)?,
-        }
+        let r = &self.p.runs[run];
+        t[r.slot(x)] = self.first(run, x, t)?.ok_or_else(|| {
+            format!(
+                "run '{}' ends as it starts, with no step taken: start it only in the designs and at the sizes where it has one",
+                r.name
+            )
+        })?;
         Ok(())
     }
 
     /// The run is done: its `end` applies, with its locals visible, then its locals reset.
-    fn end_run(&self, run: usize, x: usize, t: &mut [u8], depth: usize) -> R<()> {
-        if depth > MAX_DEPTH {
-            return Err(format!(
-                "run '{}' starts runs that end at once, without end",
-                self.p.runs[run].name
-            ));
-        }
+    fn end_run(&self, run: usize, x: usize, t: &mut [u8]) -> R<()> {
         let r = &self.p.runs[run];
         let slot = r.slot(x);
         t[slot] = 0;
         let mut cx = Cx::of_run(run, x, r.per.is_some(), r.end_lets);
         cx.ending = true;
         for st in &r.end {
-            self.exec(st, t, &mut cx, depth)?;
+            self.exec(st, t, &mut cx)?;
         }
         // Unless `end` started the run again, its locals reset.
         if t[slot] == 0 {
@@ -488,7 +485,6 @@ impl<'a> Ev<'a> {
         x: usize,
         v: u8,
         t: &mut [u8],
-        depth: usize,
         ending: Option<(usize, usize)>,
     ) -> R<()> {
         let slot = self.p.phase_base[phase] + x;
@@ -508,7 +504,7 @@ impl<'a> Ev<'a> {
         }
         for (k, r) in self.p.runs.iter().enumerate() {
             if r.phase == Some((phase, v)) {
-                self.start_run(k, x, t, depth)?;
+                self.start_run(k, x, t)?;
             }
         }
         Ok(())
@@ -526,17 +522,17 @@ impl<'a> Ev<'a> {
         }
     }
 
-    fn exec(&self, st: &CStmt, t: &mut [u8], cx: &mut Cx, depth: usize) -> R<()> {
+    fn exec(&self, st: &CStmt, t: &mut [u8], cx: &mut Cx) -> R<()> {
         match st {
             CStmt::Let(k, e) => cx.lets[*k] = self.eval(e, t, cx)?,
             CStmt::If(c, s) => {
                 if self.eval(c, t, cx)? != 0 {
-                    self.exec(s, t, cx, depth)?;
+                    self.exec(s, t, cx)?;
                 }
             }
             CStmt::Start(ra) => {
                 let (x, _) = self.run_slot(ra, t, cx)?;
-                self.start_run(ra.run, x, t, depth)?;
+                self.start_run(ra.run, x, t)?;
             }
             CStmt::Stop(ra) => {
                 let (x, _) = self.run_slot(ra, t, cx)?;
@@ -571,7 +567,7 @@ impl<'a> Ev<'a> {
                         let i = self.sk.phases[*phase].over;
                         let ending = if cx.ending { cx.run } else { None };
                         for x in self.each(i, *by_set, ix) {
-                            self.set_phase(*phase, x, v, t, depth, ending)?;
+                            self.set_phase(*phase, x, v, t, ending)?;
                         }
                     }
                 }
@@ -583,7 +579,7 @@ impl<'a> Ev<'a> {
     /// A body's `do`, then the first case that holds and its `do`; returns the label.
     fn body(&self, b: &Body, t: &mut [u8], cx: &mut Cx) -> R<String> {
         for st in &b.act {
-            self.exec(st, t, cx, 0)?;
+            self.exec(st, t, cx)?;
         }
         for case in &b.cases {
             let holds = match &case.when {
@@ -592,7 +588,7 @@ impl<'a> Ev<'a> {
             };
             if holds {
                 for st in &case.act {
-                    self.exec(st, t, cx, 0)?;
+                    self.exec(st, t, cx)?;
                 }
                 return self.render(&case.label, t, cx);
             }
@@ -777,7 +773,7 @@ impl<'a> Ev<'a> {
         if self.stepping.take().is_some() {
             match self.next_pos(run, x, usize::from(pos), &t).map_err(at)? {
                 Some(next) => t[slot] = next,
-                None => self.end_run(run, x, &mut t, 0).map_err(at)?,
+                None => self.end_run(run, x, &mut t).map_err(at)?,
             }
         }
         self.renumber(&mut t);
@@ -942,7 +938,7 @@ impl<'a> Ev<'a> {
                         continue;
                     }
                     let mut t = s.to_vec();
-                    self.start_run(*run, 0, &mut t, 0).map_err(at)?;
+                    self.start_run(*run, 0, &mut t).map_err(at)?;
                     if let Some(step) = self.run_step(*run, 0, &t)? {
                         out.push(step);
                     }
@@ -996,8 +992,8 @@ fn permutation_count(sk: &Sketch, params: &[usize]) -> usize {
     sk.indexes
         .iter()
         .filter(|i| i.symmetric)
-        .map(|i| (1..=params[i.param]).product::<usize>())
-        .product()
+        .flat_map(|i| 1..=params[i.param])
+        .fold(1, usize::saturating_mul)
 }
 
 /// The permutations of `0..n`, the identity first.
@@ -1189,6 +1185,31 @@ impl System for Instance<'_> {
             Err(e) => *self.error.borrow_mut() = Some(e),
         }
     }
+}
+
+/// The runs that take no step once started, each with the first design where it happens, at
+/// the default parameters.
+pub(crate) fn runs_without_a_step(sk: &Sketch) -> Vec<(usize, Design)> {
+    let cfg = RunConfig {
+        params: sk.params.iter().map(|p| p.default).collect(),
+        faults: Vec::new(),
+        actors: Vec::new(),
+        hypotheses: vec![false; sk.program.hypotheses.len()],
+        max_states: sk.max_states,
+    };
+    let empty = vec![0; sk.program.slots];
+    let no_step = |run: usize, d: &Design| {
+        let ev = Ev::new(sk, d, &cfg);
+        // On its initial locals no index differs from another. An error is met again, and
+        // reported, when the run starts.
+        matches!(ev.first(run, 0, &empty), Ok(None))
+    };
+    (0..sk.program.runs.len())
+        .filter_map(|run| {
+            let mut designs = sk.designs.iter();
+            designs.find(|d| no_step(run, d)).map(|d| (run, d.clone()))
+        })
+        .collect()
 }
 
 /// The description of a state, as `describe` renders it.
@@ -1394,6 +1415,12 @@ fn size_text(sk: &Sketch, params: &BTreeMap<String, usize>) -> String {
     size
 }
 
+/// How the text names a design. Its code is empty when no choice is a hole and no flag is
+/// on, which is the design as built.
+fn design_name(code: &str) -> &str {
+    if code.is_empty() { "(as built)" } else { code }
+}
+
 fn verdict_name(v: Verdict) -> &'static str {
     match v {
         Verdict::Holds => "holds",
@@ -1452,7 +1479,9 @@ pub fn render_check(sk: &Sketch, c: &FileCheck) -> String {
     let verdict = verdict_name(c.verdict);
     let mut out = format!(
         "{} {} with faults {faults}{phrases}{hyps} ({size}, {} states): {verdict}\n",
-        c.design, c.prop, c.states
+        design_name(&c.design),
+        c.prop,
+        c.states
     );
     let converge = converges(sk, &c.prop);
     let stays = &sk.report.stays_wrong;
@@ -1494,8 +1523,8 @@ pub struct FileMatrix {
     pub hypotheses: BTreeMap<String, bool>,
     /// For each scenario in file order, each design in order.
     pub checks: Vec<FileCheck>,
-    /// Per `converge` scenario, its faults and the designs that hold with no smaller
-    /// design holding.
+    /// Per `converge` scenario, in file order: its faults and the designs that hold with no
+    /// smaller design holding.
     pub minimal: Vec<(Vec<String>, Vec<String>)>,
 }
 
@@ -1585,7 +1614,10 @@ pub fn render_matrix(sk: &Sketch, m: &FileMatrix) -> String {
     );
     for (k, code) in codes.iter().enumerate() {
         let of_design = m.checks.iter().skip(k).step_by(codes.len());
-        row(code, of_design.map(|c| verdict_name(c.verdict)).collect());
+        row(
+            design_name(code),
+            of_design.map(|c| verdict_name(c.verdict)).collect(),
+        );
     }
 
     out.push_str("\nMinimal designs that converge, per fault set:\n");
@@ -1596,8 +1628,18 @@ pub fn render_matrix(sk: &Sketch, m: &FileMatrix) -> String {
             names.join(sep)
         }
     };
-    for (faults, least) in &m.minimal {
-        let _ = writeln!(out, "  {}: {}", or_none(faults, "+"), or_none(least, ", "));
+    let of_minimal = sk.scenarios.iter().filter(|s| converges(sk, &s.property));
+    for ((faults, least), sc) in m.minimal.iter().zip(of_minimal) {
+        // The faults alone name a line, unless another scenario has the same ones.
+        let same = m.minimal.iter().filter(|(f, _)| f == faults).count();
+        let of = if same > 1 {
+            format!(" ({})", sc.name)
+        } else {
+            String::new()
+        };
+        let least: Vec<String> = least.iter().map(|c| design_name(c).to_string()).collect();
+        let faults = or_none(faults, "+");
+        let _ = writeln!(out, "  {faults}{of}: {}", or_none(&least, ", "));
     }
 
     out.push_str(

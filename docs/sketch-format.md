@@ -200,6 +200,10 @@ following step whose `if` holds.
 
 - **End marker.** An `{end_if: P}` element ends the run there when `P` holds.
 - **Last step.** When no step is left, the run ends.
+- **First step.** A run always has one on its initial locals, in every design. When a design
+  does without the run, the guard that starts it says so. Otherwise its `end` would apply in
+  the middle of the statement that starts it; with `p[{set}] = v`, one index would act before
+  the other, and the positions of a symmetric index would not be interchangeable.
 - **Scope of `if` and `end_if`.** Both read only holes, locals and `self`. A condition on
   shared state would be a hidden restriction on the order (section 6 of the spec).
   `keel sketch check` rejects it. The only ways to make a run wait are hypotheses
@@ -321,7 +325,9 @@ For presence, this order gives the order of `successors`:
   with the parameters, hypotheses and budget of the command line. `--faults` and the optional
   actors' flags are refused, since the scenarios give them.
 - **The minimal designs** are computed for each `converge` scenario, as `matrix` does for
-  each fault set.
+  each fault set. In the JSON, `minimal` has one entry per `converge` scenario, in file
+  order. The text names an entry by its faults, and adds the scenario's name when two
+  entries have the same ones.
 - **A command with `--design`** builds its own scenario: the faults of `--faults`, the
   optional actors whose `flag` is given (`--manual`), the parameters given (`--connections`).
   Every property is checked whose `needs` are present, as the native command checks
@@ -380,6 +386,9 @@ Added by the interpreter (M1):
 Added with the matrix (M2):
 
 - a file without `max_states`, or with 0;
+- a run that ends as it starts in some valid design, by an `end_if` or by conditions its
+  initial locals do not meet. The check looks at the default parameters; at other sizes, the
+  run stops with the same error when it happens;
 - a scenario whose property `needs` an optional actor the scenario does not list: the
   property could hold for want of anything to check.
 

@@ -569,6 +569,36 @@ fn symmetry_counts_presence_states_as_native_at_two_connections() {
     }
 }
 
+/// A run that ends as it starts would apply its `end` in the middle of `p[{set}] = v`, one
+/// index before the other: positions would not be interchangeable. This one has a first
+/// step at one index, the size `keel sketch check` looks at, and none at two.
+#[test]
+fn a_run_that_ends_as_it_starts_stops_the_check() {
+    let sk = tiny(|v| {
+        let steps = v["runs"][0]["steps"].as_array_mut().unwrap();
+        steps.insert(0, json!({"end_if": "{c in i | c != self} != {}"}));
+    });
+    let d = sk.designs()[0].clone();
+    assert!(check(&sk, &d, &tiny_cfg(&sk, 1), "on").is_ok());
+    let e = check(&sk, &d, &tiny_cfg(&sk, 2), "on").unwrap_err();
+    assert!(e.contains("run 'r' ends as it starts"), "{e}");
+}
+
+#[test]
+fn symmetry_limit_does_not_overflow() {
+    let sk = tiny(|v| {
+        v["params"][0]["max"] = json!(8);
+        for k in 0..9 {
+            let more = json!({"name": format!("k{k}"), "size": "n", "symmetric": true,
+                              "show": format!("k{k}_{{n}}")});
+            v["index"].as_array_mut().unwrap().push(more);
+        }
+    });
+    // 8! to the power 10 is a multiple of 2 to the power 64.
+    let e = config(&sk, &[("n".into(), 8)], &[], &[], &[], &[], None).unwrap_err();
+    assert!(e.contains("permutations"), "{e}");
+}
+
 // ---------------------------------------------------------------- check (Task 5)
 
 fn native_cfg(faults: &[native::Fault], manual: bool, hyp: (bool, bool)) -> native::Config {
@@ -828,6 +858,41 @@ fn matrix_without_scenarios_is_an_error() {
     let sk = tiny(|v| v["scenarios"] = json!([]));
     let e = matrix(&sk, &tiny_cfg(&sk, 1)).unwrap_err();
     assert!(e.contains("no scenario"), "{e}");
+}
+
+#[test]
+fn matrix_names_the_scenarios_that_have_the_same_faults() {
+    let sk = tiny(|v| {
+        v["properties"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "off", "converge": "s == off"}));
+        v["scenarios"] = json!([
+            {"name": "on/none", "property": "on", "faults": []},
+            {"name": "off/none", "property": "off", "faults": []},
+            {"name": "off/stop", "property": "off", "faults": ["stop"]}
+        ]);
+    });
+    let text = render_matrix(&sk, &matrix(&sk, &tiny_cfg(&sk, 1)).unwrap());
+    assert!(text.contains("\n  none (on/none): "), "{text}");
+    assert!(text.contains("\n  none (off/none): "), "{text}");
+    assert!(text.contains("\n  stop: "), "{text}");
+}
+
+#[test]
+fn matrix_names_a_design_without_a_code() {
+    // Tiny's only hole is a flag: the design as built has an empty code.
+    let sk = tiny(|v| v["properties"][0]["converge"] = json!("true"));
+    let m = matrix(&sk, &tiny_cfg(&sk, 1)).unwrap();
+    assert_eq!(m.minimal[0].1, [""]);
+    let text = render_matrix(&sk, &m);
+    assert!(text.contains("\n(as built)  "), "{text}");
+    assert!(text.trim_end().contains(": (as built)\n"), "{text}");
+    let c = check(&sk, &sk.designs()[0], &tiny_cfg(&sk, 1), "on").unwrap();
+    assert!(
+        render_check(&sk, &c).starts_with("(as built) on with"),
+        "{text}"
+    );
 }
 
 /// The output from the matrix's title on, without the hypotheses above it.

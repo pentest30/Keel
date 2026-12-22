@@ -227,6 +227,16 @@ fn each_bad_file_is_rejected_with_its_path() {
         ("start-phase-run", "actions[0].do[0]", "bound to a phase"),
         ("unbalanced-hole", "describe", "column 3"),
         ("empty-program", "runs[0]", "empty program"),
+        (
+            "run-ends-at-start",
+            "runs[0]",
+            "the run ends as it starts, with no step taken, in design f",
+        ),
+        (
+            "run-waits-on-local",
+            "runs[0]",
+            "the run ends as it starts, with no step taken, in the design as built",
+        ),
         ("implies-cycle", "hypotheses", "cycle"),
         (
             "hypothesis-name-clash",
