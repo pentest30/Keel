@@ -179,8 +179,8 @@ fn page(r: &Resp) -> String {
 }
 
 /// The routes of the web interface (D6): the interface at `/`, its files under `/assets/`,
-/// a deep link `/d/…` or `/r/…` rendering its page, the previous interface under `/classic/` with
-/// its API calls unchanged. A binary built without `web/dist` shows at `/` how to build it.
+/// a deep link `/d/…` or `/r/…` rendering its page, the runs' API at the root, and nothing
+/// elsewhere. A binary built without `web/dist` shows at `/` how to build it.
 #[test]
 fn web_interface_routes() {
     let dir = temp_dir("web");
@@ -228,20 +228,11 @@ fn web_interface_routes() {
     }
     assert_eq!(get(&h, "/assets/missing.js").status, 404);
 
-    let classic = get(&h, "/classic/");
-    assert_eq!(classic.status, 200);
-    assert!(classic.text().contains(r#"href="/classic/style.css""#));
-    assert!(classic.text().contains(r#"src="/classic/app.js""#));
-    assert!(get(&h, "/classic/style.css").headers.contains("text/css"));
-    assert!(
-        get(&h, "/classic/app.js")
-            .headers
-            .contains("text/javascript")
-    );
-    // The previous interface calls the API at the root, where it stays.
     assert_eq!(get(&h, "/meta").status, 200);
     assert_eq!(get(&h, "/runs").status, 200);
-    assert_eq!(get(&h, "/app.js").status, 404);
+    for unknown in ["/app.js", "/index.html", "/another/"] {
+        assert_eq!(get(&h, unknown).status, 404, "{unknown}");
+    }
     assert_eq!(get(&h, "/favicon.ico").status, 204);
     h.shutdown();
 }
@@ -251,13 +242,6 @@ fn web_interface_routes() {
 fn decision_workflow_end_to_end() {
     let dir = temp_dir("workflow");
     let h = serve(&dir);
-
-    // The previous UI and its assets are served under /classic/.
-    let index = get(&h, "/classic/");
-    assert_eq!(index.status, 200);
-    assert!(index.text().contains("/classic/app.js"));
-    assert!(index.headers.contains("Content-Security-Policy"));
-    assert_eq!(get(&h, "/classic/app.js").status, 200);
 
     // POST /problems validates and stores the problem.
     let p = post(&h, "/problems", &json!(event_first_problem()));

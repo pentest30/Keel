@@ -1,17 +1,11 @@
-//! The web interface `keel serve` serves: the one `build.rs` embedded from `web/dist` (at
-//! `/`, its files under `/assets/`, a deep link `/d/…` or `/r/…` rendering its `index.html`), and the
-//! previous one, `ui/`, under `/classic/`. Without `web/dist` at build time, `/` is a page
-//! that says how to build the interface.
+//! The web interface `keel serve` serves, embedded from `web/dist` by `build.rs`: at `/`,
+//! its files under `/assets/`, a deep link `/d/…` or `/r/…` rendering its `index.html`.
+//! Without `web/dist` at build time, `/` is a page that says how to build the interface.
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
 /// The page `/` shows when the binary was built without `web/dist`.
 pub const FALLBACK_HTML: &str = include_str!("web_fallback.html");
-
-/// The previous interface, served under `/classic/`.
-pub const CLASSIC_HTML: &str = include_str!("../ui/index.html");
-pub const CLASSIC_JS: &str = include_str!("../ui/app.js");
-pub const CLASSIC_CSS: &str = include_str!("../ui/style.css");
 
 /// The placeholder of `web/index.html` that each response replaces by a fresh nonce, which
 /// the Content-Security-Policy allows for the `<style>` elements the interface adds.

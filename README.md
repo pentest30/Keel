@@ -33,8 +33,13 @@ directly; see [Use Keel from an assistant](#use-keel-from-an-assistant-mcp).
 ## The decision workflow (M5)
 
 ```bash
+npm --prefix web ci                     # once, with Node 20.19 or later
+npm --prefix web run build              # the interface, which cargo embeds in the binary
 cargo run --release -- serve            # http://127.0.0.1:8080, runs stored in ./keel-data
 ```
+
+Without the two `npm` commands, the binary has no interface: it serves the API, and a page that
+says how to build it. The rest of Keel never needs Node.
 
 Options: `--addr host:port`, `--data <dir>`, and `--jobs <n>` for concurrent runs (each
 run already uses every core while verifying).
@@ -42,7 +47,7 @@ run already uses every core while verifying).
 Open that URL: the first screen lists the runs, and the dossiers when Keel serves some (the run
 reports of the sketches: see [docs/web-interface.md](docs/web-interface.md)). A run opens on its
 candidates. *New run* and *Import bundle* are on the first screen and in the sidebar's switcher.
-The previous interface stays under `/classic/` for now. The four views follow FR-08:
+The four views follow FR-08:
 
 1. **Problem.** A structured form covers authorities, requirements, capabilities
    (yes/no/unknown), the finite domain, the failure model and search limits. Below it
@@ -1250,13 +1255,12 @@ tests/simulation.rs    AC-06 (quantitative), AC-10, AC-11, AC-14, AC-15, NFR-04,
 src/control.rs         Cooperative cancellation and progress (NFR-02)
 src/bundle.rs          Run request and input hash, execution, decisions, bundle, ADR renderer
 src/server.rs          HTTP API, job executor, file persistence (tiny_http)
-ui/                    index.html, app.js, style.css (embedded, served under /classic/; no build step)
 tests/server.rs        M5: API workflow, persistence, cancellation, decisions, exports, re-import
 tests/run_fixtures.rs  The API's answers for nine runs, recorded for the web interface's tests
 src/dossier.rs         Dossiers of `keel serve --dossiers`: reports, and code excerpts by citation id
 web/                   The web interface: dossiers and runs (docs/web-interface.md)
 build.rs               Embeds web/dist (npm run build) in the binary; without it, a page says how to build it
-src/web.rs             The embedded interface's files, the classic one's, and each page's CSP nonce
+src/web.rs             The embedded interface's files, and each page's CSP nonce
 web/e2e/               Playwright against the real binary: keyboard journey, axe-core, CSP, network
 tests/dossier_api.rs   The dossiers API: reports as written, excerpts at their revision, refusals
 src/mcp/mod.rs         MCP server on stdio: JSON-RPC framing, version negotiation, cancellation, resources

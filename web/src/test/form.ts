@@ -7,7 +7,7 @@ import { recordedMeta, recordedPost, recordedRuns } from "./runs";
 
 const meta = recordedMeta();
 
-/** What the previous interface sent for a template left as it is. */
+/** What the form sends for a template left as it is. */
 export const untouched = (template: string): unknown => ({
   problem: meta.scenarios[template],
   workload: meta.workload_presets["outage-benchmark"],

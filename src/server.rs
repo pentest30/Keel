@@ -506,24 +506,16 @@ fn route(st: &State, req: &mut Request) -> Reply {
 
     match (&method, seg.as_slice()) {
         // The web interface at `/`, its files under `/assets/`, and its deep links: `/d/…`
-        // for a dossier, `/r/…` for a run (`/runs/…` is the API's). The previous interface
-        // is under `/classic/`, its API calls unchanged.
+        // for a dossier, `/r/…` for a run (`/runs/…` is the API's).
         (Method::Get, []) | (Method::Get, ["d" | "r", ..]) => web_index(),
         (Method::Get, ["assets", ..]) => web_file(&seg.join("/")),
-        (Method::Get, ["classic"]) => text("text/html; charset=utf-8", web::CLASSIC_HTML),
-        // Browsers ask for it by themselves; neither interface has one.
+        // Browsers ask for it by themselves; the interface has none.
         (Method::Get, ["favicon.ico"]) => Reply {
             status: 204,
             body: Vec::new(),
             content_type: "image/x-icon",
             disposition: None,
         },
-        (Method::Get, ["classic", "app.js"]) => {
-            text("text/javascript; charset=utf-8", web::CLASSIC_JS)
-        }
-        (Method::Get, ["classic", "style.css"]) => {
-            text("text/css; charset=utf-8", web::CLASSIC_CSS)
-        }
         (Method::Get, ["meta"]) => meta(),
         (Method::Get, ["api", "dossiers", rest @ ..]) => {
             match crate::dossier::api(st.dossiers.as_ref(), rest, &query) {
