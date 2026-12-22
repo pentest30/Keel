@@ -2,7 +2,7 @@
   "name": "keel-web",
   "private": true,
   "version": "0.1.0",
-  "description": "Keel's web interface: reads the run reports Keel wrote, computes no verdict.",
+  "description": "Keel's web interface: its run reports and its decision workflow. It computes no verdict.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "scripts": {

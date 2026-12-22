@@ -1,13 +1,12 @@
 // The journeys in the real binary: from the dossiers to the code a step cites with the
 // keyboard alone (A3); every overlay opened under the Content-Security-Policy; a deep link;
-// the previous interface under /classic/ (A6); no request off the origin anywhere (A5); a
-// run, from the list to one of its candidates, and its cancellation; a new run, the same run
-// again and the import of its bundle, with the inputs the previous interface sends (A14); a
+// no request off the origin anywhere (A5); a run, from the list to one of its candidates, and
+// its cancellation; a new run, the same run again and the import of its bundle (A14); a
 // problem taken to its simulation, a decision, its ADR and its bundle (A16).
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { expect, foreign, tabUntil, test } from "./fixtures";
-import { finishedRun, idle, sentBy, startRun, templates } from "./runs";
+import { finishedRun, idle, simulatedRun, startRun } from "./runs";
 
 const AS_BUILT_CRASH = "/d/presence-1/cex/separate%2Bloaded/conv%2Fcrash";
 const ANNOTATED = "/d/presence-1/cex/separate%2Bloaded/manual";
@@ -230,49 +229,22 @@ test("takes a problem to a recorded decision, and its bundle back into Keel (A16
   await expect(header.getByText("Identical", { exact: true })).toBeVisible({ timeout: VERIFY_MS });
 });
 
-test("sends what the previous interface sends, for every template (A14)", async ({
-  page,
-  request,
-}) => {
-  const run = await finishedRun(request);
-  await (
-    await templates(request)
-  ).reduce(async (before, template) => {
-    await before;
-    const classic = await sentBy(page, run, async () => {
-      await page.goto("/classic/#/problem");
-      await page.reload();
-      await page.locator("main select").first().selectOption(template);
-      await page.getByRole("button", { name: "Synthesize, verify & simulate" }).click();
-    });
-    const now = await sentBy(page, run, async () => {
-      await page.goto(`/r/new?template=${template}`);
-      await page.getByRole("button", { name: "Start the run" }).click();
-    });
-    expect(classic).toHaveProperty("problem.name");
-    expect(now, template).toEqual(classic);
-  }, Promise.resolve());
-});
-
-test("keeps the previous interface under /classic/, linked from the new one (A6)", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Previous interface", exact: true }).click();
-  await expect(page).toHaveURL((url) => url.pathname === "/classic/");
-  await expect(page.locator("#new-run")).toBeVisible();
-  await expect(page.locator("#engine-version")).not.toBeEmpty();
-});
-
 test("makes no request off the origin, through every screen and the download (A5)", async ({
   page,
   request,
   watched,
   baseURL,
 }) => {
-  await page.goto(`/r/${await finishedRun(request)}/candidates`);
+  const run = await simulatedRun(request);
+  await page.goto(`/r/${run}/candidates`);
   await page.locator("tbody th a").first().click();
   await page.getByRole("table", { name: "Properties" }).waitFor();
+  await page.goto(`/r/${run}/problem`);
+  await page.locator("fieldset input").first().waitFor();
+  await page.goto(`/r/${run}/simulation`);
+  await page.locator("path[data-series]").first().waitFor();
+  await page.goto(`/r/${run}/decision`);
+  await page.locator("[data-option]").first().waitFor();
   await page.goto("/");
   await page.getByRole("link", { name: "Presence, 2 connections (demo)" }).click();
   await page.getByRole("grid").waitFor();
@@ -286,8 +258,6 @@ test("makes no request off the origin, through every screen and the download (A5
   await page.getByRole("radio", { name: "Combined", exact: false }).click();
   await page.getByRole("link", { name: "Counterexamples" }).first().click();
   await page.getByRole("table").waitFor();
-  await page.goto("/classic/");
-  await page.locator("#new-run").waitFor();
 
   expect(watched.requests.length).toBeGreaterThan(0);
   expect(foreign(watched.requests, new URL(baseURL ?? "").origin)).toEqual([]);

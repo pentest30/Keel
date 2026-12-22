@@ -6,7 +6,7 @@ import { CANDIDATE_VERDICTS } from "@/components/engine-verdict";
 import { runsText } from "@/messages/runs";
 import type { CandidateRow, Counterexample, RejectionGroup, Synthesis } from "@/runs/types";
 import { diagramText } from "@/runs/words";
-import { renderApp } from "@/test/app";
+import { ok, renderApp } from "@/test/app";
 import { recordedPage, recordedRun, recordedSynthesis, type RunCase } from "@/test/runs";
 
 const text = runsText.candidates;
@@ -142,6 +142,29 @@ describe.each(CASES)("the candidates of the run %s", (name) => {
     expect(rowsOf(text.pruning)).toEqual(
       pruning.map((p) => [p.rule, p.level, p.reason, p.count.toLocaleString("en"), p.example]),
     );
+  });
+});
+
+describe("a search that did not see everything", () => {
+  it.each([
+    ["truncated", text.truncated],
+    ["cancelled", text.cancelled],
+  ] as const)("says that it was %s", async (reason, warning) => {
+    const run = recordedRun("solutions");
+    const synthesis = recordedSynthesis("solutions");
+    const partial = { ...synthesis, search: { ...synthesis.search, [reason]: true } };
+    renderApp(`/r/${run.id}/candidates`, (_, url) =>
+      url === `/runs/${run.id}`
+        ? ok({ ...run, results: { ...run.results, synthesis: partial } })
+        : undefined,
+    );
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+  });
+
+  it("is not said of a complete one", async () => {
+    await open("solutions");
+    expect(screen.queryByText(text.truncated)).not.toBeInTheDocument();
+    expect(screen.queryByText(text.cancelled)).not.toBeInTheDocument();
   });
 });
 

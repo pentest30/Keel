@@ -83,7 +83,7 @@ An annotations file:
 `step` counts from 1, as the interface numbers the steps. `set` (the set of values of the
 hypotheses) may be left out: the annotation then holds under every set.
 
-## The API (read-only)
+## The dossiers' API (read-only)
 
 | Method and path | Returns |
 |---|---|
@@ -116,8 +116,8 @@ npm --prefix web run build      # writes web/dist/, which `cargo build` embeds
 `build.rs` embeds each file of `web/dist/` in the binary with `include_bytes!`; cargo never
 needs Node. Without `web/dist/`, `cargo build` still succeeds, and `keel serve` shows a page
 that says how to build the interface. While developing, `npm --prefix web run dev` serves the
-interface on `127.0.0.1:5173` and passes the requests for the APIs and `/classic/` to a
-`keel serve` on `127.0.0.1:8080`.
+interface on `127.0.0.1:5173` and passes the requests for the APIs to a `keel serve` on
+`127.0.0.1:8080`.
 
 What `keel serve` serves:
 
@@ -127,7 +127,6 @@ What `keel serve` serves:
 | `/assets/…` | The interface's scripts and styles |
 | `/api/dossiers…` | The dossiers' API (above) |
 | `/runs`, `/problems`, `/meta` | The runs' API (see the README) |
-| `/classic/` | The previous interface, which this one replaces |
 
 Each page has a strict Content-Security-Policy. The dialogs and sheets of the interface add a
 `<style>` element (their scroll lock): `keel serve` gives each page a fresh nonce, in the CSP
@@ -148,11 +147,10 @@ Chromium, or an installed browser named by `PLAYWRIGHT_CHANNEL` (`msedge`, `chro
   same input hash, and a bundle imported with identical results;
 - a problem taken to its end: a run with a simulation, a design hidden from the charts, a
   decision recorded, its ADR and its bundle downloaded, and the bundle imported back;
-- for every template, the untouched form sends what the previous interface sends;
 - axe-core on every screen, in the light theme and the dark one;
 - the palette, popovers, hover cards, tooltips and the sheet, opened under the CSP;
 - no request off the origin, through every screen and the JSON download;
-- a deep link, and the previous interface under `/classic/`.
+- a deep link.
 
 Every test fails on an error the page reports, a style or script the CSP refused among them.
 In CI, a Node job checks and builds `web/`, and passes `web/dist` to the Rust tests and to

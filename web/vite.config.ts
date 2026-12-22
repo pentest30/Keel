@@ -19,10 +19,9 @@ const passToKeel: ProxyOptions = {
   },
 };
 
-/** What Keel answers rather than Vite: the dossiers' API, the runs', and the previous
- * interface. */
+/** What Keel answers rather than Vite: the dossiers' API and the runs'. */
 const proxied = Object.fromEntries(
-  ["/api", "/runs", "/problems", "/meta", "/classic"].map((path) => [path, passToKeel]),
+  ["/api", "/runs", "/problems", "/meta"].map((path) => [path, passToKeel]),
 );
 
 // `npm run dev` proxies the API to a `keel serve` on 127.0.0.1:8080; `npm run build`

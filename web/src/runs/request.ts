@@ -2,7 +2,7 @@
 // sends, so a field it does not show is sent as it came.
 import type { Meta, OutageWindow, Problem, RunRequest, Tri, Workload } from "./types";
 
-/** What a new run starts from, as the previous interface did. */
+/** What a new run starts from. */
 export const DEFAULT_TEMPLATE = "db-first";
 const DEFAULT_PRESET = "outage-benchmark";
 

@@ -31,7 +31,8 @@ describe("the header of a run", () => {
     const run = recordedRun("solutions");
     renderApp(`/r/${run.id}/candidates`);
     const h = within(await header());
-    [run.id, run.input_hash, run.engine_version, "Completed", "3.6 s"].forEach((t) =>
+    const created = runsText.date(run.created_at_unix_s);
+    [run.id, run.input_hash, run.engine_version, created, "Completed", "3.6 s"].forEach((t) =>
       expect(h.getByText(t)).toBeInTheDocument(),
     );
     expect(h.getByText(run.request.problem.name)).toBeInTheDocument();
