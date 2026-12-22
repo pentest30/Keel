@@ -1,5 +1,5 @@
 // Runs for the tests, started through the API of the binary under test.
-import { type APIRequestContext, expect } from "@playwright/test";
+import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
 const TEMPLATE = "db-first";
 /** A verification takes seconds here, and longer on a small machine. */
@@ -35,4 +35,40 @@ export async function finishedRun(request: APIRequestContext): Promise<string> {
   await startRun(request);
   await expect.poll(solved, { timeout: RUN_MS }).toBeTruthy();
   return (await solved()) ?? "";
+}
+
+/** Waits until no run is queued or running: Keel verifies one at a time, so the next one
+ * would wait for those the tests before started. */
+export async function idle(request: APIRequestContext): Promise<void> {
+  const busy = async (): Promise<number> =>
+    (await runs(request)).filter((r) => ["queued", "running"].includes(r.status)).length;
+  await expect.poll(busy, { timeout: RUN_MS }).toBe(0);
+}
+
+/** The names of the templates Keel has. */
+export async function templates(request: APIRequestContext): Promise<readonly string[]> {
+  const meta = (await (await request.get("/meta")).json()) as { scenarios: object };
+  return Object.keys(meta.scenarios);
+}
+
+const HTTP_ACCEPTED = 202;
+
+/** What a page sends to start a run. It does not reach Keel: a run there answers for it. */
+export async function sentBy(
+  page: Page,
+  run: string,
+  start: () => Promise<void>,
+): Promise<unknown> {
+  const answer = (await runs(page.request)).find((r) => r.id === run);
+  const starts = (url: URL): boolean => url.pathname === "/runs";
+  await page.route(starts, async (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: HTTP_ACCEPTED, json: answer })
+      : route.fallback(),
+  );
+  const sent = page.waitForRequest((r) => r.method() === "POST" && starts(new URL(r.url())));
+  await start();
+  const body = (await sent).postDataJSON() as unknown;
+  await page.unroute(starts);
+  return body;
 }

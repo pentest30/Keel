@@ -128,7 +128,7 @@ describe("the sections of a run", () => {
     await header();
     const nav = within(screen.getByRole("navigation", { name: en.app.screens }));
     expect(nav.getByRole("link", { name: "Candidates" })).toHaveAttribute("aria-current", "page");
-    ["Problem", "Simulation", "Decision"].forEach((view) =>
+    ["Simulation", "Decision"].forEach((view) =>
       expect(nav.getByRole("link", { name: startsWith(view) })).toHaveAttribute(
         "href",
         `/classic/#/${view.toLowerCase()}/run-00001`,

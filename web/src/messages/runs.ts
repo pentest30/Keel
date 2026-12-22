@@ -46,7 +46,6 @@ export const runsText = {
   title: "Runs",
   intro: "A run synthesizes, verifies and compares designs for a problem, up to a decision.",
   none: "No run yet.",
-  new: "New run or import (previous interface)",
   run: "Run",
   problem: "Problem",
   status: "Status",

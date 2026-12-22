@@ -16,6 +16,10 @@ const Candidates = lazy(async () => ({
   default: (await import("@/screens/runs")).CandidatesScreen,
 }));
 const Candidate = lazy(async () => ({ default: (await import("@/screens/runs")).CandidateScreen }));
+const NewRun = lazy(async () => ({ default: (await import("@/screens/runs")).NewRunScreen }));
+const RunProblem = lazy(async () => ({
+  default: (await import("@/screens/runs")).RunProblemScreen,
+}));
 
 function ToMatrix(): ReactElement {
   const { dossier } = useParams();
@@ -33,6 +37,14 @@ export const routes: RouteObject[] = [
       { path: "d/:dossier/cex/:design/:scenario", element: <CexScreen /> },
       { path: "d/:dossier/hypotheses", element: <HypothesesScreen /> },
       {
+        path: "r/new",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <NewRun />
+          </Suspense>
+        ),
+      },
+      {
         path: "r/:run",
         element: (
           <Suspense fallback={<Loading />}>
@@ -41,6 +53,7 @@ export const routes: RouteObject[] = [
         ),
         children: [
           { index: true, element: <Navigate replace to="candidates" /> },
+          { path: "problem", element: <RunProblem /> },
           { path: "candidates", element: <Candidates /> },
           { path: "candidates/:candidate", element: <Candidate /> },
           { path: "*", element: <NotFound /> },

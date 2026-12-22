@@ -11,6 +11,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+import { useBundleImport } from "@/components/bundle-import";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -41,9 +42,11 @@ import {
 } from "@/components/ui/sidebar";
 import { useDossier, useDossiers } from "@/lib/api";
 import { en } from "@/messages/en";
+import { problemText } from "@/messages/problem";
 import { runsText } from "@/messages/runs";
 import { useRun, useRuns } from "@/runs/api";
-import { CANDIDATE_ROUTE, RUN_NAV, classicPath, runPath, runViewPath } from "@/runs/paths";
+import { DraftsProvider } from "@/runs/drafts";
+import { CANDIDATE_ROUTE, NEW_RUN, RUN_NAV, classicPath, runPath, runViewPath } from "@/runs/paths";
 import { CommandPalette } from "./command-palette";
 import { REPORT_PARAM, withReport } from "./current";
 import { CEX_ROUTE, NAV } from "./nav";
@@ -90,9 +93,11 @@ function Switcher(): ReactElement {
   const runs = useRuns();
   const { title, where, Icon } = useOpened();
   const navigate = useNavigate();
+  const bundle = useBundleImport();
   return (
     <SidebarMenu>
       <SidebarMenuItem>
+        {bundle.parts}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg">
@@ -129,6 +134,12 @@ function Switcher(): ReactElement {
             ))}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => navigate("/")}>{en.app.home}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate(NEW_RUN)}>
+              {problemText.new}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={bundle.choose} disabled={bundle.pending}>
+              {problemText.import}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
@@ -295,6 +306,7 @@ function useRunTrail(): Crumb[] {
   const { run } = useParams();
   const { pathname } = useLocation();
   const candidate = useMatch(CANDIDATE_ROUTE)?.params.candidate;
+  if (pathname === NEW_RUN) return [{ label: problemText.new }];
   if (!run) return [];
   const view = RUN_NAV.find((n) => pathname.startsWith(runViewPath(run, n.view)));
   return [
@@ -348,7 +360,9 @@ export function Shell(): ReactElement {
           </div>
         </header>
         <main id="content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
-          <Outlet />
+          <DraftsProvider>
+            <Outlet />
+          </DraftsProvider>
         </main>
       </SidebarInset>
     </SidebarProvider>

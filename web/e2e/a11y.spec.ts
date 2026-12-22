@@ -25,6 +25,8 @@ const SCREENS: readonly ScreenCase[] = [
   },
   { name: "the hypotheses", path: () => "/d/presence-2/hypotheses", ready: "[data-cited]" },
   { name: "the first screen", path: () => "/", ready: "[data-run-status]" },
+  { name: "the form of a new run", path: () => "/r/new", ready: "tbody input" },
+  { name: "the problem of a run", path: (run) => `/r/${run}/problem`, ready: "fieldset input" },
   {
     name: "the candidates of a run",
     path: (run) => `/r/${run}/candidates`,

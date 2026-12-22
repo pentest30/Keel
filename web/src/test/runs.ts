@@ -2,7 +2,14 @@
 // each a map from a request's path to its answer. tests/run_fixtures.rs writes and checks them.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CandidateDetail, CandidatePage, Run, RunSummary, Synthesis } from "@/runs/types";
+import type {
+  CandidateDetail,
+  CandidatePage,
+  Meta,
+  Run,
+  RunSummary,
+  Synthesis,
+} from "@/runs/types";
 
 const DIR = resolve(import.meta.dirname, "../../../tests/fixtures/run");
 
@@ -62,6 +69,50 @@ export function recordedRuns(): readonly RunSummary[] {
   const answer = answersOf("server.json")["/runs"] as { readonly runs: readonly RunSummary[] };
   return answer.runs;
 }
+
+export function recordedMeta(): Meta {
+  return answersOf("server.json")["/meta"] as Meta; // recorded from that route
+}
+
+/** What the interface sends to Keel, by case (tests/run_fixtures.rs, `posts`). */
+export type PostCase =
+  | "a valid problem"
+  | "an invalid problem"
+  | "not a problem"
+  | "an invalid run"
+  | "an edited bundle";
+
+/** What Keel answered to a POST: its status and its body. */
+export function recordedPost(name: PostCase): Response {
+  const { status, body } = answersOf("posts.json")[name] as {
+    readonly status: number;
+    readonly body: unknown;
+  };
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** The errors of a refused POST. */
+export function recordedErrors(name: PostCase): readonly string[] {
+  const { body } = answersOf("posts.json")[name] as {
+    readonly body: { readonly errors: readonly string[] };
+  };
+  return body.errors;
+}
+
+export const RUN_CASES: readonly RunCase[] = [
+  "solutions",
+  "cancelled",
+  "saturated",
+  "conditional",
+  "no-solution",
+  "unknown",
+  "inconclusive",
+  "reproduced",
+  "differs",
+];
 
 export function recordedCandidate(run: string, id: string): CandidateDetail {
   const path = `/runs/${run}/candidates/${encodeURIComponent(id)}`;

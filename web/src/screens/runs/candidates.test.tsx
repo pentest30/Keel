@@ -37,7 +37,7 @@ const region = (name: string): HTMLElement => screen.getByRole("region", { name 
 
 /** The text of every cell of a section's table, row by row. */
 const rowsOf = (name: string): (string | null)[][] =>
-  [...region(name).querySelectorAll("tbody tr")].map((row) =>
+  [...document.querySelectorAll(`table[aria-label="${name}"] tbody tr`)].map((row) =>
     [...row.children].map((c) => c.textContent),
   );
 

@@ -187,6 +187,31 @@ fn verdicts(run: &Value) -> &Value {
     &run["results"]["synthesis"]["counts"]
 }
 
+/// What Keel answers to what the interface sends, by case: the status and the body.
+fn posts(h: &Handle, bundle: Value) -> Answers {
+    let valid = problem("db-first");
+    let mut invalid = valid.clone();
+    invalid["domain"]["quantities"] = json!([60, 0]);
+    invalid["domain"]["keys"] = json!([0, 1, 2]);
+    let mut misspelt = valid.clone();
+    misspelt["capabilities"]["durable_broker_log"] = json!("maybe");
+    let mut edited = bundle;
+    edited["request"]["problem"]["name"] = json!("Another problem");
+    [
+        ("a valid problem", "/problems", &valid),
+        ("an invalid problem", "/problems", &invalid),
+        ("not a problem", "/problems", &misspelt),
+        ("an invalid run", "/runs", &json!({ "problem": invalid })),
+        ("an edited bundle", "/runs/import", &edited),
+    ]
+    .into_iter()
+    .map(|(case, path, body)| {
+        let (status, answer) = call(h, "POST", path, &body.to_string());
+        (case.into(), json!({ "status": status, "body": answer }))
+    })
+    .collect()
+}
+
 /// Every fixture, by its file's name: the runs, in the order of their ids.
 fn record() -> BTreeMap<String, Answers> {
     let dir = std::env::temp_dir().join(format!("keel-run-fixtures-{}", std::process::id()));
@@ -341,7 +366,7 @@ fn record() -> BTreeMap<String, Answers> {
         .to_string();
     assert_eq!(wait(&h, &id)["reproduction"]["identical"], true);
     files.insert("reproduced".into(), answers(&h, &id, &[], &[]));
-    let mut other = bundle;
+    let mut other = bundle.clone();
     other["engine_version"] = json!("keel-core/0.1.0 model/1");
     let id = post(&h, "/runs/import", &other)["id"]
         .as_str()
@@ -349,6 +374,8 @@ fn record() -> BTreeMap<String, Answers> {
         .to_string();
     assert_eq!(wait(&h, &id)["reproduction"]["identical"], false);
     files.insert("differs".into(), answers(&h, &id, &[], &[]));
+
+    files.insert("posts".into(), posts(&h, bundle));
 
     let shared = ["/meta", "/runs"].map(|p| (p.to_string(), get(&h, p)));
     files.insert("server".into(), BTreeMap::from(shared));
