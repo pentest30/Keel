@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { en } from "@/messages/en";
 import { problemText as text } from "@/messages/problem";
 import { renderApp, startsWith } from "@/test/app";
-import { click, form, refuse, sending, untouched, withAt } from "@/test/form";
+import { click, type Form, form, refuse, sending, untouched, withAt } from "@/test/form";
 import { recordedErrors, recordedMeta, recordedPost, recordedRun, RUN_CASES } from "@/test/runs";
 
 const meta = recordedMeta();
@@ -95,6 +95,51 @@ describe("a text that is not a value", () => {
     await f.user.clear(screen.getByLabelText(text.seed));
     await click(f, text.validate);
     expect(f.sent).toHaveLength(1);
+  });
+});
+
+describe("a weight that is not a number", () => {
+  const badWeight = async (): Promise<Form> => {
+    const f = await form("/r/new", refuse);
+    await f.user.type(screen.getByLabelText(text.weightOf("peak backlog")), "x");
+    return f;
+  };
+
+  it("does not stop a verification alone, where no objective is shown", async () => {
+    const f = await badWeight();
+    await f.user.selectOptions(screen.getByLabelText(text.preset), text.noWorkload);
+    await click(f, text.start);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("stops a run with a simulation, until the workload is removed", async () => {
+    const f = await badWeight();
+    await click(f, text.start);
+    expect(f.sent).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent("peak backlog");
+    await f.user.selectOptions(screen.getByLabelText(text.preset), text.noWorkload);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("a JSON the form cannot show", () => {
+  it.each([
+    ["problem", text.problemJson, ["assumes"], {}],
+    ["workload", text.workloadJson, ["failures", "broker_outages"], [null]],
+  ] as const)("is refused, and the %s stays as it was", async (part, label, path, value) => {
+    const f = await form("/r/new", refuse);
+    const before = untouched("db-first") as Readonly<Record<string, unknown>>;
+    const field = screen.getByLabelText(label);
+    fireEvent.change(field, {
+      target: { value: JSON.stringify(withAt(before[part], path, value)) },
+    });
+    fireEvent.blur(field);
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(
+      expect.stringContaining(text.jsonMissing(label, [path.join(".")])),
+    );
+    await f.user.click(screen.getByText(text.discard));
+    expect(await sending(f)).toEqual(before);
   });
 });
 

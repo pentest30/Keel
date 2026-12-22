@@ -1,4 +1,5 @@
 // What the form sends (A14): the pure part, on the templates and presets Keel gives.
+import { withAt } from "@/test/form";
 import { recordedMeta } from "@/test/runs";
 import type { RunRequest } from "./types";
 import {
@@ -124,5 +125,49 @@ describe("the JSON of a problem or a workload", () => {
     expect(asWorkload({ ...start.workload, seed: "1", failures: {} })).toEqual({
       missing: ["seed", "failures.broker_outages", "failures.db_outages"],
     });
+  });
+
+  it.each([
+    ["allowed_authorities", "[{}]"],
+    ["capabilities", '{"durable_staging": 1}'],
+    ["requirements", '{"per_key_order": "yes"}'],
+    ["domain.quantities", '["60"]'],
+    ["domain.keys", "[null]"],
+    ["domain.stock_max", '"80"'],
+    ["assumes", "{}"],
+    ["assumes", "[1]"],
+    ["assumes", "null"],
+    ["exceptions", "[null]"],
+    ["contradicted_by", "[]"],
+    ["evidence", "null"],
+  ])("is refused when %s is %s, which the form cannot show", (path, json) =>
+    expect(asProblem(withAt(start.problem, path.split("."), JSON.parse(json)))).toEqual({
+      missing: [path],
+    }),
+  );
+
+  it.each([
+    ["aggregates", '"2"'],
+    ["failures.broker_outages", "[null]"],
+    ["failures.db_outages", '[{"start_s": 1}]'],
+    ["failures.journal_outages", '[{"start_s": 1, "end_s": "2"}]'],
+  ])("of a workload is refused when %s is %s", (path, json) =>
+    expect(asWorkload(withAt(start.workload, path.split("."), JSON.parse(json)))).toEqual({
+      missing: [path],
+    }),
+  );
+
+  it("is taken without the parts Keel does not always write", () => {
+    const problem = ["assumes", "evidence", "contradicted_by", "exceptions"].reduce<unknown>(
+      (p, key) => withAt(p, [key], undefined),
+      start.problem,
+    );
+    expect(asProblem(problem)).toEqual({ value: problem });
+    const workload = withAt(
+      withAt(start.workload, ["failures", "journal_outages"], undefined),
+      ["aggregates"],
+      undefined,
+    );
+    expect(asWorkload(workload)).toEqual({ value: workload });
   });
 });

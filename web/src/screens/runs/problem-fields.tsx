@@ -319,7 +319,7 @@ export function ProblemRest(): ReactElement {
           </Rest>
         ) : null}
         {sourced ? <Rest name={text.sourced}>{text.facts(sourced)}</Rest> : null}
-        {domain.stock_max === undefined ? null : (
+        {typeof domain.stock_max !== "number" ? null : (
           <Rest name={text.stockRange}>{text.stocks(domain.stock, domain.stock_max)}</Rest>
         )}
         {problem.limits["explore_product"] ? (

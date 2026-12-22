@@ -34,10 +34,12 @@ function omit<T>(from: Readonly<Record<string, T>>, drop: (key: string) => boole
   return Object.fromEntries(Object.entries(from).filter(([key]) => !drop(key)));
 }
 
-/** What is wrong in the fields of these parts. */
-export function wrongIn(draft: Draft, parts: readonly Part[]): readonly string[] {
-  return Object.entries(draft.typed)
-    .filter(([id]) => parts.some((part) => id.startsWith(`${part}.`)))
+/** What is wrong in the fields of these parts. Without a workload nothing is compared: the
+ * objectives are not shown, and what their fields hold does not count. */
+export function wrongIn({ typed, request }: Draft, parts: readonly Part[]): readonly string[] {
+  const counted = parts.filter((part) => part !== "objectives" || request.workload);
+  return Object.entries(typed)
+    .filter(([id]) => counted.some((part) => id.startsWith(`${part}.`)))
     .flatMap(([, { error }]) => (error === null ? [] : [error]));
 }
 
