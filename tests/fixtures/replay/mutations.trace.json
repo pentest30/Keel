@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "program": "account creation, six mutated variants of the C# and Java teaching programs",
+  "note": "Not recorded: the source has no recording of these runs. Each trace is written by hand from its table of mutations: the replies up to the first difference, and the command observed there. A trace stops at that command.",
+  "traces": [
+    { "name": "cs-failure-as-success", "note": "C# turns a refused save into a success",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-create-twice", "note": "Java creates again after a timeout instead of reading again",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+        { "event": "CREATE" }
+      ] },
+    { "name": "cs-conflict-status", "note": "C# returns another outcome for the conflict",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "409" } },
+        { "event": "END", "values": { "outcome": "UNKNOWN" } }
+      ] },
+    { "name": "java-constant-id", "note": "Java saves a constant identifier instead of the one received",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-1" } }
+      ] },
+    { "name": "cs-save-guard", "note": "C# inverts the test of the save's reply; up to the first difference, the same trace as cs-failure-as-success",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-timeout-guard", "note": "Java changes the test of the timeout and reads again after a successful creation",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "id-1" } },
+        { "event": "FIND" }
+      ] }
+  ]
+}

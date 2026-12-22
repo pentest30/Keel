@@ -1,0 +1,146 @@
+{
+  "format": 1,
+  "program": "account creation, Java teaching program",
+  "note": "Recorded: one process per trace, a driver playing the remote service and the store. The recording keeps the commands and the replies in two lists; here each reply follows its command. Names and identifiers are renamed; the order and the equalities between values are the recording's.",
+  "recorded": {"date": "2026-12-21", "initial": "a fresh process, one call", "bounds": "one handler, two identifiers", "faults": "a creation without answer (TIMEOUT) and a refused save (ERROR), played by the driver"},
+  "traces": [
+    { "name": "java-01",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "OK" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-02",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "SAVE_FAILED" } }
+      ] },
+    { "name": "java-03",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-2" } },
+        { "event": "SAVE.reply", "values": { "result": "OK" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-04",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-2" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "SAVE_FAILED" } }
+      ] },
+    { "name": "java-05",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "409" } },
+        { "event": "END", "values": { "outcome": "CONFLICT" } }
+      ] },
+    { "name": "java-06",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "END", "values": { "outcome": "UNKNOWN" } }
+      ] },
+    { "name": "java-07",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "OK" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-08",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "SAVE_FAILED" } }
+      ] },
+    { "name": "java-09",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-2" } },
+        { "event": "SAVE.reply", "values": { "result": "OK" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-10",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "NONE" } },
+        { "event": "CREATE" },
+        { "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-2" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "SAVE_FAILED" } }
+      ] },
+    { "name": "java-11",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "OK" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-12",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-1" } },
+        { "event": "SAVE", "values": { "id": "id-1" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "SAVE_FAILED" } }
+      ] },
+    { "name": "java-13",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-2" } },
+        { "event": "SAVE.reply", "values": { "result": "OK" } },
+        { "event": "END", "values": { "outcome": "OK" } }
+      ] },
+    { "name": "java-14",
+      "events": [
+        { "event": "FIND" },
+        { "event": "FIND.reply", "values": { "result": "id-2" } },
+        { "event": "SAVE", "values": { "id": "id-2" } },
+        { "event": "SAVE.reply", "values": { "result": "ERROR" } },
+        { "event": "END", "values": { "outcome": "SAVE_FAILED" } }
+      ] }
+  ]
+}
