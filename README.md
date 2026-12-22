@@ -575,6 +575,32 @@ properties; `keel_verify` returns them under `evidence` (shape: `keel_schema par
 Limits: Keel does not open the sources, so a quote that no longer matches its lines goes
 unnoticed. A step's flags share the step's evidence.
 
+## Trace replay (prototype)
+
+`keel sketch replay` asks whether a sketch file can explain what a real program was observed to do:
+
+```bash
+keel sketch replay docs/sketches/account.sketch.json docs/sketches/account.map.json \
+  tests/fixtures/replay/mutations.trace.json
+```
+
+The trace holds the program's own events, with their values. The map says which event each step of
+the sketch looks like, and which steps nobody observes. For each trace, the replay keeps every state
+of the model compatible with the events so far, and answers:
+
+- **compatible**: complete when an end was observed, otherwise only a prefix;
+- **incompatible**: the longest explained prefix, the compatible states just before, the events
+  expected and the one observed;
+- **inconclusive**: the state budget ran out, or the recording lacks something.
+
+Values count, not only the names of the steps: an identifier saved that is not the one received is
+rejected. Exit code: 0 if every trace is compatible, 2 otherwise. Accepted traces do not prove that
+the model covers the program.
+
+The example replays two small teaching programs, one in C# and one in Java, that create an account
+at a remote service: their 28 recorded traces, and six traces written by hand from known mutations.
+The formats and the calculation are in [docs/trace-format.md](docs/trace-format.md).
+
 ## Simulation and comparison (M4)
 
 **What is simulated.** The simulator runs each *minimal verified* design from synthesis,
@@ -1240,6 +1266,8 @@ tests/sketch_presence.rs  The presence sketch's findings, one test each
 src/sketch_lang.rs     Sketch files: the expression, statement and template language (docs/sketch-format.md)
 src/sketch_file.rs     Sketch files: reading, typing and checking; `keel sketch check <file>` lists every error with its field path
 src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file>` runs every design against the file's scenarios, `--design <code>` one design (a hypothesis not given is withdrawn until M4)
+src/sketch_replay.rs   Trace replay: `keel sketch replay` explains a program's traces with a sketch file (docs/trace-format.md)
+tests/sketch_replay.rs Trace replay: the known answers, frozen by SHA-256 in tests/fixtures/replay/, and the sets of states
 tests/sketch_differential.rs  The presence file equals the native sketch at 1 and 2 connections (720 checks each; at 2, the CI runs 240)
 tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and counterexamples as the CLI,
                        text outputs unchanged

@@ -20,8 +20,7 @@ sketch language does not change: what is observable is said in the map.
 
 **Trace.** `{format, program, recorded?, traces: [{name, events}]}`. An event is
 `{event, values?}`, or `{gap: "why"}` where the recording is known to be incomplete. Events are in
-the order they happened (one total order). A reply is an event of its own: a request sent and a
-reply received are two observations.
+the order they happened (one total order). Replies are recorded as events, like commands.
 
 **Map.** `{format, sketch, steps: [{step, event, values?}], invisible: [step], ends: [event]}`.
 
@@ -51,13 +50,17 @@ a step that explains event `i`, closed the same way. All compatible states are k
 | Result | When |
 |---|---|
 | COMPATIBLE, complete | every event explained, and the last one is in `ends` |
-| COMPATIBLE, prefix | every event explained, no end observed. The end of the file ends nothing |
+| COMPATIBLE, prefix | every event explained, the last one not in `ends` |
 | INCOMPATIBLE | some `Ci` is empty after an exhaustive search: longest explained prefix, states just before, events expected, event received |
 | INCONCLUSIVE | budget reached with no witness path, or information missing |
 
 An event no step gives is incompatible, and the report says the map does not know it. No result is
 called VERIFIED. The report ends with its scope: accepted traces do not prove that the model covers
 the program, and a rejected one refutes the sketch, its configuration and the map together.
+
+**In the code.** The sketch's format and language do not change, but its compiler takes the map's
+templates (`compile_seen`) and each successor carries their values (`Succ::seen`). Without a map
+there are none.
 
 ## The command
 
@@ -70,10 +73,10 @@ Without `--design`, the design as built. JSON gives a witness path per trace.
 1. This plan.
 2. The account sketch, its map, the traces and the expected results, frozen with their SHA-256,
    before any replay code exists.
-3. The engine (`src/sketch_replay.rs`), with its own tests: invisible steps, two compatible states a
-   later event separates, identity kept on symmetric indices, gaps, budget.
-4. The command, and the known-answer test.
-5. `README.md` and `docs/trace-format.md`.
+3. The engine (`src/sketch_replay.rs`) and the command, with the known-answer test and the engine's
+   own tests: invisible steps, two compatible states a later event separates, identity kept on
+   symmetric indices, gaps, budget.
+4. `README.md` and `docs/trace-format.md`.
 
 ## The known-answer test
 
