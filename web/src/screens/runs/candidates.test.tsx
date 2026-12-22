@@ -17,6 +17,8 @@ const CASES: readonly RunCase[] = [
   "unknown",
   "inconclusive",
 ];
+/** Longer than the filter waits before it asks the server. */
+const PAST_DEBOUNCE_MS = 400;
 const COUNT_KEYS = {
   VERIFIED: "verified",
   CONDITIONAL: "conditional",
@@ -176,6 +178,24 @@ describe("the table of all candidates", () => {
     await open("solutions", "?verdict=REJECTED&q=LIV-01");
     await waitFor(() => expect(rowsOf(text.all)).toEqual(expected(FILTERED)));
     expect(screen.getByLabelText(text.filterText)).toHaveValue("LIV-01");
+  });
+
+  it("follows the browser's Back and Forward, the filter typed before among them", async () => {
+    const user = userEvent.setup();
+    const app = await open("solutions");
+    await user.click(await screen.findByRole("button", { name: text.next }));
+    const box = screen.getByLabelText(text.filterText);
+    await user.type(box, "LIV-01");
+    const filtered = `/r/${run}/candidates?q=LIV-01`;
+    await waitFor(() => expect(app.url()).toBe(filtered));
+    app.go(-1);
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(app.url()).toBe(`/r/${run}/candidates`);
+    app.go(1);
+    await waitFor(() => expect(app.url()).toBe(filtered));
+    await new Promise((done) => setTimeout(done, PAST_DEBOUNCE_MS));
+    expect(box).toHaveValue("LIV-01");
+    expect(app.url()).toBe(filtered);
   });
 
   it("says which candidates behave like another", async () => {

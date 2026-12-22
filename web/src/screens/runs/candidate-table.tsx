@@ -61,14 +61,16 @@ function matchesText(total: number, page: number): string {
     : text.matches(total, first, Math.min(first + PAGE_SIZE - 1, total));
 }
 
-/** The text of the filter: what is typed, until it is asked for; then what the address says,
- * which a link or the browser's history can change too. */
+/** The text of the filter: what the address says, which a link or the browser's history can
+ * change, and what is typed over it. The address repeats a text just asked for: typing goes
+ * on through that one change, and `asked` is forgotten with it. */
 function useFilterText(q: string, ask: (q: string) => void): [string, (typed: string) => void] {
   const [typed, setTyped] = useState(q);
-  const [asked, setAsked] = useState(q);
+  const [asked, setAsked] = useState<string | null>(null);
   const [seen, setSeen] = useState(q);
   if (q !== seen) {
     setSeen(q);
+    setAsked(null);
     if (q !== asked) setTyped(q);
   }
   useEffect(() => {

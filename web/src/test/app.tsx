@@ -1,11 +1,11 @@
 // Renders the whole interface at a path, its API answered from the test fixtures that Keel
 // wrote (tests/fixtures/report, tests/fixtures/run): the Rust tests check the same files.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, type RenderResult } from "@testing-library/react";
+import { act, render, type RenderResult } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ReactElement } from "react";
-import { MemoryRouter, useLocation, useRoutes } from "react-router";
+import { MemoryRouter, useLocation, useNavigate, useRoutes } from "react-router";
 import { routes } from "@/app/routes";
 import { ThemeProvider } from "@/app/theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -197,15 +197,28 @@ export interface App extends RenderResult {
   readonly path: () => string;
   /** The path and the query the interface shows now. */
   readonly url: () => string;
+  /** The browser's Back (-1) and Forward (1). */
+  readonly go: (delta: number) => void;
+}
+
+interface Seen {
+  path: string;
+  url: string;
+  go: (delta: number) => void;
 }
 
 /** The routes in a memory router: a data router would build fetch Requests, whose
  * AbortSignal jsdom and Node do not share. */
-function Routed({ seen }: { readonly seen: { path: string } }): ReactElement | null {
+function Routed({ seen }: { readonly seen: Seen }): ReactElement | null {
   const element = useRoutes(routes);
   // Read by the test after each step: a plain object written during render.
   const { pathname, search } = useLocation();
-  Object.assign(seen, { path: pathname, url: `${pathname}${search}` });
+  const navigate = useNavigate();
+  Object.assign(seen, {
+    path: pathname,
+    url: `${pathname}${search}`,
+    go: (delta: number) => void navigate(delta),
+  });
   return element;
 }
 
@@ -216,7 +229,7 @@ export function renderApp(path: string, answer: Answer = () => undefined): App {
       answer(init?.method ?? "GET", String(input)) ?? fakeApi(String(input)),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const seen = { path, url: path };
+  const seen: Seen = { path, url: path, go: () => undefined };
   const ui: ReactElement = (
     <ThemeProvider>
       <QueryClientProvider client={client}>
@@ -228,5 +241,10 @@ export function renderApp(path: string, answer: Answer = () => undefined): App {
       </QueryClientProvider>
     </ThemeProvider>
   );
-  return { ...render(ui), path: () => seen.path, url: () => seen.url };
+  return {
+    ...render(ui),
+    path: () => seen.path,
+    url: () => seen.url,
+    go: (delta) => act(() => seen.go(delta)),
+  };
 }
