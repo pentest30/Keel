@@ -1,5 +1,5 @@
 // One candidate, verified in full: its design, the verdict of every property, each
-// counterexample, and what the verdict rests on. Keel verifies it again when it is asked for.
+// counterexample, and what the verified properties depend on. Keel verifies it again when it is asked for.
 import { type ReactElement, type ReactNode, useId } from "react";
 import { Link, useParams } from "react-router";
 import { EngineVerdictChip } from "@/components/engine-verdict";

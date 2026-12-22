@@ -2,7 +2,8 @@
 import { type APIRequestContext, expect } from "@playwright/test";
 
 const TEMPLATE = "db-first";
-const RUN_MS = 45_000;
+/** A verification takes seconds here, and longer on a small machine. */
+const RUN_MS = 90_000;
 
 interface Summary {
   readonly id: string;

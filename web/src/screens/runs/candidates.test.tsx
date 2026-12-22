@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CANDIDATE_VERDICTS } from "@/components/engine-verdict";
 import { runsText } from "@/messages/runs";
-import type { Counterexample, RejectionGroup, Synthesis } from "@/runs/types";
+import type { CandidateRow, Counterexample, RejectionGroup, Synthesis } from "@/runs/types";
 import { diagramText } from "@/runs/words";
 import { renderApp } from "@/test/app";
 import { recordedPage, recordedRun, recordedSynthesis, type RunCase } from "@/test/runs";
@@ -33,6 +33,23 @@ async function open(name: RunCase, query = ""): Promise<ReturnType<typeof render
 
 const region = (name: string): HTMLElement => screen.getByRole("region", { name });
 
+/** The text of every cell of a section's table, row by row. */
+const rowsOf = (name: string): (string | null)[][] =>
+  [...region(name).querySelectorAll("tbody tr")].map((row) =>
+    [...row.children].map((c) => c.textContent),
+  );
+
+/** What the table says of a candidate, in the order of its columns. */
+const cellsOf = (c: CandidateRow): string[] => [
+  c.id,
+  c.verdict,
+  c.violated.join(", "),
+  c.states.toLocaleString("en"),
+  c.minimal ? text.minimalMark : "",
+  c.recognition.patterns.join(" + "),
+  c.equivalent_to ?? "",
+];
+
 const traceLength = (c: Counterexample): number =>
   c.kind === "safety" ? c.trace.length : c.prefix.length + c.cycle.length;
 
@@ -51,6 +68,15 @@ describe.each(CASES)("the candidates of the run %s", (name) => {
     expect(outcome).toHaveTextContent(
       text.checked(s.search.verified_models, s.search.distinct_models),
     );
+    expect(outcome).toHaveTextContent(text.search(s.search.max_steps, s.search.step_variants));
+    expect(outcome).toHaveTextContent(
+      text.pruned(
+        s.search.sequences_pruned,
+        s.search.sequences_considered,
+        s.search.combinations_pruned,
+        s.search.combinations_considered,
+      ),
+    );
   });
 
   it("show each minimal design with its diagram", async () => {
@@ -62,8 +88,15 @@ describe.each(CASES)("the candidates of the run %s", (name) => {
       const card = screen
         .getByRole("link", { name: text.evidenceOf(id) })
         .closest<HTMLElement>("[data-design]");
-      expect(card).toHaveTextContent(d.recognition.patterns.join(" + "));
-      expect(card).toHaveTextContent(d.report.verdict);
+      [
+        d.recognition.patterns.join(" + ") || text.unnamed,
+        d.report.verdict,
+        ...d.recognition.tactics,
+        text.states(d.report.exploration.states),
+        ...(d.extensions ? [text.extensions(d.extensions)] : []),
+        ...(d.equivalents.length ? [text.identical(d.equivalents.length)] : []),
+        ...(d.report.verdict === "CONDITIONAL" ? d.report.reasons : []),
+      ].forEach((shown) => expect(card).toHaveTextContent(shown));
       expect(
         within(card ?? document.body).getByRole("img", { name: diagramText(d.report.protocol) }),
       ).toBeInTheDocument();
@@ -92,7 +125,8 @@ describe.each(CASES)("the candidates of the run %s", (name) => {
     const groups = within(region(text.rejections)).getAllByRole("group");
     expect(groups).toHaveLength(rejections.length);
     rejections.forEach((g, i) => {
-      expect(groups[i]).toHaveTextContent(g.property);
+      expect(groups[i]).toHaveTextContent(`${g.property} ${g.title}`);
+      expect(groups[i]).toHaveTextContent(g.example.protocol.id);
       expect(groups[i]).toHaveTextContent(text.rejected(g.count));
       const cx = shownCounterexample(g);
       const rows = groups[i]?.querySelectorAll("tbody tr") ?? [];
@@ -103,12 +137,9 @@ describe.each(CASES)("the candidates of the run %s", (name) => {
   it("list the pruning rules with their counts", async () => {
     await open(name);
     const { pruning } = recordedSynthesis(name);
-    const rows = [...region(text.pruning).querySelectorAll("tbody tr")];
-    expect(rows).toHaveLength(pruning.length);
-    pruning.forEach((p, i) => {
-      expect(rows[i]).toHaveTextContent(p.rule);
-      expect(rows[i]).toHaveTextContent(p.count.toLocaleString("en"));
-    });
+    expect(rowsOf(text.pruning)).toEqual(
+      pruning.map((p) => [p.rule, p.level, p.reason, p.count.toLocaleString("en"), p.example]),
+    );
   });
 });
 
@@ -118,17 +149,15 @@ describe("the table of all candidates", () => {
   const SECOND = "verdict=&q=&offset=50&limit=50";
   const FILTERED = "verdict=REJECTED&q=LIV-01&offset=0&limit=50";
 
-  const shownIds = (): (string | null)[] =>
-    [...region(text.all).querySelectorAll("tbody th")].map((c) => c.textContent);
-  const ids = (query: string): string[] => recordedPage(run, query).items.map((c) => c.id);
+  const expected = (query: string): string[][] => recordedPage(run, query).items.map(cellsOf);
 
   it("shows a page as Keel answers it, and goes to the next", async () => {
     const user = userEvent.setup();
     const app = await open("solutions");
-    await waitFor(() => expect(shownIds()).toEqual(ids(FIRST)));
+    await waitFor(() => expect(rowsOf(text.all)).toEqual(expected(FIRST)));
     expect(screen.getByRole("button", { name: text.previous })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: text.next }));
-    await waitFor(() => expect(shownIds()).toEqual(ids(SECOND)));
+    await waitFor(() => expect(rowsOf(text.all)).toEqual(expected(SECOND)));
     expect(app.url()).toBe(`/r/${run}/candidates?page=2`);
   });
 
@@ -137,7 +166,7 @@ describe("the table of all candidates", () => {
     const app = await open("solutions", "?page=2");
     await user.selectOptions(await screen.findByLabelText(text.filterVerdict), "REJECTED");
     await user.type(screen.getByLabelText(text.filterText), "LIV-01");
-    await waitFor(() => expect(shownIds()).toEqual(ids(FILTERED)));
+    await waitFor(() => expect(rowsOf(text.all)).toEqual(expected(FILTERED)));
     expect(app.url()).toBe(`/r/${run}/candidates?verdict=REJECTED&q=LIV-01`);
     const { total } = recordedPage(run, FILTERED);
     expect(region(text.all)).toHaveTextContent(text.matches(total, 1, total));
@@ -145,15 +174,22 @@ describe("the table of all candidates", () => {
 
   it("opens with the filter its address gives", async () => {
     await open("solutions", "?verdict=REJECTED&q=LIV-01");
-    await waitFor(() => expect(shownIds()).toEqual(ids(FILTERED)));
+    await waitFor(() => expect(rowsOf(text.all)).toEqual(expected(FILTERED)));
     expect(screen.getByLabelText(text.filterText)).toHaveValue("LIV-01");
+  });
+
+  it("says which candidates behave like another", async () => {
+    await open("unknown", "?verdict=UNKNOWN");
+    const page = recordedPage(recordedRun("unknown").id, "verdict=UNKNOWN&q=&offset=0&limit=50");
+    expect(page.items.some((c) => c.equivalent_to)).toBe(true);
+    await waitFor(() => expect(rowsOf(text.all)).toEqual(page.items.map(cellsOf)));
   });
 
   it("links each candidate to its page", async () => {
     const user = userEvent.setup();
     const app = await open("solutions", "?verdict=REJECTED&q=LIV-01");
-    await waitFor(() => expect(shownIds()).toEqual(ids(FILTERED)));
-    const id = ids(FILTERED)[0] ?? "";
+    await waitFor(() => expect(rowsOf(text.all)).toEqual(expected(FILTERED)));
+    const id = recordedPage(run, FILTERED).items[0]?.id ?? "";
     await user.click(within(region(text.all)).getByRole("link", { name: id }));
     expect(app.path()).toBe(`/r/${run}/candidates/${encodeURIComponent(id)}`);
   });

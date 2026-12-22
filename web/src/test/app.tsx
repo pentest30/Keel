@@ -12,6 +12,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Annotation, DossierDetail, DossierList, Excerpt } from "@/lib/api";
 import type { Report } from "@/report/types.gen";
 import { recordedAnswers } from "./runs";
+// The interface loads these when a run opens: loaded here first, so that no test waits for it.
+import "@/screens/runs";
 
 export const FIXTURES = resolve(import.meta.dirname, "../../../tests/fixtures/report");
 

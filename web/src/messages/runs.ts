@@ -27,16 +27,17 @@ const OUTCOME: Readonly<Record<Outcome, string>> = {
 
 const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
   solutions: "At least one design holds every property within the model's scope.",
-  conditional_only: "Every design that holds depends on a capability declared unknown.",
+  conditional_only:
+    "No design is verified; some hold under an assumption not established, such as a capability declared unknown.",
   no_valid_solution: "No design holds every property under the stated constraints.",
-  inconclusive: "No design is verified, and some candidates are not settled.",
+  inconclusive: "No design is verified, and some candidates are not settled or not examined.",
 };
 
 const VERDICT_TEXT: Readonly<Record<EngineVerdict, string>> = {
   VERIFIED: "every property holds within the model's scope",
-  REJECTED: "a property is violated, with a counterexample",
-  CONDITIONAL: "depends on a capability declared unknown",
-  INCONCLUSIVE: "not settled: a budget was reached",
+  REJECTED: "a property is violated, or a hard constraint is not met",
+  CONDITIONAL: "holds under an assumption not established, such as a capability declared unknown",
+  INCONCLUSIVE: "not settled: a budget was reached, or something is missing to conclude",
   UNKNOWN: "holds in the model, which leaves out traces the system may take",
   NOT_EVALUATED: "not checked: an earlier violation already rejects the design",
 };
@@ -106,7 +107,7 @@ export const runsText = {
     minimalText:
       "Each holds every property within the model's scope; no smaller verified design is inside it.",
     conditional: "Conditional designs",
-    conditionalText: "Each would hold if the capabilities it names were available.",
+    conditionalText: "Each holds under the assumptions it lists, which are not established.",
     unnamed: "Unnamed composition",
     evidence: "Evidence and properties",
     evidenceOf: (id: string) => `Evidence and properties of ${id}`,
