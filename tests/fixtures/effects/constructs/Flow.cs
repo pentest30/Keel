@@ -95,6 +95,32 @@ public sealed class Flow(IQueryable<string> rows, IStep<int> step, INobody nobod
         _ = new FileTrace();
     }
 
+    public async Task Walks(Rows rows, Sequence sequence, Iterated iterated, IScope scope, IElsewhere elsewhere)
+    {
+        foreach (var row in rows)
+        {
+            File.Delete("row.txt");
+        }
+
+        foreach (var n in sequence)
+        {
+        }
+
+        foreach (var n in iterated)
+        {
+        }
+
+        using var quiet = new Quiet();
+        await using var later = new Later();
+        using (scope)
+        {
+        }
+
+        foreach (var row in elsewhere)
+        {
+        }
+    }
+
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> _shared = new();
 
     private static void OnTick(object? sender, System.Timers.ElapsedEventArgs e) => File.Delete("tick.txt");
@@ -151,4 +177,98 @@ public sealed class Held : IDisposable
     private readonly FileStream _file = File.OpenRead("held.txt");
 
     public void Dispose() => _file.Dispose();
+}
+
+// Enumerators written by hand: each turn of a `foreach` runs the code in them.
+public sealed class Rows
+{
+    public RowEnumerator GetEnumerator() => new();
+}
+
+public sealed class RowEnumerator : IDisposable
+{
+    public string Current => File.ReadAllText("current.txt");
+
+    public bool MoveNext() => File.Exists("next.txt");
+
+    void IDisposable.Dispose() => File.Delete("rows.txt");
+}
+
+// No class of the code implements it, but the enumerator is known.
+public interface IElsewhere
+{
+    RowEnumerator GetEnumerator();
+}
+
+public sealed class Sequence : IEnumerable<int>
+{
+    public IEnumerator<int> GetEnumerator() => new Numbers();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+public sealed class Numbers : IEnumerator<int>
+{
+    public int Current => 0;
+
+    object System.Collections.IEnumerator.Current => Current;
+
+    public bool MoveNext() => File.Exists("numbers.txt");
+
+    public void Reset()
+    {
+    }
+
+    public void Dispose() => File.Delete("numbers.txt");
+}
+
+public sealed class Texts : IEnumerator<string>
+{
+    public string Current => "";
+
+    object System.Collections.IEnumerator.Current => Current;
+
+    public bool MoveNext() => File.Exists("texts.txt");
+
+    public void Reset()
+    {
+    }
+
+    public void Dispose()
+    {
+    }
+}
+
+public sealed class Iterated : IEnumerable<int>
+{
+    IEnumerator<int> IEnumerable<int>.GetEnumerator()
+    {
+        yield return File.ReadAllText("iterated.txt").Length;
+    }
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!;
+}
+
+// `using` runs the interface's method, even when a public one has the same name.
+public sealed class Quiet : IDisposable
+{
+    public void Dispose() => File.Delete("not-this-one.txt");
+
+    void IDisposable.Dispose() => File.Create("quiet.txt");
+}
+
+public sealed class Later : IAsyncDisposable
+{
+    ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        File.Delete("later.txt");
+        return default;
+    }
+}
+
+public interface IScope : IDisposable;
+
+public sealed class FileScope : IScope
+{
+    void IDisposable.Dispose() => File.Delete("scope.txt");
 }

@@ -6,13 +6,14 @@
     "Constructs.Flow.Run",
     "Constructs.Flow.Catches",
     "Constructs.Flow.Shares",
-    "Constructs.Flow.Borrows"
+    "Constructs.Flow.Borrows",
+    "Constructs.Flow.Walks"
   ],
   "read": {
     "projects": 1,
     "files": 1,
-    "methods_reached": 17,
-    "properties": 0,
+    "methods_reached": 34,
+    "properties": 1,
     "operators": 0,
     "compile_errors": 1
   },
@@ -87,7 +88,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 127,
+      "line": 153,
       "quote": "File.Delete(\"number.txt\")"
     },
     {
@@ -106,7 +107,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 137,
+      "line": 163,
       "quote": "File.Delete(\"base.txt\")"
     },
     {
@@ -115,7 +116,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 137,
+      "line": 163,
       "quote": "File.Delete(\"base.txt\")"
     },
     {
@@ -124,7 +125,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 145,
+      "line": 171,
       "quote": "File.Delete(\"derived.txt\")"
     },
     {
@@ -230,7 +231,7 @@
       "form": "call",
       "callee": "System.IO.Stream.Dispose",
       "source": "Flow.cs",
-      "line": 153,
+      "line": 179,
       "quote": "_file.Dispose()"
     },
     {
@@ -239,7 +240,7 @@
       "form": "call",
       "callee": "System.IO.File.OpenRead",
       "source": "Flow.cs",
-      "line": 151,
+      "line": 177,
       "quote": "File.OpenRead(\"held.txt\")"
     },
     {
@@ -339,7 +340,7 @@
       "form": "call",
       "callee": "System.IO.File.AppendAllText",
       "source": "Flow.cs",
-      "line": 105,
+      "line": 131,
       "quote": "File.AppendAllText(\"trace.txt\", value)"
     },
     {
@@ -357,7 +358,7 @@
       "form": "call",
       "callee": "System.IO.File.WriteAllText",
       "source": "Flow.cs",
-      "line": 112,
+      "line": 138,
       "quote": "File.WriteAllText(\"progress.txt\", \"\")"
     },
     {
@@ -375,7 +376,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 100,
+      "line": 126,
       "quote": "File.Delete(\"tick.txt\")"
     },
     {
@@ -421,8 +422,150 @@
       "form": "call",
       "callee": "System.IO.StringWriter.new",
       "source": "Flow.cs",
-      "line": 103,
+      "line": 129,
       "quote": "FileTrace"
+    },
+    {
+      "id": "Flow.Walks",
+      "place": "Constructs.Flow.Walks",
+      "form": "entry",
+      "callee": "Constructs.Flow.Walks",
+      "source": "Flow.cs",
+      "line": 98,
+      "quote": "public async Task Walks(Rows rows, Sequence sequence, Iterated iterated, IScope scope, IElsewhere elsewhere)"
+    },
+    {
+      "id": "Flow.Walks > RowEnumerator.MoveNext#1 > File.Exists#1",
+      "place": "Constructs.RowEnumerator.MoveNext > File.Exists#1",
+      "form": "call",
+      "callee": "System.IO.File.Exists",
+      "source": "Flow.cs",
+      "line": 192,
+      "quote": "File.Exists(\"next.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Walks > RowEnumerator.Current.get#1 > File.ReadAllText#1",
+      "place": "Constructs.RowEnumerator.Current.get > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Flow.cs",
+      "line": 190,
+      "quote": "File.ReadAllText(\"current.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Walks > RowEnumerator.Dispose#1 > File.Delete#1",
+      "place": "Constructs.RowEnumerator.Dispose > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 194,
+      "quote": "File.Delete(\"rows.txt\")"
+    },
+    {
+      "id": "Flow.Walks > File.Delete#1",
+      "place": "Constructs.Flow.Walks > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 102,
+      "quote": "File.Delete(\"row.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Walks > Numbers.MoveNext#1 > File.Exists#1",
+      "place": "Constructs.Numbers.MoveNext > File.Exists#1",
+      "form": "call",
+      "callee": "System.IO.File.Exists",
+      "source": "Flow.cs",
+      "line": 216,
+      "quote": "File.Exists(\"numbers.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Walks > Numbers.Dispose#1 > File.Delete#1",
+      "place": "Constructs.Numbers.Dispose > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 222,
+      "quote": "File.Delete(\"numbers.txt\")"
+    },
+    {
+      "id": "Flow.Walks > Iterated.GetEnumerator#1 > File.ReadAllText#1",
+      "place": "Constructs|M:Constructs.Iterated.System#Collections#Generic#IEnumerable{System#Int32}#GetEnumerator > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Flow.cs",
+      "line": 246,
+      "quote": "File.ReadAllText(\"iterated.txt\")"
+    },
+    {
+      "id": "Flow.Walks > Quiet.Dispose#1 > File.Create#1",
+      "place": "Constructs|M:Constructs.Quiet.System#IDisposable#Dispose > File.Create#1",
+      "form": "call",
+      "callee": "System.IO.File.Create",
+      "source": "Flow.cs",
+      "line": 257,
+      "quote": "File.Create(\"quiet.txt\")"
+    },
+    {
+      "id": "Flow.Walks > Later.DisposeAsync#1 > File.Delete#1",
+      "place": "Constructs.Later.DisposeAsync > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 264,
+      "quote": "File.Delete(\"later.txt\")"
+    },
+    {
+      "id": "Flow.Walks > FileScope.Dispose#1 > File.Delete#1",
+      "place": "Constructs.FileScope.Dispose > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 273,
+      "quote": "File.Delete(\"scope.txt\")"
+    },
+    {
+      "id": "Flow.Walks > IElsewhere.GetEnumerator#1",
+      "place": "Constructs.Flow.Walks > IElsewhere.GetEnumerator#1",
+      "form": "call",
+      "callee": "Constructs.IElsewhere.GetEnumerator",
+      "source": "Flow.cs",
+      "line": 119,
+      "quote": "elsewhere",
+      "unresolved": "no implementation in the loaded projects"
+    },
+    {
+      "id": "Flow.Walks > RowEnumerator.MoveNext#2 > File.Exists#1",
+      "place": "Constructs.RowEnumerator.MoveNext > File.Exists#1",
+      "form": "call",
+      "callee": "System.IO.File.Exists",
+      "source": "Flow.cs",
+      "line": 192,
+      "quote": "File.Exists(\"next.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Walks > RowEnumerator.Current.get#2 > File.ReadAllText#1",
+      "place": "Constructs.RowEnumerator.Current.get > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Flow.cs",
+      "line": 190,
+      "quote": "File.ReadAllText(\"current.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Walks > RowEnumerator.Dispose#2 > File.Delete#1",
+      "place": "Constructs.RowEnumerator.Dispose > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 194,
+      "quote": "File.Delete(\"rows.txt\")"
     }
   ],
   "not_reached": [
@@ -446,7 +589,7 @@
     {
       "member": "FileTrace.ToString",
       "source": "Flow.cs",
-      "line": 107,
+      "line": 133,
       "callees": [
         "System.IO.File.ReadAllText"
       ]
@@ -454,7 +597,23 @@
     {
       "member": "TextStep.Do",
       "source": "Flow.cs",
-      "line": 132,
+      "line": 158,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    },
+    {
+      "member": "Texts.MoveNext",
+      "source": "Flow.cs",
+      "line": 231,
+      "callees": [
+        "System.IO.File.Exists"
+      ]
+    },
+    {
+      "member": "Quiet.Dispose",
+      "source": "Flow.cs",
+      "line": 255,
       "callees": [
         "System.IO.File.Delete"
       ]

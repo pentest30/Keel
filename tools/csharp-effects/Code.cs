@@ -154,6 +154,55 @@ public sealed class Code
             : (bodies, []);
     }
 
+    /// <summary>
+    /// The methods that run when a member of an interface nearly every type has, which
+    /// <see cref="Targets"/> does not follow, is called on an object given as
+    /// <paramref name="given"/>: those of the classes of the code that this object may be.
+    /// </summary>
+    public (IReadOnlyList<IMethodSymbol> Followed, IReadOnlyList<IMethodSymbol> Left) TargetsOn(
+        ITypeSymbol given, IMethodSymbol member)
+    {
+        var found = new Dictionary<string, IMethodSymbol>();
+        foreach (var type in AllTypes.Where(t => t.TypeKind != TypeKind.Interface && MayBeA(t, given)))
+        {
+            foreach (var i in type.AllInterfaces.Where(i => Same(i, member.ContainingType)))
+            {
+                var called = i.GetMembers().OfType<IMethodSymbol>().First(m => Key(m) == Key(member));
+                if (type.FindImplementationForInterfaceMember(called) is IMethodSymbol own
+                    && (Sent(type, own) ?? own) is { IsAbstract: false } m && InCode(m))
+                {
+                    found.TryAdd(Key(m), Definition(m));
+                }
+            }
+        }
+
+        return ([.. found.Values.Where(MayRun)], [.. found.Values.Where(m => !MayRun(m))]);
+    }
+
+    private static bool MayBeA(INamedTypeSymbol type, ITypeSymbol given)
+    {
+        if (given is not INamedTypeSymbol to)
+        {
+            return false;
+        }
+
+        if (to.TypeKind == TypeKind.Interface)
+        {
+            return type.AllInterfaces.Any(i => Same(i, to));
+        }
+
+        var t = type;
+        while (t is not null && !Same(t, to))
+        {
+            t = t.BaseType;
+        }
+
+        return t is not null;
+    }
+
+    private static bool Same(INamedTypeSymbol a, INamedTypeSymbol b) =>
+        a.Name == b.Name && Key(a) == Key(b) && MayBe(a, b);
+
     /// <summary>The method that an object of this class runs when <paramref name="called"/> is
     /// called on it: the last override.</summary>
     public static IMethodSymbol? Sent(INamedTypeSymbol type, IMethodSymbol called)
