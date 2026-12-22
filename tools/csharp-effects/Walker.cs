@@ -253,7 +253,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
 
         var (line, end, quote) = Excerpt(site.Tree, site.Start, site.End, site.At);
         _calls.Add(new Call(
-            id, place, form, site.Callee, site.Overrides, repository.Relative(site.Tree.FilePath), line, end, quote,
+            id, place, form, site.Callee, site.Overrides, site.Request, repository.Relative(site.Tree.FilePath), line, end, quote,
             way.Loop, site.Unresolved, way.GivenTo.Count > 0 ? way.GivenTo : null, readElsewhere, way.Approximate));
     }
 
@@ -269,7 +269,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
         };
         var (line, last, quote) = Excerpt(node.SyntaxTree, start, end, start);
         return new Call(
-            id, code.NameOf(method), "entry", Names.Full(method), null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
+            id, code.NameOf(method), "entry", Names.Full(method), null, null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
             false, null, null, false, null);
     }
 

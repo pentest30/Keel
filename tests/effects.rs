@@ -204,6 +204,48 @@ fn the_reader_and_the_report_follow_a_layered_program() {
     assert_eq!(r.to_decide.len(), at.len());
 }
 
+/// A program whose calls lead to code that the reader cannot find by itself: requests that a
+/// library sends from an attribute.
+#[test]
+fn the_reader_and_the_report_know_calls_without_code() {
+    let v = parsed(&format!("{DIR}/parcels.effects.json"));
+    let r = run(&no_links(), &v);
+    let mut got: Vec<String> = Vec::new();
+    for c in v["calls"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        let effect = r.effects.iter().find(|e| e.id == id);
+        let mut says = Vec::new();
+        if let Some(request) = c.get("request") {
+            says.push(format!("request: {}", request.as_str().unwrap()));
+        }
+        if c.get("unresolved").is_some() {
+            says.push("unresolved".to_string());
+        }
+        got.push(format!(
+            "{} | {id} | {} | {}",
+            c["form"].as_str().unwrap(),
+            effect.map_or("none", |e| &e.kind),
+            says.join("; ")
+        ));
+    }
+    for n in v["not_reached"].as_array().unwrap() {
+        for c in n["callees"].as_array().unwrap() {
+            let member = n["member"].as_str().unwrap();
+            got.push(format!(
+                "not reached | {member} | {} |",
+                c.as_str().unwrap()
+            ));
+        }
+    }
+    let got: Vec<&str> = got.iter().map(|l| l.trim_end()).collect();
+    assert_eq!(got, expected_list("parcels"));
+    let shown = render(&r);
+    assert!(
+        shown.contains("      request: DELETE /parcels/{id}\n"),
+        "{shown}"
+    );
+}
+
 /// The mark follows the function given, not the method that is called: the same request is
 /// repeated on one path and not on another.
 #[test]

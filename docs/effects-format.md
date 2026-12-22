@@ -17,6 +17,7 @@ keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--j
 An example: the program in `tests/fixtures/effects/accounts/`, its inventory and its links beside it,
 and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, beside it, holds the
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
+`parcels/` holds calls whose code is not in the project.
 
 ## 1. Reading a flow
 
@@ -32,6 +33,11 @@ are read too. The handler's own project may only know interfaces.
   project may run it. A library's own method is listed, and the implementations
   the code gives it are followed too, except through what nearly every type has (`IDisposable`,
   `IEquatable`, collections, the methods of `object`).
+- **A request that Refit sends** is `http`, though the code holds no body for it. It is known by the
+  attribute of the interface's method, `[Get("/parcels/{id}")]` for example: one of Refit's, or one
+  that derives from `Refit.HttpMethodAttribute`. The name of the interface says nothing: without the
+  attribute, the call is not resolved. When a class of the code implements the interface too, both are
+  listed, the request and what this class does.
 - **Calls that no parenthesis shows** are read: `foreach` over a query, a query handed over as a plain
   sequence, `using`, `lock`, indexers, property bodies, subscriptions to a library's event, the
   initializers and base constructors of what is created.
@@ -99,6 +105,7 @@ Written by the reader, never by hand.
 | `form` | `entry`, `call`, `catch` or `recursion` |
 | `callee` | the method's full name without type arguments, or the exception caught |
 | `overrides` | the methods of base types it overrides, if any |
+| `request` | the HTTP request that the callee is declared to be, as its attribute says: `GET /parcels/{id}`. The verb is the attribute's name when the attribute is not one of Refit's |
 | `source`, `line`, `end_line`, `quote` | as in a citation |
 | `loop` | true when a loop repeats the path. A hand-written retry is not recognized as one |
 | `unresolved` | why the reader does not know what is called |
@@ -132,10 +139,11 @@ Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
 - **What works on something already listed is `none`**: reading the body of a reply, the rows of a
   reader, a call marked `read_elsewhere`.
 - **An effect is "retried by" a call** when `given_to` leads to one whose kind is `retry`.
-- **The kind comes from the name.** `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
+- **The kind comes from the name**, except for a call that has a `request`: it is `http`, so a
+  `callee` of the links does not set it aside. `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
   the quote.
-- **Few rules for packages are covered by the repository's tests**: Polly's, and how MediatR's events
-  are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
+- **Few rules for packages are covered by the repository's tests**: Polly's, Refit's attributes, and
+  how MediatR's events are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
   StackExchange.Redis, Confluent.Kafka, RabbitMQ.Client, MassTransit and SignalR. Those left (SqlClient, Azure, AWS, Hangfire, Quartz,
   NServiceBus, gRPC...) were not. A misspelt rule gives `unknown`, which shows.
 
@@ -218,7 +226,9 @@ lines for a replay, and the report lists the events of the map that no effect gi
   call is made once.
 - **Mediators other than MediatR's events**: `ISender.Send`, its pipelines and other libraries stay
   unknown; their handlers are in `not_reached`. An event built by reflection leads to no handler.
-- **Generated code**: source generators are not run. Their methods are listed as not resolved.
+- **Generated code**: source generators are not run. Their methods are listed as not resolved, except
+  Refit's requests. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
+  or headers set elsewhere (`[PathPrefix]`, the client's base address) are not in `request`.
 - **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
   over, not where it is read. A collection that the code writes itself and reads through
   `IEnumerable`, `IList` or `IDictionary` is not followed: what it does shows only in `not_reached`.

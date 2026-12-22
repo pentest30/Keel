@@ -42,6 +42,9 @@ public sealed record Site(
     /// <summary>The parameter whose function this call runs.</summary>
     public int? Runs { get; init; }
 
+    /// <summary>The HTTP request that the method called is declared to be.</summary>
+    public string? Request { get; init; }
+
     /// <summary>What a mediator is given to send.</summary>
     public Event? Event { get; init; }
 
@@ -317,9 +320,12 @@ public sealed class Bodies(Code code)
         private void Called(IMethodSymbol method, bool isVirtual, SyntaxNode syntax)
         {
             var library = !code.InCode(method);
-            if (library)
+            // A class of the code may implement a declared request too: the generated one is no less there.
+            var request = Requests.Of(method);
+            if (library || request is not null)
             {
                 Outside(method, syntax, null);
+                Sites[^1] = Sites[^1] with { Request = request };
             }
 
             var itself = self is not null && !method.IsStatic && OnItself(_now) ? self : null;
@@ -327,7 +333,7 @@ public sealed class Bodies(Code code)
                 ? code.Targets(method, isVirtual)
                 : (Code.Sent(itself, method) is { IsAbstract: false } m && code.InCode(m) ? [Code.Definition(m)] : [], []);
             Left.AddRange(left);
-            if (targets.Count == 0 && !library)
+            if (targets.Count == 0 && !library && request is null)
             {
                 if (left.Count > 0)
                 {

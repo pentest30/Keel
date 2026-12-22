@@ -1,0 +1,132 @@
+{
+  "format": 1,
+  "program": "parcels",
+  "commit": "v1",
+  "entries": [
+    "Parcels.Flow.Calls"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 3,
+    "methods_reached": 2,
+    "properties": 0,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Flow.Calls",
+      "place": "Parcels.Flow.Calls",
+      "form": "entry",
+      "callee": "Parcels.Flow.Calls",
+      "source": "Flow.cs",
+      "line": 6,
+      "quote": "public async Task Calls(IParcelsApi parcels, ILabelsApi labels, IRatesApi rates)"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.FindAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.FindAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.FindAsync",
+      "request": "GET /parcels/{id}",
+      "source": "Flow.cs",
+      "line": 8,
+      "quote": "parcels.FindAsync(\"1\")"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.RemoveAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.RemoveAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.RemoveAsync",
+      "request": "DELETE /parcels/{id}",
+      "source": "Flow.cs",
+      "line": 9,
+      "quote": "parcels.RemoveAsync(\"1\")"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.SearchAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.SearchAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.SearchAsync",
+      "request": "Search /parcels",
+      "source": "Flow.cs",
+      "line": 10,
+      "quote": "parcels.SearchAsync(\"late\")"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.CountAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.CountAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.CountAsync",
+      "request": "HEAD",
+      "source": "Flow.cs",
+      "line": 11,
+      "quote": "parcels.CountAsync()"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.PingAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.PingAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.PingAsync",
+      "source": "Flow.cs",
+      "line": 12,
+      "quote": "parcels.PingAsync()",
+      "unresolved": "no implementation in the loaded projects"
+    },
+    {
+      "id": "Flow.Calls > ILabelsApi.PrintAsync#1",
+      "place": "Parcels.Flow.Calls > ILabelsApi.PrintAsync#1",
+      "form": "call",
+      "callee": "Parcels.ILabelsApi.PrintAsync",
+      "source": "Flow.cs",
+      "line": 13,
+      "quote": "labels.PrintAsync()",
+      "unresolved": "no implementation in the loaded projects"
+    },
+    {
+      "id": "Flow.Calls > IRatesApi.TodayAsync#1",
+      "place": "Parcels.Flow.Calls > IRatesApi.TodayAsync#1",
+      "form": "call",
+      "callee": "Parcels.IRatesApi.TodayAsync",
+      "request": "GET /rates",
+      "source": "Flow.cs",
+      "line": 14,
+      "quote": "rates.TodayAsync()"
+    },
+    {
+      "id": "Flow.Calls > StoredRates.TodayAsync#1 > File.ReadAllTextAsync#1",
+      "place": "Parcels.StoredRates.TodayAsync > File.ReadAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllTextAsync",
+      "source": "Clients.cs",
+      "line": 51,
+      "quote": "File.ReadAllTextAsync(\"rates.txt\")"
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "SearchAttribute.new",
+      "source": "Clients.cs",
+      "line": 30,
+      "callees": [
+        "Refit.HttpMethodAttribute.new"
+      ]
+    },
+    {
+      "member": "SearchAttribute.Method.get",
+      "source": "Clients.cs",
+      "line": 32,
+      "callees": [
+        "System.Net.Http.HttpMethod.new"
+      ]
+    },
+    {
+      "member": "Forgotten.ClearAsync",
+      "source": "Clients.cs",
+      "line": 56,
+      "callees": [
+        "Parcels.IParcelsApi.RemoveAsync"
+      ]
+    }
+  ]
+}

@@ -28,6 +28,9 @@ const ENTRY: &str = "entry";
 const SWALLOW: &str = "swallow";
 const UNKNOWN: &str = "unknown";
 const NONE: &str = "none";
+/// What the inventory itself can say of a call: a method declared as a request has a name of
+/// the code, which no catalogue knows.
+const HTTP: &str = "http";
 /// A call that may run again the function it is given.
 const RETRY: &str = "retry";
 
@@ -67,6 +70,8 @@ struct Call {
     callee: String,
     #[serde(default)]
     overrides: Vec<String>,
+    /// The HTTP request that the method called is declared to be: its verb and its route.
+    request: Option<String>,
     source: String,
     line: u32,
     end_line: Option<u32>,
@@ -250,6 +255,9 @@ impl Catalogue {
         }
         if c.unresolved.is_some() {
             return UNKNOWN;
+        }
+        if c.request.is_some() {
+            return HTTP;
         }
         if let Some(kind) = self.find(&c.callee) {
             return kind;
@@ -462,6 +470,9 @@ pub struct Effect {
     pub place: String,
     pub kind: String,
     pub callee: String,
+    /// The HTTP request it is declared to be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
     pub source: String,
     pub line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -683,6 +694,7 @@ pub fn report(
             place: c.place.clone(),
             kind: kind.to_string(),
             callee: c.callee.clone(),
+            request: c.request.clone(),
             source: c.source.clone(),
             line: c.line,
             end_line: c.end_line,
@@ -900,6 +912,9 @@ fn show(out: &mut String, group: &[&Effect], here: &[&Effect]) {
     };
     let _ = writeln!(out, "  {:<15} {}{repeated}", e.kind, e.lines());
     let _ = writeln!(out, "      {}", e.quote);
+    if let Some(request) = &e.request {
+        let _ = writeln!(out, "      request: {request}");
+    }
     if here.len() > 1 {
         let _ = writeln!(out, "      place: {}", e.place);
         let others: Vec<String> = [

@@ -1,0 +1,17 @@
+# What the reader must list for tests/fixtures/effects/parcels, and the kind Keel gives each line,
+# written before the reader knew these shapes and before it was run on them.
+# Corrected after a run of the reader as it was: the base constructor that SearchAttribute names.
+# form | id | kind | what else the line says
+# `request`: the verb and the route that the attribute of the method called gives.
+entry | Flow.Calls | entry |
+call | Flow.Calls > IParcelsApi.FindAsync#1 | http | request: GET /parcels/{id}
+call | Flow.Calls > IParcelsApi.RemoveAsync#1 | http | request: DELETE /parcels/{id}
+call | Flow.Calls > IParcelsApi.SearchAsync#1 | http | request: Search /parcels
+call | Flow.Calls > IParcelsApi.CountAsync#1 | http | request: HEAD
+call | Flow.Calls > IParcelsApi.PingAsync#1 | unknown | unresolved
+call | Flow.Calls > ILabelsApi.PrintAsync#1 | unknown | unresolved
+call | Flow.Calls > IRatesApi.TodayAsync#1 | http | request: GET /rates
+call | Flow.Calls > StoredRates.TodayAsync#1 > File.ReadAllTextAsync#1 | file |
+not reached | SearchAttribute.new | Refit.HttpMethodAttribute.new |
+not reached | SearchAttribute.Method.get | System.Net.Http.HttpMethod.new |
+not reached | Forgotten.ClearAsync | Parcels.IParcelsApi.RemoveAsync |
