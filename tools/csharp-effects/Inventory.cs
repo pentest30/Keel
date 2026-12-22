@@ -42,7 +42,10 @@ public sealed record ReadScope(
 /// One line of the inventory. <c>Form</c> is <c>entry</c>, <c>call</c>, <c>catch</c> or
 /// <c>recursion</c>; <c>Id</c> is the path, <c>Place</c> the method that holds the call and the
 /// call in it, the same for every path; <c>Callee</c> is what is called, or the exception caught;
-/// <c>Overrides</c> the methods of base types that the callee overrides.
+/// <c>Overrides</c> the methods of base types that the callee overrides; <c>GivenTo</c> the places
+/// of the library calls that receive the function this call is written in; <c>ReadElsewhere</c>
+/// says that the function it runs is written where the caller hands it over; <c>Approximate</c>
+/// why the path may be wrong.
 /// </summary>
 public sealed record Call(
     string Id,
@@ -55,7 +58,10 @@ public sealed record Call(
     int? EndLine,
     string Quote,
     bool Loop,
-    string? Unresolved);
+    string? Unresolved,
+    IReadOnlyList<string>? GivenTo,
+    bool ReadElsewhere,
+    string? Approximate);
 
 /// <summary>A method that a call of the flow would run if a class existed for it, and why it is left out.</summary>
 public sealed record NotFollowed(string Member, string Source, int Line, string Why);

@@ -108,7 +108,7 @@ All 13 steps are covered.
 |---|---|
 | Reflection, `dynamic`, delegates from elsewhere | the call is listed as unknown, not what it runs |
 | Injection picks one implementation | all are followed: too many effects rather than too few |
-| A mediator that dispatches to a handler | the dispatch is unknown, the handler is in `not_reached` |
+| A mediator that dispatches to a handler (changed since: see the end) | the dispatch is unknown, the handler is in `not_reached` |
 | Middleware, interceptors, hosted services, consumers | those that call outside are in `not_reached`, until named as entries |
 | Behaviour configured at startup (a retry policy from a package) | not seen, unless the startup method is an entry |
 | Inside libraries: retries of a driver, several statements in one save | one call, one effect |
@@ -200,3 +200,22 @@ Out of scope: extracting a model, Java, instrumenting a program, any change to e
   read by a `foreach`, a recursion, `dynamic`, `lock`...). It is not part of the frozen answers: its
   list was written before each run, then corrected twice after one: the order of the `not reached`
   lines, and a library's base constructor, now listed only where the class is created.
+
+## What a first real flow changed
+
+The reader was tried on a private code base. Four things changed. Each has a case written for it in
+`tests/fixtures/effects/layers/`. The expected list of its first four entries was committed before the
+reader knew these shapes; the fifth, `Flow.Doubts`, came with the code.
+
+- **A body that no class can run is left out**, and named in `not_followed`.
+- **A decision may cover a place in the code** instead of one path. Section 1 keeps the paths apart so
+  that a forgotten call shows; a decision on a place gives that up, so it holds the number of paths it
+  was taken for, and another number shows as changed.
+- **A call says when a retry may repeat it.** The reader only records which calls receive the function
+  it is written in; the catalogue knows which of them retry.
+- **A `dynamic` argument and MediatR's events are followed.** For an event known only as an interface
+  the handlers are a guess, and marked so.
+
+Two more things were found on the way. A call to a delegate type declared in the code was not listed
+at all: it is now. The expected list of the layered program missed one line, the constructor of
+`object`, which the reader already listed: its header says so.

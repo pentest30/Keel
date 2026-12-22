@@ -42,6 +42,17 @@ public sealed class Flow
         pending.Add(new OrderBilled("1"));
         await pending.SendAsync(stop);
     }
+
+    public async Task Doubts(Notify notify, Steps steps, IShop shop, Pending pending, CancellationToken stop)
+    {
+        notify("doubts");
+        Func<CancellationToken, Task> later = shop.BillAsync;
+        later = async token => await shop.OrderAsync(token);
+        await steps.RunAsync("later", later, stop);
+        await pending.Tell(new Unheard("1"), stop);
+    }
 }
+
+public delegate void Notify(string text);
 
 public sealed class OrderUnit : UnitOf<OrderPlaced>;

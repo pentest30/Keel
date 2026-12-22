@@ -50,7 +50,7 @@ read_flow constructs constructs Constructs.csproj \
   Constructs.Flow.Run Constructs.Flow.Catches Constructs.Flow.Shares Constructs.Flow.Borrows \
   & pids+=($!)
 read_flow layers layers src/Layers.App/Layers.App.csproj \
-  Layers.Flow.Saves Layers.Flow.Retries Layers.Flow.Relays Layers.Flow.Publishes \
+  Layers.Flow.Saves Layers.Flow.Retries Layers.Flow.Relays Layers.Flow.Publishes Layers.Flow.Doubts \
   & pids+=($!)
 read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)

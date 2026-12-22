@@ -28,6 +28,8 @@ const ENTRY: &str = "entry";
 const SWALLOW: &str = "swallow";
 const UNKNOWN: &str = "unknown";
 const NONE: &str = "none";
+/// A call that may run again the function it is given.
+const RETRY: &str = "retry";
 
 // ---------------------------------------------------------------- the inventory
 
@@ -72,6 +74,14 @@ struct Call {
     #[serde(default, rename = "loop")]
     in_loop: bool,
     unresolved: Option<String>,
+    /// The places of the calls that receive the function this one is written in.
+    #[serde(default)]
+    given_to: Vec<String>,
+    /// What it runs is a function written where the caller hands it over, and listed there.
+    #[serde(default)]
+    read_elsewhere: bool,
+    /// Why the path may be wrong.
+    approximate: Option<String>,
 }
 
 /// A method that a call of the flow would run if a class existed for it.
@@ -153,6 +163,11 @@ impl Inventory {
                 ));
             }
         }
+        for (i, c) in raw.calls.iter().enumerate() {
+            if let Some(p) = c.given_to.iter().find(|p| !lines.contains_key(p.as_str())) {
+                return Err(format!("calls[{i}].given_to: no call has the place '{p}'"));
+            }
+        }
         Ok(Inventory {
             program: raw.program,
             commit: raw.commit,
@@ -229,6 +244,9 @@ impl Catalogue {
             Form::Catch => return SWALLOW,
             Form::Recursion => return NONE,
             Form::Call => {}
+        }
+        if c.read_elsewhere {
+            return NONE;
         }
         if c.unresolved.is_some() {
             return UNKNOWN;
@@ -454,6 +472,12 @@ pub struct Effect {
     pub in_loop: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unresolved: Option<String>,
+    /// The retries that may repeat it: it is in a function given to them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub retried_by: Vec<String>,
+    /// Why the path that leads here may be wrong.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approximate: Option<String>,
     pub state: State,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
@@ -618,6 +642,15 @@ pub fn report(
         *all += 1;
         *needed += usize::from(CATALOGUE.kind(c) != NONE || by_path.contains_key(c.id.as_str()));
     }
+    let retries: HashMap<&str, String> = inventory
+        .calls
+        .iter()
+        .filter(|c| CATALOGUE.kind(c) == RETRY)
+        .map(|c| {
+            let at = format!("{} at {}:{}", c.callee, c.source, c.line);
+            (c.place.as_str(), at)
+        })
+        .collect();
     let mut used_callees = BTreeSet::new();
     let mut used_places = HashSet::new();
     let mut effects = Vec::new();
@@ -656,6 +689,12 @@ pub fn report(
             quote: c.quote.clone(),
             in_loop: c.in_loop,
             unresolved: c.unresolved.clone(),
+            retried_by: c
+                .given_to
+                .iter()
+                .filter_map(|p| retries.get(p.as_str()).cloned())
+                .collect(),
+            approximate: c.approximate.clone(),
             state: State::Undecided,
             steps: Vec::new(),
             why: None,
@@ -841,6 +880,7 @@ fn told_together(a: &Effect, b: &Effect) -> bool {
         && a.why == b.why
         && a.was == b.was
         && a.was_paths == b.was_paths
+        && a.retried_by == b.retried_by
 }
 
 /// ` on 2 of 8 paths`, when it is not all of them.
@@ -895,6 +935,21 @@ fn show(out: &mut String, group: &[&Effect], here: &[&Effect]) {
     }
     if let Some(u) = &e.unresolved {
         let _ = writeln!(out, "      not resolved: {u}");
+    }
+    for r in &e.retried_by {
+        let _ = writeln!(out, "      retried by: {r}");
+    }
+    // Each reason once, with the number of paths it holds for.
+    let mut doubts: Vec<(&String, usize)> = Vec::new();
+    for a in group.iter().filter_map(|e| e.approximate.as_ref()) {
+        match doubts.iter_mut().find(|(said, _)| *said == a) {
+            Some((_, n)) => *n += 1,
+            None => doubts.push((a, 1)),
+        }
+    }
+    for (a, n) in doubts {
+        let on = on_paths(n, group.len());
+        let _ = writeln!(out, "      approximate: {a}{on}");
     }
     if let Some(was) = &e.was {
         let _ = writeln!(out, "      decided when it read: {was}");

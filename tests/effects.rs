@@ -111,13 +111,22 @@ fn a_write_inside_a_stored_procedure_is_never_shown() {
     assert!(!render(&r).contains(text));
 }
 
-#[test]
-fn the_reader_lists_what_no_parenthesis_shows() {
-    let v = parsed(&format!("{DIR}/constructs.effects.json"));
+/// The lines of an expected list, comments and the spaces at the end left out.
+fn expected_list(name: &str) -> Vec<String> {
+    let list = read(&format!("{DIR}/{name}.expected.txt"));
+    let lines = list.lines().filter(|l| !l.starts_with('#'));
+    lines.map(|l| l.trim_end().to_string()).collect()
+}
+
+/// The calls of an inventory and the methods not reached, as an expected list writes them.
+fn listed(v: &Value, flags: &[&str]) -> Vec<String> {
     let mut got: Vec<String> = Vec::new();
     for c in v["calls"].as_array().unwrap() {
-        let flags = ["loop", "unresolved"].into_iter();
-        let flags: Vec<&str> = flags.filter(|f| c.get(f).is_some()).collect();
+        let flags: Vec<&str> = flags
+            .iter()
+            .copied()
+            .filter(|f| c.get(f).is_some())
+            .collect();
         got.push(format!(
             "{} | {} | {} | {}",
             c["form"].as_str().unwrap(),
@@ -135,14 +144,107 @@ fn the_reader_lists_what_no_parenthesis_shows() {
             ));
         }
     }
-    let got: Vec<&str> = got.iter().map(|l| l.trim_end()).collect();
-    let want = read(&format!("{DIR}/constructs.expected.txt"));
-    let want: Vec<&str> = want
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .map(str::trim_end)
+    got.iter().map(|l| l.trim_end().to_string()).collect()
+}
+
+#[test]
+fn the_reader_lists_what_no_parenthesis_shows() {
+    let v = parsed(&format!("{DIR}/constructs.effects.json"));
+    let got = listed(&v, &["loop", "unresolved"]);
+    assert_eq!(got, expected_list("constructs"));
+}
+
+/// The links file that decides nothing.
+fn no_links() -> Value {
+    json!({"format": 1, "sketch": "account", "links": [], "outside": []})
+}
+
+/// A layered program: bodies no class can run, one body on many paths, a helper that retries
+/// what it is given, dynamic arguments, events sent through a mediator.
+#[test]
+fn the_reader_and_the_report_follow_a_layered_program() {
+    let v = parsed(&format!("{DIR}/layers.effects.json"));
+    let flags = ["loop", "unresolved", "read_elsewhere", "approximate"];
+    let mut got = listed(&v, &flags);
+    // After the flags, the calls that receive the function each call is written in.
+    for (line, c) in got.iter_mut().zip(v["calls"].as_array().unwrap()) {
+        let given: Vec<&str> = match c.get("given_to") {
+            Some(g) => g
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect(),
+            None => Vec::new(),
+        };
+        *line = format!("{line} | {}", given.join(", "));
+        *line = line.trim_end().to_string();
+    }
+    let left = v["not_followed"].as_array().unwrap().iter();
+    let left: Vec<String> = left
+        .map(|n| format!("not followed | {}", n["member"].as_str().unwrap()))
         .collect();
-    assert_eq!(got, want);
+    let calls = v["calls"].as_array().unwrap().len();
+    got.splice(calls..calls, left);
+
+    let r = run(&no_links(), &v);
+    let mut at: Vec<(&str, &str, usize)> = Vec::new();
+    for e in &r.effects {
+        match at.iter_mut().find(|(_, p, _)| *p == e.place) {
+            Some((_, _, n)) => *n += 1,
+            None => at.push((&e.kind, &e.place, 1)),
+        }
+    }
+    let places = at
+        .iter()
+        .map(|(k, p, n)| format!("place | {k} | {n} | {p}"));
+    got.extend(places);
+    assert_eq!(got, expected_list("layers"));
+    // What is left to decide is one line for each of these places.
+    assert_eq!(r.to_decide.len(), at.len());
+}
+
+/// The mark follows the function given, not the method that is called: the same request is
+/// repeated on one path and not on another.
+#[test]
+fn a_call_in_a_function_given_to_a_retry_says_which() {
+    let v = parsed(&format!("{DIR}/layers.effects.json"));
+    let r = run(&no_links(), &v);
+    let by = |id: &str| -> Vec<String> {
+        let e = r.effects.iter().find(|e| e.id == id).unwrap();
+        e.retried_by.clone()
+    };
+    let retry = "Polly.ResiliencePipeline.ExecuteAsync at src/Layers.App/Steps.cs:9";
+    let order =
+        |n: usize| format!("Flow.Retries > HttpShop.OrderAsync#{n} > HttpClient.PostAsync#1");
+    assert_eq!(by(&order(1)), [retry]);
+    assert!(by(&order(3)).is_empty(), "a helper that does not retry");
+    assert!(by(&order(4)).is_empty(), "a call outside any function");
+    let shown = render(&r);
+    // The paths that a retry repeats are told apart from the others.
+    let post: Vec<&str> = shown
+        .split("\n  http ")
+        .filter(|g| g.contains("place: Layers.HttpShop.OrderAsync > "))
+        .collect();
+    assert_eq!(post.len(), 2, "{shown}");
+    assert!(post[0].contains("2 of the 5 paths that lead here; the others: 3 undecided"));
+    assert!(post[0].contains(&format!("retried by: {retry}")));
+    assert!(post[1].contains("3 of the 5 paths that lead here; the others: 2 undecided"));
+    assert!(!post[1].contains("retried by"), "{}", post[1]);
+    let alone =
+        "approximate: sent as IUnheard; the flow builds Unheard, and no project read handles it";
+    assert!(shown.contains(alone), "{shown}");
+    let guess = "approximate: sent as IDomainEvent; the flow builds OrderPlaced on 1 of 2 paths";
+    assert!(shown.contains(guess), "{shown}");
+    assert!(shown.contains("not followed, though a call of the flow may run it"));
+
+    let mut v = v.clone();
+    v["calls"][11]["given_to"] = json!(["Layers.Gone > X.Run#1"]);
+    let e = Inventory::parse(&v.to_string()).unwrap_err();
+    assert!(
+        e.contains("no call has the place 'Layers.Gone > X.Run#1'"),
+        "{e}"
+    );
 }
 
 // ---------------------------------------------------------------- the decisions
@@ -365,7 +467,8 @@ fn a_place_that_is_gone_or_that_changed_shows() {
     links["links"][last]["quote"] = json!("http.SendAsync(request)");
     let r = run(&links, &inventory_json());
     assert_eq!((r.linked, r.changed), (4, 4));
-    links["links"][last]["place"] = json!("Accounts.App.RemoteAccounts.Gone > HttpClient.SendAsync#1");
+    links["links"][last]["place"] =
+        json!("Accounts.App.RemoteAccounts.Gone > HttpClient.SendAsync#1");
     let r = run(&links, &inventory_json());
     assert_eq!(
         r.stale,
@@ -390,7 +493,7 @@ fn a_place_that_is_gone_or_that_changed_shows() {
 /// and put in the links file as it is.
 #[test]
 fn what_is_left_to_decide_comes_by_place() {
-    let none = json!({"format": 1, "sketch": "account", "links": [], "outside": []});
+    let none = no_links();
     let r = run(&none, &inventory_json());
     assert_eq!((r.undecided, r.places, r.places_undecided), (9, 6, 6));
     let mut links = none.clone();

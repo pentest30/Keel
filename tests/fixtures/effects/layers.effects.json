@@ -6,13 +6,14 @@
     "Layers.Flow.Saves",
     "Layers.Flow.Retries",
     "Layers.Flow.Relays",
-    "Layers.Flow.Publishes"
+    "Layers.Flow.Publishes",
+    "Layers.Flow.Doubts"
   ],
   "read": {
     "projects": 2,
     "files": 5,
-    "methods_reached": 16,
-    "properties": 0,
+    "methods_reached": 28,
+    "properties": 2,
     "operators": 0,
     "compile_errors": 0
   },
@@ -126,7 +127,11 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 9,
-      "quote": "action(token)"
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ],
+      "read_elsewhere": true
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#1 > File.WriteAllText#1",
@@ -144,7 +149,10 @@
       "callee": "System.Net.Http.HttpClient.PostAsync",
       "source": "src/Layers.App/Steps.cs",
       "line": 29,
-      "quote": "http.PostAsync(\"order\", null, stop)"
+      "quote": "http.PostAsync(\"order\", null, stop)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#2 > ResiliencePipeline.ExecuteAsync#1",
@@ -162,7 +170,11 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 9,
-      "quote": "action(token)"
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ],
+      "read_elsewhere": true
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#2 > File.WriteAllText#1",
@@ -180,7 +192,10 @@
       "callee": "System.Net.Http.HttpClient.GetAsync",
       "source": "src/Layers.App/Steps.cs",
       "line": 31,
-      "quote": "http.GetAsync(\"bill\", stop)"
+      "quote": "http.GetAsync(\"bill\", stop)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1",
@@ -198,7 +213,11 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 9,
-      "quote": "action(token)"
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ],
+      "read_elsewhere": true
     },
     {
       "id": "Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > File.WriteAllText#1",
@@ -216,7 +235,10 @@
       "callee": "System.Net.Http.HttpClient.GetAsync",
       "source": "src/Layers.App/Steps.cs",
       "line": 31,
-      "quote": "http.GetAsync(\"bill\", stop)"
+      "quote": "http.GetAsync(\"bill\", stop)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#3 > ResiliencePipeline.ExecuteAsync#1",
@@ -234,7 +256,11 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 9,
-      "quote": "action(token)"
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ],
+      "read_elsewhere": true
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#3 > File.WriteAllText#1",
@@ -252,7 +278,10 @@
       "callee": "System.Net.Http.HttpClient.PostAsync",
       "source": "src/Layers.App/Steps.cs",
       "line": 29,
-      "quote": "http.PostAsync(\"order\", null, stop)"
+      "quote": "http.PostAsync(\"order\", null, stop)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#4 > ResiliencePipeline.ExecuteAsync#1",
@@ -270,7 +299,11 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 9,
-      "quote": "action(token)"
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ],
+      "read_elsewhere": true
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#4 > File.WriteAllText#1",
@@ -297,7 +330,10 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 9,
-      "quote": "action(token)"
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Retries > Steps.RunAsync#5 > File.WriteAllText#1",
@@ -315,7 +351,8 @@
       "callee": "System.Func.Invoke",
       "source": "src/Layers.App/Steps.cs",
       "line": 17,
-      "quote": "action(stop)"
+      "quote": "action(stop)",
+      "read_elsewhere": true
     },
     {
       "id": "Flow.Retries > HttpShop.OrderAsync#3 > HttpClient.PostAsync#1",
@@ -342,7 +379,10 @@
       "callee": "System.Net.Http.HttpClient.GetAsync",
       "source": "src/Layers.App/Steps.cs",
       "line": 31,
-      "quote": "http.GetAsync(\"bill\", stop)"
+      "quote": "http.GetAsync(\"bill\", stop)",
+      "given_to": [
+        "Layers.Flow.Retries > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Retries > HttpShop.OrderAsync#4 > HttpClient.PostAsync#1",
@@ -360,7 +400,10 @@
       "callee": "System.Net.Http.HttpClient.GetAsync",
       "source": "src/Layers.App/Steps.cs",
       "line": 31,
-      "quote": "http.GetAsync(\"bill\", stop)"
+      "quote": "http.GetAsync(\"bill\", stop)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
     },
     {
       "id": "Flow.Relays",
@@ -372,14 +415,13 @@
       "quote": "public void Relays(Relay relay, object payload)"
     },
     {
-      "id": "Flow.Relays > Relay.Send#1 > ?Deliver#1",
-      "place": "Layers.Relay.Send > ?Deliver#1",
+      "id": "Flow.Relays > Relay.Send#1 > Relay.Deliver#1 > FileBus.Publish#1 > File.AppendAllText#1",
+      "place": "Layers.FileBus.Publish > File.AppendAllText#1",
       "form": "call",
-      "callee": "?Deliver",
+      "callee": "System.IO.File.AppendAllText",
       "source": "src/Layers.App/Relay.cs",
-      "line": 8,
-      "quote": "Deliver(late, \"orders.txt\")",
-      "unresolved": "dynamic: bound when the program runs"
+      "line": 29,
+      "quote": "File.AppendAllText(topic, \"sent\")"
     },
     {
       "id": "Flow.Relays > Relay.Send#1 > ?Choose#1",
@@ -389,17 +431,25 @@
       "source": "src/Layers.App/Relay.cs",
       "line": 9,
       "quote": "Choose(late)",
-      "unresolved": "dynamic: bound when the program runs"
+      "unresolved": "dynamic: bound when the program runs, to one of 2 methods"
     },
     {
-      "id": "Flow.Relays > Relay.Send#1 > ?Note.new#1",
-      "place": "Layers.Relay.Send > ?Note.new#1",
+      "id": "Flow.Relays > Relay.Send#1 > Note.new#1 > Object.new#1",
+      "place": "Layers.Note.new > Object.new#1",
       "form": "call",
-      "callee": "?Note.new",
+      "callee": "System.Object.new",
       "source": "src/Layers.App/Relay.cs",
-      "line": 10,
-      "quote": "new Note(late)",
-      "unresolved": "dynamic: bound when the program runs"
+      "line": 34,
+      "quote": "public Note(string path) => File.Create(path);"
+    },
+    {
+      "id": "Flow.Relays > Relay.Send#1 > Note.new#1 > File.Create#1",
+      "place": "Layers.Note.new > File.Create#1",
+      "form": "call",
+      "callee": "System.IO.File.Create",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 34,
+      "quote": "File.Create(path)"
     },
     {
       "id": "Flow.Publishes",
@@ -420,12 +470,48 @@
       "quote": "publisher.Publish(new OrderPlaced(\"1\"), stop)"
     },
     {
+      "id": "Flow.Publishes > EveryEventHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Layers.EveryEventHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Events.cs",
+      "line": 63,
+      "quote": "File.WriteAllText(\"last.txt\", \"\")"
+    },
+    {
+      "id": "Flow.Publishes > OrderPlacedHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Layers.EventHandlerOf.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 55,
+      "quote": "File.AppendAllText(\"outbox.txt\", Map(notification))"
+    },
+    {
+      "id": "Flow.Publishes > OrderPlacedHandler.Handle#1 > OrderPlacedHandler.Map#1 > File.ReadAllText#1",
+      "place": "Layers.OrderPlacedHandler.Map > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "src/Layers.App/Events.cs",
+      "line": 40,
+      "quote": "File.ReadAllText(\"placed.txt\")"
+    },
+    {
+      "id": "Flow.Publishes > OrderPlacedHandler.Handle#1 > EventHandlerOf.After#1 > File.Delete#1",
+      "place": "Layers.EventHandlerOf.After > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 62,
+      "quote": "File.Delete(\"after.txt\")"
+    },
+    {
       "id": "Flow.Publishes > Pending.Add#1 > List.Add#1",
       "place": "Layers.Pending.Add > List.Add#1",
       "form": "call",
       "callee": "System.Collections.Generic.List.Add",
       "source": "src/Layers.App/Events.cs",
-      "line": 17,
+      "line": 21,
       "quote": "_events.Add(e)"
     },
     {
@@ -434,7 +520,7 @@
       "form": "call",
       "callee": "System.Collections.Generic.List.GetEnumerator",
       "source": "src/Layers.App/Events.cs",
-      "line": 21,
+      "line": 27,
       "quote": "_events"
     },
     {
@@ -443,9 +529,87 @@
       "form": "call",
       "callee": "MediatR.IPublisher.Publish",
       "source": "src/Layers.App/Events.cs",
-      "line": 23,
+      "line": 29,
       "quote": "publisher.Publish(e, stop)",
-      "loop": true
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderBilled, OrderPlaced: the handlers of these are followed"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > EveryEventHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Layers.EveryEventHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Events.cs",
+      "line": 63,
+      "quote": "File.WriteAllText(\"last.txt\", \"\")",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderBilled, OrderPlaced"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > OrderBilledHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Layers.EventHandlerOf.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 55,
+      "quote": "File.AppendAllText(\"outbox.txt\", Map(notification))",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderBilled"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > OrderBilledHandler.Handle#1 > OrderBilledHandler.Map#1 > File.ReadAllText#1",
+      "place": "Layers.OrderBilledHandler.Map > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "src/Layers.App/Events.cs",
+      "line": 45,
+      "quote": "File.ReadAllText(\"billed.txt\")",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderBilled"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > OrderBilledHandler.Handle#1 > OrderBilledHandler.After#1 > File.Create#1",
+      "place": "Layers.OrderBilledHandler.After > File.Create#1",
+      "form": "call",
+      "callee": "System.IO.File.Create",
+      "source": "src/Layers.App/Events.cs",
+      "line": 47,
+      "quote": "File.Create(\"billed.txt\")",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderBilled"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Layers.EventHandlerOf.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 55,
+      "quote": "File.AppendAllText(\"outbox.txt\", Map(notification))",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderPlaced"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > OrderPlacedHandler.Map#1 > File.ReadAllText#1",
+      "place": "Layers.OrderPlacedHandler.Map > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "src/Layers.App/Events.cs",
+      "line": 40,
+      "quote": "File.ReadAllText(\"placed.txt\")",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderPlaced"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > EventHandlerOf.After#1 > File.Delete#1",
+      "place": "Layers.EventHandlerOf.After > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 62,
+      "quote": "File.Delete(\"after.txt\")",
+      "loop": true,
+      "approximate": "sent as IDomainEvent; the flow builds OrderPlaced"
     },
     {
       "id": "Flow.Publishes > Pending.SendAsync#1 > Activator.CreateInstance#1",
@@ -453,8 +617,8 @@
       "form": "call",
       "callee": "System.Activator.CreateInstance",
       "source": "src/Layers.App/Events.cs",
-      "line": 26,
-      "end_line": 27,
+      "line": 32,
+      "end_line": 33,
       "quote": "Activator.CreateInstance( typeof(Wrapped<>).MakeGenericType(typeof(OrderPlaced)))"
     },
     {
@@ -463,7 +627,7 @@
       "form": "call",
       "callee": "System.Type.MakeGenericType",
       "source": "src/Layers.App/Events.cs",
-      "line": 27,
+      "line": 33,
       "quote": "typeof(Wrapped<>).MakeGenericType(typeof(OrderPlaced))"
     },
     {
@@ -472,8 +636,85 @@
       "form": "call",
       "callee": "MediatR.IPublisher.Publish",
       "source": "src/Layers.App/Events.cs",
-      "line": 28,
-      "quote": "publisher.Publish(wrapped, stop)"
+      "line": 34,
+      "quote": "publisher.Publish(wrapped, stop)",
+      "approximate": "the event is built by reflection: its handlers are not followed"
+    },
+    {
+      "id": "Flow.Doubts",
+      "place": "Layers.Flow.Doubts",
+      "form": "entry",
+      "callee": "Layers.Flow.Doubts",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 46,
+      "quote": "public async Task Doubts(Notify notify, Steps steps, IShop shop, Pending pending, CancellationToken stop)"
+    },
+    {
+      "id": "Flow.Doubts > Notify.Invoke#1",
+      "place": "Layers.Flow.Doubts > Notify.Invoke#1",
+      "form": "call",
+      "callee": "Layers.Notify.Invoke",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 48,
+      "quote": "notify(\"doubts\")"
+    },
+    {
+      "id": "Flow.Doubts > HttpShop.BillAsync#1 > HttpClient.GetAsync#1",
+      "place": "Layers.HttpShop.BillAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 31,
+      "quote": "http.GetAsync(\"bill\", stop)"
+    },
+    {
+      "id": "Flow.Doubts > HttpShop.OrderAsync#1 > HttpClient.PostAsync#1",
+      "place": "Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 29,
+      "quote": "http.PostAsync(\"order\", null, stop)"
+    },
+    {
+      "id": "Flow.Doubts > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Doubts > Steps.RunAsync#1 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)",
+      "given_to": [
+        "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Flow.Doubts > Steps.RunAsync#1 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Doubts > Pending.Tell#1 > IPublisher.Publish#1",
+      "place": "Layers.Pending.Tell > IPublisher.Publish#1",
+      "form": "call",
+      "callee": "MediatR.IPublisher.Publish",
+      "source": "src/Layers.App/Events.cs",
+      "line": 23,
+      "quote": "publisher.Publish(e, stop)",
+      "approximate": "sent as IUnheard; the flow builds Unheard, and no project read handles it"
     }
   ],
   "not_followed": [
@@ -504,51 +745,11 @@
   ],
   "not_reached": [
     {
-      "member": "OrderPlacedHandler.Map",
-      "source": "src/Layers.App/Events.cs",
-      "line": 34,
-      "callees": [
-        "System.IO.File.ReadAllText"
-      ]
-    },
-    {
-      "member": "OrderBilledHandler.Map",
-      "source": "src/Layers.App/Events.cs",
-      "line": 39,
-      "callees": [
-        "System.IO.File.ReadAllText"
-      ]
-    },
-    {
-      "member": "OrderBilledHandler.After",
-      "source": "src/Layers.App/Events.cs",
-      "line": 41,
-      "callees": [
-        "System.IO.File.Create"
-      ]
-    },
-    {
       "member": "OrderDroppedHandler.Handle",
       "source": "src/Layers.App/Events.cs",
-      "line": 48,
+      "line": 54,
       "callees": [
         "System.IO.File.Delete"
-      ]
-    },
-    {
-      "member": "EveryEventHandler.Handle",
-      "source": "src/Layers.App/Events.cs",
-      "line": 57,
-      "callees": [
-        "System.IO.File.WriteAllText"
-      ]
-    },
-    {
-      "member": "Relay.Deliver",
-      "source": "src/Layers.App/Relay.cs",
-      "line": 13,
-      "callees": [
-        "?Publish"
       ]
     },
     {
@@ -565,23 +766,6 @@
       "line": 17,
       "callees": [
         "System.IO.File.Delete"
-      ]
-    },
-    {
-      "member": "FileBus.Publish",
-      "source": "src/Layers.App/Relay.cs",
-      "line": 29,
-      "callees": [
-        "System.IO.File.AppendAllText"
-      ]
-    },
-    {
-      "member": "Note.new",
-      "source": "src/Layers.App/Relay.cs",
-      "line": 34,
-      "callees": [
-        "System.IO.File.Create",
-        "System.Object.new"
       ]
     },
     {
@@ -614,22 +798,6 @@
       "line": 44,
       "callees": [
         "System.IO.File.AppendAllText"
-      ]
-    },
-    {
-      "member": "EventHandlerOf.Handle",
-      "source": "src/Layers.Core/Shared.cs",
-      "line": 55,
-      "callees": [
-        "System.IO.File.AppendAllText"
-      ]
-    },
-    {
-      "member": "EventHandlerOf.After",
-      "source": "src/Layers.Core/Shared.cs",
-      "line": 62,
-      "callees": [
-        "System.IO.File.Delete"
       ]
     }
   ]

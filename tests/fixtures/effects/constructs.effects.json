@@ -191,7 +191,10 @@
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
       "line": 50,
-      "quote": "File.Delete(path)"
+      "quote": "File.Delete(path)",
+      "given_to": [
+        "Constructs.Flow.Run > List.ForEach#1"
+      ]
     },
     {
       "id": "Flow.Run > ?Missing#1",

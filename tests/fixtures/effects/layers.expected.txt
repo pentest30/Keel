@@ -1,5 +1,9 @@
 # What the reader must list for tests/fixtures/effects/layers, written before the reader knew any of
 # these shapes, and before it was run on them.
+# Corrected after a run: `Object.new`, which a declared constructor runs. The reader listed it before.
+# Flow.Doubts was added later, with the reader's own changes, so its lines were not written blind: a
+# delegate declared in the code, a variable assigned twice, whose function is not followed, and an
+# event that no class handles.
 # form | id | callee | flags | the library calls it is handed to, by place
 # `read_elsewhere`: the function it runs is written where the caller hands it over.
 # `approximate`: on a path chosen by a rule that may be wrong. The others: see constructs.expected.txt.
@@ -44,6 +48,7 @@ call | Flow.Retries > HttpShop.BillAsync#4 > HttpClient.GetAsync#1 | System.Net.
 entry | Flow.Relays | Layers.Flow.Relays | |
 call | Flow.Relays > Relay.Send#1 > Relay.Deliver#1 > FileBus.Publish#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | |
 call | Flow.Relays > Relay.Send#1 > ?Choose#1 | ?Choose | unresolved |
+call | Flow.Relays > Relay.Send#1 > Note.new#1 > Object.new#1 | System.Object.new | |
 call | Flow.Relays > Relay.Send#1 > Note.new#1 > File.Create#1 | System.IO.File.Create | |
 entry | Flow.Publishes | Layers.Flow.Publishes | |
 call | Flow.Publishes > IPublisher.Publish#1 | MediatR.IPublisher.Publish | |
@@ -64,6 +69,14 @@ call | Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > Even
 call | Flow.Publishes > Pending.SendAsync#1 > Activator.CreateInstance#1 | System.Activator.CreateInstance | |
 call | Flow.Publishes > Pending.SendAsync#1 > Type.MakeGenericType#1 | System.Type.MakeGenericType | |
 call | Flow.Publishes > Pending.SendAsync#1 > IPublisher.Publish#2 | MediatR.IPublisher.Publish | approximate |
+entry | Flow.Doubts | Layers.Flow.Doubts | |
+call | Flow.Doubts > Notify.Invoke#1 | Layers.Notify.Invoke | |
+call | Flow.Doubts > HttpShop.BillAsync#1 > HttpClient.GetAsync#1 | System.Net.Http.HttpClient.GetAsync | |
+call | Flow.Doubts > HttpShop.OrderAsync#1 > HttpClient.PostAsync#1 | System.Net.Http.HttpClient.PostAsync | |
+call | Flow.Doubts > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Doubts > Steps.RunAsync#1 > Func.Invoke#1 | System.Func.Invoke | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Doubts > Steps.RunAsync#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Doubts > Pending.Tell#1 > IPublisher.Publish#1 | MediatR.IPublisher.Publish | approximate |
 # A body left out because no concrete class of the loaded projects can run it.
 not followed | TenantUnit.Save
 not followed | FileAudit.Write
@@ -85,11 +98,11 @@ place | unknown | 1 | Layers.Flow.Saves > Gate.Open#1
 place | file | 1 | Layers.Gate.Close > File.Create#1
 place | unknown | 1 | Layers.Flow.Saves > TextWriter.WriteLine#1
 place | entry | 1 | Layers.Flow.Retries
-place | retry | 6 | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
-place | file | 6 | Layers.Steps.RunAsync > File.WriteAllText#1
-place | http | 4 | Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1
-place | http | 4 | Layers.HttpShop.BillAsync > HttpClient.GetAsync#1
-place | unknown | 1 | Layers.Steps.RunAsync > Func.Invoke#1
+place | retry | 7 | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+place | file | 7 | Layers.Steps.RunAsync > File.WriteAllText#1
+place | http | 5 | Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1
+place | http | 5 | Layers.HttpShop.BillAsync > HttpClient.GetAsync#1
+place | unknown | 2 | Layers.Steps.RunAsync > Func.Invoke#1
 place | retry | 1 | Layers.Flow.Retries > ResiliencePipeline.ExecuteAsync#1
 place | entry | 1 | Layers.Flow.Relays
 place | file | 1 | Layers.FileBus.Publish > File.AppendAllText#1
@@ -107,3 +120,6 @@ place | file | 1 | Layers.OrderBilledHandler.After > File.Create#1
 place | unknown | 1 | Layers.Pending.SendAsync > Activator.CreateInstance#1
 place | unknown | 1 | Layers.Pending.SendAsync > Type.MakeGenericType#1
 place | unknown | 1 | Layers.Pending.SendAsync > IPublisher.Publish#2
+place | entry | 1 | Layers.Flow.Doubts
+place | unknown | 1 | Layers.Flow.Doubts > Notify.Invoke#1
+place | unknown | 1 | Layers.Pending.Tell > IPublisher.Publish#1

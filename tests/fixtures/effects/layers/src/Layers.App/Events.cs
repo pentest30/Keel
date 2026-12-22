@@ -8,6 +8,10 @@ public sealed record OrderBilled(string Id) : IDomainEvent;
 
 public sealed record OrderDropped(string Id) : IDomainEvent;
 
+public interface IUnheard : INotification;
+
+public sealed record Unheard(string Id) : IUnheard;
+
 public sealed class Wrapped<T> : INotification;
 
 public sealed class Pending(IPublisher publisher)
@@ -15,6 +19,8 @@ public sealed class Pending(IPublisher publisher)
     private readonly List<IDomainEvent> _events = [];
 
     public void Add(IDomainEvent e) => _events.Add(e);
+
+    public Task Tell(IUnheard e, CancellationToken stop) => publisher.Publish(e, stop);
 
     public async Task SendAsync(CancellationToken stop)
     {

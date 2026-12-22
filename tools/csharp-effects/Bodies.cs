@@ -25,13 +25,49 @@ public sealed record Site(
 {
     /// <summary>A library's constructor that runs because a class derives from its type.</summary>
     public bool FromLibraryBase { get; init; }
+
+    /// <summary>The call in the source.</summary>
+    public SyntaxNode? Node { get; init; }
+
+    /// <summary>The class of the object that the followed method runs on, when it is known.</summary>
+    public INamedTypeSymbol? As { get; init; }
+
+    /// <summary>The calls that receive the functions this one is written in.</summary>
+    public IReadOnlyList<Use> HandedTo { get; init; } = [];
+
+    /// <summary>The parameters of the followed method that receive a function of the code: one
+    /// written here, or the one that a parameter of this body received.</summary>
+    public IReadOnlyList<(int Parameter, int? From)> Functions { get; init; } = [];
+
+    /// <summary>The parameter whose function this call runs.</summary>
+    public int? Runs { get; init; }
+
+    /// <summary>What a mediator is given to send.</summary>
+    public Event? Event { get; init; }
+
+    /// <summary>Why the path that goes through here may be wrong.</summary>
+    public string? Approximate { get; init; }
 }
+
+/// <summary>A function handed to a call: to a library's (<c>Method</c> is null), or to a
+/// parameter of a method of the code.</summary>
+public sealed record Use(SyntaxNode Call, string? Method, int Parameter);
+
+/// <summary>An event as the code that sends it knows it.</summary>
+public sealed record Event(ITypeSymbol Type, bool ByReflection);
 
 /// <summary>
 /// What one body holds: its sites in source order, the methods its calls would run if a class
 /// existed for them, and what is only counted.
 /// </summary>
-public sealed record Body(IReadOnlyList<Site> Sites, IReadOnlyList<IMethodSymbol> Left, int Properties, int Operators);
+public sealed record Body(IReadOnlyList<Site> Sites, IReadOnlyList<IMethodSymbol> Left, int Properties, int Operators)
+{
+    /// <summary>Where the function that a parameter receives is run or handed on.</summary>
+    public required ILookup<int, Use> Parameters { get; init; }
+
+    /// <summary>The events for a mediator that the body creates.</summary>
+    public required IReadOnlyList<INamedTypeSymbol> Events { get; init; }
+}
 
 /// <summary>Reads method bodies through the compiler's operations, implicit calls included.</summary>
 public sealed class Bodies(Code code)
@@ -41,19 +77,24 @@ public sealed class Bodies(Code code)
 
     private readonly Dictionary<string, Body> _read = [];
 
-    public Body Of(IMethodSymbol method)
+    /// <summary>The body of a method; run on an object of the class <paramref name="self"/>, when
+    /// it is known, its calls to itself go where that class sends them.</summary>
+    public Body Of(IMethodSymbol method, INamedTypeSymbol? self = null)
     {
-        var key = Code.Key(method);
+        var key = Key(method, self);
         if (!_read.TryGetValue(key, out var body))
         {
-            _read[key] = body = Read(Roots(method), ImplicitBase(method));
+            _read[key] = body = Read(new Reader(code, method, self), Roots(method), ImplicitBase(method));
         }
 
         return body;
     }
 
+    public static string Key(IMethodSymbol method, INamedTypeSymbol? self) =>
+        self is null ? Code.Key(method) : $"{Code.Key(method)} as {self.ToDisplayString()}";
+
     /// <summary>The initializers of a type's static members: no line of the code calls them.</summary>
-    public Body Statics(INamedTypeSymbol type) => Read(Initializers(type, isStatic: true));
+    public Body Statics(INamedTypeSymbol type) => Read(new Reader(code, null, null), Initializers(type, isStatic: true));
 
     // The base constructor that runs when none is named, and where the type or the constructor
     // that runs it is declared.
@@ -125,9 +166,9 @@ public sealed class Bodies(Code code)
             })
             .OfType<EqualsValueClauseSyntax>();
 
-    private Body Read(IEnumerable<SyntaxNode> roots, (IMethodSymbol Constructor, SyntaxToken At)? before = null)
+    private Body Read(
+        Reader reader, IEnumerable<SyntaxNode> roots, (IMethodSymbol Constructor, SyntaxToken At)? before = null)
     {
-        var reader = new Reader(code);
         if (before is var (constructor, at))
         {
             reader.Constructed(constructor, at);
@@ -146,16 +187,27 @@ public sealed class Bodies(Code code)
             [.. reader.Sites.OrderBy(s => s.Tree.FilePath.Replace('\\', '/'), StringComparer.Ordinal).ThenBy(s => s.At)],
             reader.Left,
             reader.Properties,
-            reader.Operators);
+            reader.Operators)
+        {
+            Parameters = reader.Parameters.ToLookup(p => p.Parameter, p => p.Use),
+            Events = reader.Events,
+        };
     }
 
-    private sealed class Reader(Code code)
+    private sealed class Reader(Code code, IMethodSymbol? method, INamedTypeSymbol? self)
     {
+        private readonly string? _method = method is null ? null : Code.Key(method);
         private SyntaxNode _root = null!;
+        private Functions _functions = null!;
+        private IOperation _now = null!;
 
         public List<Site> Sites { get; } = [];
 
         public List<IMethodSymbol> Left { get; } = [];
+
+        public List<(int Parameter, Use Use)> Parameters { get; } = [];
+
+        public List<INamedTypeSymbol> Events { get; } = [];
 
         public int Properties { get; private set; }
 
@@ -164,21 +216,39 @@ public sealed class Bodies(Code code)
         public void Read(IOperation operation, SyntaxNode root, SemanticModel model)
         {
             _root = root;
+            _functions = new Functions(code, operation, _method);
+            Parameters.AddRange(_functions.Parameters());
             foreach (var o in operation.DescendantsAndSelf())
             {
+                _now = o;
                 switch (o)
                 {
                     // A local function's body is part of the method that holds it.
                     case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction }:
                     case IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction }:
                         break;
+                    case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } i:
+                        Outside(i.TargetMethod, i.Syntax, null);
+                        Sites[^1] = Sites[^1] with { Runs = _functions.Parameter(i.Instance) };
+                        break;
                     case IInvocationOperation i:
+                        var first = Sites.Count;
                         Called(i.TargetMethod, i.IsVirtual, i.Syntax);
+                        if (Mediator.Sends(i.TargetMethod) && !code.InCode(i.TargetMethod))
+                        {
+                            Sites[first] = Sites[first] with { Event = _functions.Sent(i.Arguments.First(a => a.Parameter?.Ordinal == 0).Value) };
+                        }
+
                         break;
                     case IMethodReferenceOperation r:
                         Called(r.Method, r.IsVirtual, r.Syntax);
                         break;
                     case IObjectCreationOperation { Constructor: { } constructor } c:
+                        if (constructor.ContainingType is var made && Mediator.IsEvent(made))
+                        {
+                            Events.Add(made);
+                        }
+
                         Called(constructor, isVirtual: false, c.Syntax);
                         break;
                     case ITypeParameterObjectCreationOperation:
@@ -225,7 +295,7 @@ public sealed class Bodies(Code code)
                         Operator(m, o.Syntax);
                         break;
                     case IDynamicInvocationOperation or IDynamicObjectCreationOperation:
-                        Unbound(o.Syntax, "dynamic: bound when the program runs");
+                        Late(model.GetSymbolInfo(o.Syntax), o.Syntax);
                         break;
                     case IInvalidOperation when o.Syntax is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax:
                         Unbound(o.Syntax, "the compiler could not resolve it");
@@ -252,7 +322,10 @@ public sealed class Bodies(Code code)
                 Outside(method, syntax, null);
             }
 
-            var (targets, left) = code.Targets(method, isVirtual);
+            var itself = self is not null && !method.IsStatic && OnItself(_now) ? self : null;
+            var (targets, left) = itself is null || !isVirtual
+                ? code.Targets(method, isVirtual)
+                : (Code.Sent(itself, method) is { IsAbstract: false } m && code.InCode(m) ? [Code.Definition(m)] : [], []);
             Left.AddRange(left);
             if (targets.Count == 0 && !library)
             {
@@ -282,7 +355,32 @@ public sealed class Bodies(Code code)
                 else
                 {
                     Add(Names.Short(t), "follow", Names.Full(t), null, Code.Key(t), null, syntax);
+                    Sites[^1] = Sites[^1] with { As = itself, Functions = _functions.Given(_now) };
                 }
+            }
+        }
+
+        private static bool OnItself(IOperation o) => o switch
+        {
+            IInvocationOperation i => i.Instance,
+            IMemberReferenceOperation m => m.Instance,
+            _ => null,
+        } is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance };
+
+        // An argument is dynamic: what the receiver's type offers is known all the same.
+        private void Late(SymbolInfo found, SyntaxNode syntax)
+        {
+            // One method fits: the compiler gives it as the symbol. Several: as candidates.
+            if (found is { CandidateReason: CandidateReason.LateBound, Symbol: IMethodSymbol only })
+            {
+                Called(only, only.IsVirtual || only.IsAbstract || only.IsOverride, syntax);
+            }
+            else
+            {
+                var fit = found.CandidateSymbols.Length;
+                Unbound(syntax, fit > 1
+                    ? $"dynamic: bound when the program runs, to one of {fit} methods"
+                    : "dynamic: bound when the program runs");
             }
         }
 
@@ -462,7 +560,8 @@ public sealed class Bodies(Code code)
                     clause.SyntaxTree,
                     clause.SpanStart,
                     clause.SpanStart,
-                    clause.Block.SpanStart));
+                    clause.Block.SpanStart)
+                { HandedTo = _functions.Around(_now) });
             }
         }
 
@@ -495,7 +594,11 @@ public sealed class Bodies(Code code)
             }).SpanStart;
             Sites.Add(new Site(
                 name, form, callee, overrides is { Count: > 0 } ? overrides : null, follow, unresolved,
-                InLoop(syntax), syntax.SyntaxTree, at, syntax.SpanStart, syntax.Span.End));
+                InLoop(syntax), syntax.SyntaxTree, at, syntax.SpanStart, syntax.Span.End)
+            {
+                Node = syntax,
+                HandedTo = _functions.Around(_now),
+            });
         }
 
         private static SyntaxNode? NameOf(ExpressionSyntax e) => e switch

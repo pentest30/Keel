@@ -154,6 +154,28 @@ public sealed class Code
             : (bodies, []);
     }
 
+    /// <summary>The method that an object of this class runs when <paramref name="called"/> is
+    /// called on it: the last override.</summary>
+    public static IMethodSymbol? Sent(INamedTypeSymbol type, IMethodSymbol called)
+    {
+        var key = Key(called);
+        for (var t = type; t is not null; t = t.BaseType)
+        {
+            foreach (var m in t.GetMembers().OfType<IMethodSymbol>())
+            {
+                for (var o = m; o is not null; o = o.OverriddenMethod)
+                {
+                    if (Key(o) == key)
+                    {
+                        return m;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The method as declared: no type arguments, not reduced, with its body.</summary>
     public static IMethodSymbol Definition(IMethodSymbol m)
     {
