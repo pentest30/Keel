@@ -35,6 +35,10 @@ are read too. The handler's own project may only know interfaces.
 - **Calls that no parenthesis shows** are read: `foreach` over a query, a query handed over as a plain
   sequence, `using`, `lock`, indexers, property bodies, subscriptions to a library's event, the
   initializers and base constructors of what is created.
+- **`foreach` runs the enumerator's code, and `using` the code of `IDisposable`'s method**, even when
+  the class does not show it as its own. Both look at the declared type, and follow the classes of the
+  code that it allows. An enumerator returned as `IEnumerator<T>` may be any that the code writes for
+  this `T`, so there may be one too many.
 - **A lambda or a local function** belongs to the method that holds it, whether it runs or not. What
   it calls says which library calls receive it (`given_to`), directly or through the methods it is
   handed to: this is how a request is known to be retried.
@@ -206,7 +210,8 @@ lines for a replay, and the report lists the events of the map that no effect gi
   written in the code base are in `not_reached`.
 - **Which implementation injection picks**: all those a class can run are followed, so there may be too
   many effects. If the class is in a project that was not read, its base's body is in `not_followed`.
-- **Reflection, delegates, a `dynamic` receiver**: the call is listed as unknown, not what it runs.
+- **Reflection, delegates, a `dynamic` receiver, `using` on what is declared as a library's type**
+  (`IDisposable`, for example): the call is listed as unknown, not what it runs.
 - **Some retried calls are not marked.** A function is followed from argument to argument and through a
   local variable assigned once, not through a field, a return value, a condition or a second
   assignment. A retry written by hand or set up at startup is not seen. No mark does not mean that the

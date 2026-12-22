@@ -1,5 +1,5 @@
 # What the reader must list for tests/fixtures/effects/constructs, written before it was run on it.
-# The lines of Flow.Shares and Flow.Borrows were added later, in the same way.
+# The lines of Flow.Shares, Flow.Borrows and Flow.Walks were added later, in the same way.
 # Corrected after a run: the order of the `not reached` lines, which come by line of the source; and
 # the base constructor of FileTrace, no longer listed as not reached but where FileTrace is created.
 # form | id | callee | flags. `loop`: on a path that a loop repeats. `unresolved`: see the inventory.
@@ -47,8 +47,25 @@ call | Flow.Borrows > ConcurrentDictionary.Item.get#1 | System.Collections.Concu
 call | Flow.Borrows > ?T.new#1 | ?T.new | unresolved
 call | Flow.Borrows > Object.ToString#1 | System.Object.ToString |
 call | Flow.Borrows > FileTrace.new#1 > StringWriter.new#1 | System.IO.StringWriter.new |
+entry | Flow.Walks | Constructs.Flow.Walks |
+call | Flow.Walks > RowEnumerator.MoveNext#1 > File.Exists#1 | System.IO.File.Exists | loop
+call | Flow.Walks > RowEnumerator.Current.get#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | loop
+call | Flow.Walks > RowEnumerator.Dispose#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Walks > File.Delete#1 | System.IO.File.Delete | loop
+call | Flow.Walks > Numbers.MoveNext#1 > File.Exists#1 | System.IO.File.Exists | loop
+call | Flow.Walks > Numbers.Dispose#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Walks > Iterated.GetEnumerator#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Flow.Walks > Quiet.Dispose#1 > File.Create#1 | System.IO.File.Create |
+call | Flow.Walks > Later.DisposeAsync#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Walks > FileScope.Dispose#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Walks > IElsewhere.GetEnumerator#1 | Constructs.IElsewhere.GetEnumerator | unresolved
+call | Flow.Walks > RowEnumerator.MoveNext#2 > File.Exists#1 | System.IO.File.Exists | loop
+call | Flow.Walks > RowEnumerator.Current.get#2 > File.ReadAllText#1 | System.IO.File.ReadAllText | loop
+call | Flow.Walks > RowEnumerator.Dispose#2 > File.Delete#1 | System.IO.File.Delete |
 not reached | Flow.static | System.Threading.Timer.new |
 not reached | Flow.new | System.Collections.Concurrent.ConcurrentDictionary.new |
 not reached | Flow.new | System.IO.File.OpenRead |
 not reached | FileTrace.ToString | System.IO.File.ReadAllText |
 not reached | TextStep.Do | System.IO.File.Delete |
+not reached | Texts.MoveNext | System.IO.File.Exists |
+not reached | Quiet.Dispose | System.IO.File.Delete |

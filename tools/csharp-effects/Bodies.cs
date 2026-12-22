@@ -344,19 +344,38 @@ public sealed class Bodies(Code code)
 
             foreach (var t in targets)
             {
-                if (t.IsExtern)
-                {
-                    Outside(t, syntax, "a native function");
-                }
-                else if (t is { IsPartialDefinition: true, PartialImplementationPart: null })
-                {
-                    Outside(t, syntax, "no body in the sources: generated code is not read");
-                }
-                else
-                {
-                    Add(Names.Short(t), "follow", Names.Full(t), null, Code.Key(t), null, syntax);
-                    Sites[^1] = Sites[^1] with { As = itself, Functions = _functions.Given(_now) };
-                }
+                Follow(t, itself, syntax);
+            }
+        }
+
+        // Calls the member of an interface on an object given as `type`: the classes of the code
+        // that it may be. False when there is none.
+        private bool CalledOn(ITypeSymbol type, IMethodSymbol member, SyntaxNode syntax)
+        {
+            var (targets, left) = code.TargetsOn(type, member);
+            Left.AddRange(left);
+            foreach (var t in targets)
+            {
+                Follow(t, null, syntax);
+            }
+
+            return targets.Count > 0;
+        }
+
+        private void Follow(IMethodSymbol t, INamedTypeSymbol? itself, SyntaxNode syntax)
+        {
+            if (t.IsExtern)
+            {
+                Outside(t, syntax, "a native function");
+            }
+            else if (t is { IsPartialDefinition: true, PartialImplementationPart: null })
+            {
+                Outside(t, syntax, "no body in the sources: generated code is not read");
+            }
+            else
+            {
+                Add(Names.Short(t), "follow", Names.Full(t), null, Code.Key(t), null, syntax);
+                Sites[^1] = Sites[^1] with { As = itself, Functions = _functions.Given(_now) };
             }
         }
 
@@ -435,14 +454,52 @@ public sealed class Bodies(Code code)
             if (IsQuery(type))
             {
                 Query(each.Expression);
+                return;
             }
-            else if (code.InCode(method))
+
+            IReadOnlyList<IMethodSymbol> started = [];
+            if (code.InCode(method))
             {
+                started = code.Targets(method, isVirtual: true).Followed;
                 Called(method, isVirtual: true, each.Expression);
+            }
+            else if (code.InCode(type) && CalledOn(type, method, each.Expression))
+            {
+                started = code.TargetsOn(type, method).Followed;
             }
             else
             {
                 Implicit(type, method.Name, each.Expression);
+                return;
+            }
+
+            // The body of an iterator is all its enumerator does. Another one has its own code.
+            if (started.Count > 0 && started.All(m => m.IsIterator))
+            {
+                return;
+            }
+
+            var turn = Sites.Count;
+            Step(info.MoveNextMethod);
+            Step(info.CurrentProperty?.GetMethod);
+            for (var i = turn; i < Sites.Count; i++)
+            {
+                Sites[i] = Sites[i] with { Loop = true };
+            }
+
+            Step(info.DisposeMethod);
+
+            // A library's enumerator adds nothing to the line that says where it comes from.
+            void Step(IMethodSymbol? m)
+            {
+                if (m is not null && code.InCode(m))
+                {
+                    Called(m, isVirtual: true, each.Expression);
+                }
+                else if (m is { ContainingType.TypeKind: TypeKind.Interface })
+                {
+                    CalledOn(method.ReturnType, m, each.Expression);
+                }
             }
         }
 
@@ -468,6 +525,7 @@ public sealed class Bodies(Code code)
         private void Disposed(IOperation resources, bool isAsynchronous)
         {
             var name = isAsynchronous ? "DisposeAsync" : "Dispose";
+            var disposable = isAsynchronous ? "System.IAsyncDisposable" : "System.IDisposable";
             var held = resources is IVariableDeclarationGroupOperation group
                 ? group.Declarations.SelectMany(d => d.Declarators)
                     .Select(d => (Type: (ITypeSymbol?)d.Symbol.Type, d.Syntax))
@@ -475,6 +533,13 @@ public sealed class Bodies(Code code)
             foreach (var (type, syntax) in held)
             {
                 if (type is null)
+                {
+                    continue;
+                }
+
+                // The interface's method runs, even when a public one has the same name.
+                var member = type.AllInterfaces.FirstOrDefault(i => Names.FullType(i) == disposable)?.GetMembers(name)[0];
+                if (code.InCode(type) && member is IMethodSymbol m && CalledOn(type, m, syntax))
                 {
                     continue;
                 }
