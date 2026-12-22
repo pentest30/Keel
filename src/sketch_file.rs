@@ -255,15 +255,33 @@ pub fn load(path: &str) -> Result<Sketch, Vec<CheckError>> {
     compile(&text)
 }
 
+/// Values to read each time a step is taken: templates in the scope of the step's label.
+/// They come from outside the sketch file (a replay's map), and change nothing it does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The step's key.
+    pub step: String,
+    /// Each template, with the path that names it in an error.
+    pub values: Vec<(String, String)>,
+}
+
 /// Reads and compiles a sketch file from its text.
 pub fn compile(json: &str) -> Result<Sketch, Vec<CheckError>> {
+    compile_seen(json, &[])
+}
+
+/// Compiles a sketch file, and the values to read at some of its steps.
+pub fn compile_seen(json: &str, seen: &[Seen]) -> Result<Sketch, Vec<CheckError>> {
     let v: Value = serde_json::from_str(json).map_err(|e| {
         vec![CheckError {
             path: String::new(),
             reason: format!("not JSON: {e}"),
         }]
     })?;
-    let mut c = Ctx::default();
+    let mut c = Ctx {
+        seen: seen.to_vec(),
+        ..Ctx::default()
+    };
     let sk = c.sketch(&v);
     if c.errs.is_empty() {
         for (run, d) in crate::sketch_interp::runs_without_a_step(&sk) {
@@ -311,6 +329,7 @@ const TOP: &[&str] = &[
 #[derive(Default)]
 struct Ctx {
     errs: Vec<CheckError>,
+    seen: Vec<Seen>,
 }
 
 fn at(path: &str, key: &str) -> String {
@@ -500,7 +519,7 @@ impl Ctx {
         };
         self.designs(m, &mut sk);
         if self.errs.is_empty() || !sk.designs.is_empty() {
-            sk.program = compile::Compiler::new(&sk, &mut self.errs).program(m);
+            sk.program = compile::Compiler::new(&sk, &mut self.errs, &self.seen).program(m);
         }
         sk
     }

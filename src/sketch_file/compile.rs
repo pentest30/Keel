@@ -5,7 +5,7 @@
 //! values and options, read according to the type the expression expects.
 
 use super::ir::*;
-use super::{CheckError, Sketch, Ty, at, hole_tri, item, parse_type};
+use super::{CheckError, Seen, Sketch, Ty, at, hole_tri, item, parse_type};
 use crate::sketch_lang::{
     BinOp, Expr, ExprKind, Piece, RunRef, Stmt, Template, parse_binding, parse_expr, parse_ref,
     parse_stmt, parse_template,
@@ -43,6 +43,9 @@ pub(super) struct Compiler<'a> {
     pure: bool,
     /// The field being compiled, as an entry of `Program::paths`.
     here: usize,
+    /// The values to read at some steps, and the key of the step being compiled.
+    seen: &'a [Seen],
+    key: String,
 }
 
 fn col(e: &Expr) -> usize {
@@ -88,7 +91,7 @@ fn b(x: CExpr) -> Box<CExpr> {
 }
 
 impl<'a> Compiler<'a> {
-    pub(super) fn new(sk: &'a Sketch, errs: &'a mut Vec<CheckError>) -> Self {
+    pub(super) fn new(sk: &'a Sketch, errs: &'a mut Vec<CheckError>, seen: &'a [Seen]) -> Self {
         Compiler {
             sk,
             errs,
@@ -104,6 +107,8 @@ impl<'a> Compiler<'a> {
             in_run: false,
             pure: false,
             here: 0,
+            seen,
+            key: String::new(),
         }
     }
 
@@ -1191,6 +1196,29 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The values to read at the step being compiled, in the scope of its label. Each case
+    /// of the step compiles them again: an error is reported once.
+    fn seen(&mut self) -> Vec<CTemplate> {
+        let all = self.seen;
+        let known = self.errs.len();
+        let mut out = Vec::new();
+        for s in all {
+            if s.step != self.key {
+                continue;
+            }
+            for (path, template) in &s.values {
+                out.push(self.template_at(path, template));
+            }
+        }
+        let new = self.errs.split_off(known);
+        for e in new {
+            if !self.errs.contains(&e) {
+                self.errs.push(e);
+            }
+        }
+        out
+    }
+
     /// A step's or an action's `do` and its label or cases.
     fn body(&mut self, o: &Map<String, Value>, path: &str) -> Body {
         let act = self.stmts(o, path, "do");
@@ -1201,10 +1229,12 @@ impl<'a> Compiler<'a> {
             (Some(_), None) => {
                 let label = self.required(o, path, "label");
                 let label = self.template_at(&at(path, "label"), label);
+                let seen = self.seen();
                 cases.push(Case {
                     when: None,
                     act: Vec::new(),
                     label,
+                    seen,
                 });
             }
             (None, Some(_)) => {
@@ -1221,9 +1251,15 @@ impl<'a> Compiler<'a> {
                     let act = self.stmts(co, &cp, "do");
                     let label = self.required(co, &cp, "label");
                     let label = self.template_at(&at(&cp, "label"), label);
+                    let seen = self.seen();
                     lets = lets.max(self.lets.len());
                     self.lets.truncate(after);
-                    cases.push(Case { when, act, label });
+                    cases.push(Case {
+                        when,
+                        act,
+                        label,
+                        seen,
+                    });
                 }
             }
             _ => self.error(path, "expected a label or cases"),
@@ -1270,6 +1306,7 @@ impl<'a> Compiler<'a> {
                 self.pure = true;
                 let cond = self.cond(so, &sp, "if");
                 self.pure = false;
+                self.key = key.to_string();
                 let body = self.body(so, &sp);
                 items.push(Item::Step {
                     kind: self.kind(key),
@@ -1388,8 +1425,12 @@ impl<'a> Compiler<'a> {
             self.error(path, "missing field 'guard'");
         }
         let guard = self.cond(o, path, "guard").unwrap_or(CExpr::Const(0));
-        let body = self.body(o, path);
         let key = o.get("key").and_then(Value::as_str).unwrap_or("");
+        // A fault's actions share the fault's key, set by `faults`.
+        if !fault {
+            self.key = key.to_string();
+        }
+        let body = self.body(o, path);
         if !fault && key.is_empty() {
             self.error(path, "an action with no key");
         }
@@ -1495,6 +1536,7 @@ impl<'a> Compiler<'a> {
                     1
                 }
             };
+            self.key = key.to_string();
             let actions = self.actions(o, &at(&p, "actions"), true);
             if let Some(f) = self.prog.faults.get_mut(i) {
                 f.kind = kind;
