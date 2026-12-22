@@ -137,7 +137,7 @@ public sealed class Bodies(Code code)
         }
 
         return new Body(
-            [.. reader.Sites.OrderBy(s => s.Tree.FilePath, StringComparer.Ordinal).ThenBy(s => s.At)],
+            [.. reader.Sites.OrderBy(s => s.Tree.FilePath.Replace('\\', '/'), StringComparer.Ordinal).ThenBy(s => s.At)],
             reader.Properties,
             reader.Operators);
     }

@@ -83,6 +83,9 @@ public sealed class Loader
         var trees = items.GetProperty("Compile").EnumerateArray()
             .Select(c => Text(c, "FullPath"))
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            // MSBuild gives the order of the file system, which changes from one system to the
+            // next, and with it the order of the implementations of one interface.
+            .OrderBy(f => f.Replace('\\', '/'), StringComparer.Ordinal)
             .Select(path =>
             {
                 using var file = File.OpenRead(path);

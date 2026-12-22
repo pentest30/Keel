@@ -198,4 +198,5 @@ Out of scope: extracting a model, Java, instrumenting a program, any change to e
   found the last ones missing.
 - **A second program**, `tests/fixtures/effects/constructs/`, holds what a reader can miss (a query
   read by a `foreach`, a recursion, `dynamic`, `lock`...). It is not part of the frozen answers: its
-  list was written before each run, and the order of its `not reached` lines was corrected after.
+  list was written before each run, then corrected twice after one: the order of the `not reached`
+  lines, and a library's base constructor, now listed only where the class is created.

@@ -1,6 +1,7 @@
 # What the reader must list for tests/fixtures/effects/constructs, written before it was run on it.
-# Only the order of the `not reached` lines was corrected since: they come by line of the source.
-# The lines of Flow.Shares and Flow.Borrows were added later, each time before the reader ran on them.
+# The lines of Flow.Shares and Flow.Borrows were added later, in the same way.
+# Corrected after a run: the order of the `not reached` lines, which come by line of the source; and
+# the base constructor of FileTrace, no longer listed as not reached but where FileTrace is created.
 # form | id | callee | flags. `loop`: on a path that a loop repeats. `unresolved`: see the inventory.
 entry | Flow.Run | Constructs.Flow.Run |
 call | Flow.Run > IQueryable.GetEnumerator#1 | System.Linq.IQueryable.GetEnumerator |

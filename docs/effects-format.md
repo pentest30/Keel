@@ -170,7 +170,8 @@ lines for a replay, and the report lists the events of the map that no effect gi
 - **Reflection, `dynamic`, delegates**: the call is listed as unknown, not what it runs.
 - **Generated code**: source generators are not run. Their methods are listed as not resolved.
 - **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
-  over, not where it is read.
+  over, not where it is read. A collection that the code writes itself and reads through
+  `IEnumerable`, `IList` or `IDictionary` is not followed: what it does shows only in `not_reached`.
 - **Properties and operators of libraries**: reads and writes are counted, not listed. Indexers are
   listed.
 - **Static initializers**: no line calls them. They are in `not_reached`, as `Type.static`.
