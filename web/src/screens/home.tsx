@@ -3,13 +3,15 @@
 import { Folder } from "lucide-react";
 import type { ReactElement } from "react";
 import { Link } from "react-router";
+import { useBundleImport } from "@/components/bundle-import";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type DossierItem, useDossiers } from "@/lib/api";
 import { en } from "@/messages/en";
+import { problemText } from "@/messages/problem";
 import { runsText } from "@/messages/runs";
 import { useRuns } from "@/runs/api";
-import { CLASSIC_NEW } from "@/runs/paths";
+import { NEW_RUN } from "@/runs/paths";
 import { RunTable } from "./run-table";
 import { Failed, Loading } from "./status";
 
@@ -104,6 +106,7 @@ function Dossiers(): ReactElement {
 }
 
 function Runs(): ReactElement {
+  const bundle = useBundleImport();
   return (
     <section aria-labelledby="runs-title" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -113,9 +116,15 @@ function Runs(): ReactElement {
           </h2>
           <p className="text-sm text-muted-foreground">{runsText.intro}</p>
         </div>
-        <Button asChild variant="outline" size="sm">
-          <a href={CLASSIC_NEW}>{runsText.new}</a>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm">
+            <Link to={NEW_RUN}>{problemText.new}</Link>
+          </Button>
+          <Button variant="outline" size="sm" onClick={bundle.choose} disabled={bundle.pending}>
+            {bundle.pending ? problemText.importing : problemText.import}
+          </Button>
+          {bundle.parts}
+        </div>
       </div>
       <RunsContent />
     </section>

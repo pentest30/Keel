@@ -41,16 +41,17 @@ run already uses every core while verifying).
 
 Open that URL: the first screen lists the runs, and the dossiers when Keel serves some (the run
 reports of the sketches: see [docs/web-interface.md](docs/web-interface.md)). A run opens on its
-candidates. Its other views, a new run and the import of a bundle are still in the previous
-interface, under `/classic/`, which the first screen and the sidebar link to. The four views
-follow FR-08:
+candidates. *New run* and *Import bundle* are on the first screen and in the sidebar's switcher.
+The previous interface stays under `/classic/` for now. The four views follow FR-08:
 
 1. **Problem.** A structured form covers authorities, requirements, capabilities
    (yes/no/unknown), the finite domain, the failure model and search limits. Below it
    are the workload (a preset, quick fields, or the full JSON) and the objectives with
-   optional weights. *Validate* lists the properties that will be checked. *Run* queues
-   the job. When you open a past run, the form shows its inputs; running again creates
-   a new run and keeps the old one.
+   optional weights. The form also shows what has no field of its own, first of all the
+   hypotheses the problem asserts, and the full problem as JSON, which can be edited.
+   *Validate* lists the properties that will be checked. *Start* queues the job. When you
+   open a past run, the form shows its inputs; running again creates a new run and keeps
+   the old one.
 2. **Candidates.** This view shows the outcome and search statistics, and a card per
    minimal verified design with its request-path diagram and workers. Rejections are
    grouped by violated property, each with its shortest counterexample trace. It also
@@ -59,7 +60,8 @@ follow FR-08:
    early-stopped screening) and shows every property's verdict and counterexample.
 3. **Simulation.** A metrics table gives mean ± standard deviation over repetitions,
    with the best value per objective in bold. Two time-series charts follow, with
-   outage windows, a hover crosshair and legend toggles. The view ends with the
+   outage windows, a crosshair moved by the pointer or the arrow keys, legend toggles,
+   and the values as a table. The view ends with the
    analytical check, the Pareto frontier with dominated designs still inspectable, the
    disclosed weighted ranking, and priority and workload sensitivity.
 4. **Decision.** Choose a verified design. Frontier designs are trade-offs; choosing a
@@ -69,8 +71,8 @@ follow FR-08:
 
 A bar on every view shows the run id, status and progress, a *Cancel* button, the input
 hash (FNV-1a of the canonical request and the engine version), the engine version and
-whether the run reproduces an imported bundle. *Import bundle*, in the previous interface's
-sidebar, re-runs a bundle and reports `identical` or `differs`.
+whether the run reproduces an imported bundle. *Import bundle* re-runs a bundle and reports
+`identical` or `differs`.
 
 ### HTTP API (spec §6)
 

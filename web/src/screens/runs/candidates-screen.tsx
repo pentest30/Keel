@@ -1,7 +1,7 @@
 // The candidates of a run: the outcome, the minimal designs, what to relax when none holds,
 // why candidates were rejected, the pruning rules, and the table of them all. Every verdict
 // and count is the engine's.
-import { type ReactElement, type ReactNode, useId } from "react";
+import type { ReactElement } from "react";
 import { Link, useParams } from "react-router";
 import { CANDIDATE_VERDICTS, EngineVerdictChip } from "@/components/engine-verdict";
 import { Badge } from "@/components/ui/badge";
@@ -14,45 +14,23 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { runsText } from "@/messages/runs";
-import { unfinished, useRun } from "@/runs/api";
+import { useRun } from "@/runs/api";
 import { candidatePath } from "@/runs/paths";
 import type {
   MinimalDesign,
   PruningRule,
   RejectionGroup,
   Relaxation,
-  Run,
   Synthesis,
 } from "@/runs/types";
 import { CandidateTable } from "./candidate-table";
+import { NoResults } from "./no-results";
 import { ProtocolDiagram } from "./protocol-diagram";
+import { Section } from "./section";
 import { TraceTable } from "./trace-table";
 import { VerdictLegend } from "./verdict-legend";
 
 const text = runsText.candidates;
-
-function Section({
-  title,
-  intro,
-  children,
-}: {
-  readonly title: string;
-  readonly intro?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="space-y-3">
-      <div className="space-y-1">
-        <h2 id={id} className="text-lg font-semibold tracking-tight">
-          {title}
-        </h2>
-        {intro ? <p className="text-sm text-muted-foreground">{intro}</p> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function Outcome({ s }: { readonly s: Synthesis }): ReactElement {
   const { search, counts } = s;
@@ -295,23 +273,6 @@ function Results({ run, s }: { readonly run: string; readonly s: Synthesis }): R
   );
 }
 
-/** What the screen says of a run that has no synthesis: it is not finished, or it stopped. */
-function NoResults({ run }: { readonly run: Run }): ReactElement {
-  if (unfinished(run.status)) {
-    return (
-      <p className="text-muted-foreground">{runsText.notReady(runsText.statusOf[run.status])}</p>
-    );
-  }
-  return (
-    <div className="space-y-1 text-muted-foreground">
-      <p>{text.noResults}</p>
-      {run.results.comparison_errors.map((e) => (
-        <p key={e}>{e}</p>
-      ))}
-    </div>
-  );
-}
-
 export function CandidatesScreen(): ReactElement | null {
   const { run: id } = useParams();
   const run = useRun(id).data;
@@ -320,7 +281,11 @@ export function CandidatesScreen(): ReactElement | null {
   return (
     <div className="space-y-8">
       <h1 className="text-2xl font-semibold tracking-tight">{text.title}</h1>
-      {synthesis ? <Results run={run.id} s={synthesis} /> : <NoResults run={run} />}
+      {synthesis ? (
+        <Results run={run.id} s={synthesis} />
+      ) : (
+        <NoResults run={run} what={text.noResults} />
+      )}
     </div>
   );
 }

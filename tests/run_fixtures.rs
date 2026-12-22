@@ -187,6 +187,61 @@ fn verdicts(run: &Value) -> &Value {
     &run["results"]["synthesis"]["counts"]
 }
 
+/// A design a decision can choose: on the frontier, or dominated.
+fn pick(run: &Value, frontier: bool) -> Value {
+    run["choosable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["frontier"] == json!(frontier))
+        .unwrap_or_else(|| panic!("no design with frontier = {frontier}"))["id"]
+        .clone()
+}
+
+/// What Keel answers to what the interface sends, by case: the status and the body. The
+/// decisions are on `compared`, a run with a simulation.
+fn posts(h: &Handle, bundle: Value, compared: &str) -> Answers {
+    let valid = problem("db-first");
+    let mut invalid = valid.clone();
+    invalid["domain"]["quantities"] = json!([60, 0]);
+    invalid["domain"]["keys"] = json!([0, 1, 2]);
+    let mut misspelt = valid.clone();
+    misspelt["capabilities"]["durable_broker_log"] = json!("maybe");
+    let mut edited = bundle;
+    edited["request"]["problem"]["name"] = json!("Another problem");
+    let run = get(h, &format!("/runs/{compared}"));
+    let decisions = format!("/runs/{compared}/decisions");
+    let decision = json!({
+        "chosen": pick(&run, true),
+        "rationale": "Bounded storage.",
+        "rejected": [{"id": pick(&run, false), "rationale": "Keeps every record."}],
+        "unresolved": ["Retention", "Alerts"],
+        "decided_by": "Board",
+    });
+    let unexplained = json!({
+        "chosen": pick(&run, false),
+        "rationale": "Simple",
+        "rejected": [],
+        "unresolved": [],
+        "decided_by": null,
+    });
+    [
+        ("a valid problem", "/problems", &valid),
+        ("an invalid problem", "/problems", &invalid),
+        ("not a problem", "/problems", &misspelt),
+        ("an invalid run", "/runs", &json!({ "problem": invalid })),
+        ("an edited bundle", "/runs/import", &edited),
+        ("a decision", decisions.as_str(), &decision),
+        ("a refused decision", decisions.as_str(), &unexplained),
+    ]
+    .into_iter()
+    .map(|(case, path, body)| {
+        let (status, answer) = call(h, "POST", path, &body.to_string());
+        (case.into(), json!({ "status": status, "body": answer }))
+    })
+    .collect()
+}
+
 /// Every fixture, by its file's name: the runs, in the order of their ids.
 fn record() -> BTreeMap<String, Answers> {
     let dir = std::env::temp_dir().join(format!("keel-run-fixtures-{}", std::process::id()));
@@ -217,21 +272,13 @@ fn record() -> BTreeMap<String, Answers> {
     post(&h, &format!("/runs/{cancelled}/cancel"), &json!({}));
     let run = wait(&h, &solutions);
     assert_eq!(run["results"]["synthesis"]["outcome"], "solutions");
-    let choosable = run["choosable"].as_array().unwrap();
-    let pick = |frontier: bool| {
-        choosable
-            .iter()
-            .find(|c| c["frontier"] == frontier)
-            .unwrap_or_else(|| panic!("no design with frontier = {frontier}"))["id"]
-            .clone()
-    };
     post(
         &h,
         &format!("/runs/{solutions}/decisions"),
         &json!({
-            "chosen": pick(true),
+            "chosen": pick(&run, true),
             "rationale": "Bounded storage, and the relay is already operated.",
-            "rejected": [{"id": pick(false), "rationale": "Keeps every record forever."}],
+            "rejected": [{"id": pick(&run, false), "rationale": "Keeps every record forever."}],
             "unresolved": ["Retention window"],
             "decided_by": "review board",
         }),
@@ -275,6 +322,7 @@ fn record() -> BTreeMap<String, Answers> {
         });
     assert!(infinite, "no backlog that never recovers");
     files.insert("saturated".into(), answers(&h, &id, &[], &[]));
+    let compared = id;
 
     // A capability nobody declared.
     let mut p = problem("db-first");
@@ -341,7 +389,7 @@ fn record() -> BTreeMap<String, Answers> {
         .to_string();
     assert_eq!(wait(&h, &id)["reproduction"]["identical"], true);
     files.insert("reproduced".into(), answers(&h, &id, &[], &[]));
-    let mut other = bundle;
+    let mut other = bundle.clone();
     other["engine_version"] = json!("keel-core/0.1.0 model/1");
     let id = post(&h, "/runs/import", &other)["id"]
         .as_str()
@@ -352,6 +400,9 @@ fn record() -> BTreeMap<String, Answers> {
 
     let shared = ["/meta", "/runs"].map(|p| (p.to_string(), get(&h, p)));
     files.insert("server".into(), BTreeMap::from(shared));
+    // Last: a decision changes what `/runs` answers.
+    files.insert("posts".into(), posts(&h, bundle, &compared));
+
     h.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
     for answers in files.values_mut() {

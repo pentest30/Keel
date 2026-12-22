@@ -68,6 +68,16 @@
   --code-number: #0550ae;
   --code-title: #6f42c1;
   --code-type: #953800;
+  /* The designs of a chart, in this order. Some are under 3:1 on the page: every chart has
+     its values in a table too. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
 }
 
 .dark {
@@ -126,6 +136,14 @@
   --code-number: #79c0ff;
   --code-title: #d2a8ff;
   --code-type: #ffa657;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
 }
 
 @theme inline {

@@ -2,6 +2,7 @@
 // the sidebar and the palette. The runs are those Keel recorded (tests/fixtures/run).
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { problemText } from "@/messages/problem";
 import { runsText } from "@/messages/runs";
 import type { RunSummary } from "@/runs/types";
 import { type Answer, contains, ok, renderApp, startsWith } from "@/test/app";
@@ -71,10 +72,7 @@ describe("the first screen", () => {
   it("says that there is no run yet, and how to start one", async () => {
     renderApp("/", (_, url) => (url === "/runs" ? ok({ runs: [] }) : undefined));
     expect(await screen.findByText(runsText.none)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: runsText.new })).toHaveAttribute(
-      "href",
-      "/classic/#/problem",
-    );
+    expect(screen.getByRole("link", { name: problemText.new })).toHaveAttribute("href", "/r/new");
   });
 });
 

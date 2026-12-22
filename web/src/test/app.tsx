@@ -189,8 +189,9 @@ export function contains(part: string): (text: string) => boolean {
   return (text) => text.includes(part);
 }
 
-/** Answers a request in place of the fixtures, or leaves it to them. */
-export type Answer = (method: string, url: string) => Response | undefined;
+/** Answers a request in place of the fixtures, or leaves it to them. The body is what a POST
+ * sends, as text. */
+export type Answer = (method: string, url: string, body: string) => Response | undefined;
 
 export interface App extends RenderResult {
   /** The path the interface shows now. */
@@ -226,7 +227,8 @@ export function renderApp(path: string, answer: Answer = () => undefined): App {
   vi.stubGlobal(
     "fetch",
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-      answer(init?.method ?? "GET", String(input)) ?? fakeApi(String(input)),
+      answer(init?.method ?? "GET", String(input), String(init?.body ?? "")) ??
+      fakeApi(String(input)),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const seen: Seen = { path, url: path, go: () => undefined };

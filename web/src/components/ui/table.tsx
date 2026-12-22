@@ -1,9 +1,30 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
+/** Whether the content of an element is wider than the element, followed as they change. */
+function useScrolls(element: React.RefObject<HTMLElement | null>): boolean {
+  const [scrolls, setScrolls] = React.useState(false);
+  React.useEffect(() => {
+    const box = element.current;
+    if (!box) return undefined;
+    const observer = new ResizeObserver(() => setScrolls(box.scrollWidth > box.clientWidth));
+    [box, ...box.children].forEach((e) => observer.observe(e));
+    return () => observer.disconnect();
+  }, [element]);
+  return scrolls;
+}
+
+/** A table wider than its place scrolls sideways, and the keyboard can then reach it. */
 function Table({ className, ...props }: React.ComponentProps<"table">) {
+  const container = React.useRef<HTMLDivElement>(null);
+  const scrolls = useScrolls(container);
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      ref={container}
+      data-slot="table-container"
+      className="relative w-full overflow-x-auto"
+      {...(scrolls && { tabIndex: 0, role: "region", "aria-label": props["aria-label"] })}
+    >
       <table
         data-slot="table"
         className={cn("w-full caption-bottom text-sm", className)}

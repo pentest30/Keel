@@ -4,8 +4,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { en } from "@/messages/en";
 import { runsText } from "@/messages/runs";
+import { RUN_NAV } from "@/runs/paths";
 import type { Run } from "@/runs/types";
-import { ok, renderApp, startsWith } from "@/test/app";
+import { ok, renderApp } from "@/test/app";
 import { recordedRun } from "@/test/runs";
 
 const DONE = 1200;
@@ -17,7 +18,7 @@ const RUNNING: Run = {
   status: "running",
   elapsed_ms: null,
   progress: { phase: "verifying candidates", done: DONE, total: TOTAL },
-  results: { synthesis: null, comparison_errors: [], partial: false },
+  results: { synthesis: null, comparison: null, comparison_errors: [], partial: false },
 };
 const RUN_URL = `/runs/${RUNNING.id}`;
 const PAGE = `/r/${RUNNING.id}/candidates`;
@@ -123,17 +124,13 @@ describe("the header of a run", () => {
 });
 
 describe("the sections of a run", () => {
-  it("link the views not carried over yet to the previous interface", async () => {
+  it.each(RUN_NAV)("open the view $label", async ({ label }) => {
     renderApp("/r/run-00001/candidates");
     await header();
     const nav = within(screen.getByRole("navigation", { name: en.app.screens }));
-    expect(nav.getByRole("link", { name: "Candidates" })).toHaveAttribute("aria-current", "page");
-    ["Problem", "Simulation", "Decision"].forEach((view) =>
-      expect(nav.getByRole("link", { name: startsWith(view) })).toHaveAttribute(
-        "href",
-        `/classic/#/${view.toLowerCase()}/run-00001`,
-      ),
-    );
+    await userEvent.setup().click(nav.getByRole("link", { name: label }));
+    expect(await screen.findByRole("heading", { level: 1, name: label })).toBeInTheDocument();
+    expect(nav.getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
   });
 
   it("names the run and the screen in the breadcrumb", async () => {
