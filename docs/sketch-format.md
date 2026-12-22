@@ -377,6 +377,9 @@ the same text have different `steady` values, and when a `none` is read where a 
 needed. The message names the step, action, hypothesis or property, and the field path with
 its column (`step r.set: runs[0].steps[0].do[0]: column 4: …`).
 
+A run is refused, as an input error, when its symmetric indices have more than 40,320
+permutations together at the sizes given: each state is compared with all of them.
+
 ## 10. Where the file differs from the native sketch on purpose
 
 - **The order of keys.** A key's `text` is written on its step. The order of kinds (used for

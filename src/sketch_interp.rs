@@ -15,8 +15,10 @@ use crate::sketch_file::ir::{
 use crate::sketch_file::{Design, Sketch, Ty};
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 type R<T> = Result<T, String>;
 
@@ -116,6 +118,12 @@ pub fn config(
                 hyps[a].key, hyps[k].key
             ));
         }
+    }
+    let n = permutation_count(sk, &values);
+    if n > MAX_PERMUTATIONS {
+        return Err(format!(
+            "the symmetric indices have {n} permutations at these sizes, more than {MAX_PERMUTATIONS}: lower a parameter"
+        ));
     }
     Ok(RunConfig {
         params: values,
@@ -980,9 +988,103 @@ impl<'a> Ev<'a> {
     }
 }
 
-/// A sketch file run as a transition system, for one design and configuration.
+/// How many permutations of the symmetric indices a run may try per state.
+const MAX_PERMUTATIONS: usize = 40_320;
+
+/// The permutations of each symmetric index, all indices together.
+fn permutation_count(sk: &Sketch, params: &[usize]) -> usize {
+    sk.indexes
+        .iter()
+        .filter(|i| i.symmetric)
+        .map(|i| (1..=params[i.param]).product::<usize>())
+        .product()
+}
+
+/// The permutations of `0..n`, the identity first.
+fn permutations(n: usize) -> Vec<Vec<usize>> {
+    let mut out = vec![Vec::new()];
+    for _ in 0..n {
+        out = out
+            .into_iter()
+            .flat_map(|p: Vec<usize>| {
+                (0..n)
+                    .filter(|j| !p.contains(j))
+                    .map(|j| [&p[..], &[j]].concat())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    out
+}
+
+/// One permutation of each symmetric index, as a map between states.
+struct Renaming {
+    /// Per slot, the slot its value comes from.
+    from: Vec<usize>,
+    /// Per slot that holds a set of a renamed index: each mask's renamed mask.
+    masks: Vec<Option<Rc<[u8]>>>,
+}
+
+impl Renaming {
+    fn at(&self, s: &[u8], slot: usize) -> u8 {
+        let v = s[self.from[slot]];
+        match &self.masks[slot] {
+            Some(m) => m[usize::from(v)],
+            None => v,
+        }
+    }
+}
+
+/// Every renaming but the identity: the product of the permutations of the symmetric
+/// indices. Position `p[j]` moves to position `j`, in the slots and in the stored sets.
+/// Positions past the parameter's value stay where they are.
+fn renamings(ev: &Ev) -> Vec<Renaming> {
+    let slots = ev.p.slots;
+    let mut out = vec![Renaming {
+        from: (0..slots).collect(),
+        masks: vec![None; slots],
+    }];
+    for (i, index) in ev.sk.indexes.iter().enumerate() {
+        if !index.symmetric {
+            continue;
+        }
+        let n = ev.sizes[i];
+        let perms = permutations(n);
+        out = out
+            .iter()
+            .flat_map(|r| perms.iter().map(move |p| (r, p)))
+            .map(|(r, p)| {
+                let mut from = r.from.clone();
+                for (j, &pj) in p.iter().enumerate() {
+                    for (&to, &of) in ev.by_pos[i][j].iter().zip(&ev.by_pos[i][pj]) {
+                        from[to] = of;
+                    }
+                }
+                let table: Rc<[u8]> = (0..1usize << n)
+                    .map(|m| {
+                        let bits = p.iter().enumerate().filter(|&(_, &pj)| m >> pj & 1 == 1);
+                        bits.fold(0, |b, (j, _)| b | 1 << j)
+                    })
+                    .collect();
+                let mut masks = r.masks.clone();
+                for (k, of) in ev.p.set_of.iter().enumerate() {
+                    if *of == Some(i) {
+                        masks[k] = Some(table.clone());
+                    }
+                }
+                Renaming { from, masks }
+            })
+            .collect();
+    }
+    out.remove(0);
+    out
+}
+
+/// A sketch file run as a transition system, for one design and configuration. The
+/// explorer sees one state per class of the symmetric indices.
 pub struct Instance<'a> {
     ev: Ev<'a>,
+    renamings: Vec<Renaming>,
     /// Each label seen, with its steadiness and the key that first produced it.
     labels: RefCell<HashMap<String, (bool, String)>>,
     /// The first run-time error; once set, no more successors are produced.
@@ -990,8 +1092,10 @@ pub struct Instance<'a> {
 }
 
 pub fn instance<'a>(sk: &'a Sketch, d: &'a Design, cfg: &'a RunConfig) -> Instance<'a> {
+    let ev = Ev::new(sk, d, cfg);
     Instance {
-        ev: Ev::new(sk, d, cfg),
+        renamings: renamings(&ev),
+        ev,
         labels: RefCell::new(HashMap::new()),
         error: RefCell::new(None),
     }
@@ -1024,6 +1128,30 @@ impl Instance<'_> {
         Ok(out)
     }
 
+    /// The initial state, with every index in its place.
+    pub fn concrete_initial(&self) -> R<Box<[u8]>> {
+        self.ev.initial()
+    }
+
+    /// The representative of the class of `s`: the least, in byte order, of the states
+    /// that a permutation of each symmetric index gives.
+    pub fn canonical(&self, s: &[u8]) -> Box<[u8]> {
+        let mut best: Box<[u8]> = s.into();
+        for r in &self.renamings {
+            // The first slot that differs decides.
+            let less = (0..s.len())
+                .map(|k| r.at(s, k).cmp(&best[k]))
+                .find(|o| o.is_ne())
+                .is_some_and(Ordering::is_lt);
+            if less {
+                for (k, b) in best.iter_mut().enumerate() {
+                    *b = r.at(s, k);
+                }
+            }
+        }
+        best
+    }
+
     /// The first run-time error met while exploring, if any.
     pub fn error(&self) -> Option<String> {
         self.error.borrow().clone()
@@ -1040,7 +1168,7 @@ impl System for Instance<'_> {
 
     fn initial(&self) -> Box<[u8]> {
         match self.ev.initial() {
-            Ok(s) => s,
+            Ok(s) => self.canonical(&s),
             Err(e) => {
                 self.error.borrow_mut().get_or_insert(e);
                 vec![0; self.ev.p.slots].into_boxed_slice()
@@ -1056,7 +1184,7 @@ impl System for Instance<'_> {
             Ok(v) => out.extend(v.into_iter().map(|x| explore::Step {
                 label: x.label,
                 fair: x.steady,
-                next: x.next,
+                next: self.canonical(&x.next),
             })),
             Err(e) => *self.error.borrow_mut() = Some(e),
         }
@@ -1119,8 +1247,8 @@ pub struct FileCheck {
 }
 
 /// Rebuilds a path of the graph as steps: from `at`, each step takes the first successor
-/// that reaches the next state with the steadiness of the edge taken, so that a cycle of
-/// steady steps shows steady steps.
+/// in the next state's class with the steadiness of the edge taken: index names stay
+/// consistent along the path, and a cycle of steady steps shows steady steps.
 fn replay(
     inst: &Instance,
     g: &Graph<Box<[u8]>, String>,
@@ -1133,7 +1261,7 @@ fn replay(
         let x = inst
             .successors(&at)?
             .into_iter()
-            .find(|x| x.steady == g.fair[l as usize] && &x.next == want)
+            .find(|x| x.steady == g.fair[l as usize] && &inst.canonical(&x.next) == want)
             .ok_or("a step of the path has no successor")?;
         steps.push(Step {
             action: x.label,
@@ -1189,7 +1317,7 @@ pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileChec
     }
     let counterexample = match wrong {
         Some(s) => {
-            let (prefix, at) = replay(&inst, &g, inst.initial(), &g.path_to(s))?;
+            let (prefix, at) = replay(&inst, &g, inst.concrete_initial()?, &g.path_to(s))?;
             let cycle = match &ends {
                 Some(b) => replay(&inst, &g, at, &fair_cycle_in(&g, b, s))?.0,
                 None => Vec::new(),

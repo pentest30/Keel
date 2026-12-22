@@ -69,8 +69,7 @@ pub(crate) enum Ty {
 pub(crate) struct Index {
     pub name: String,
     pub param: usize,
-    /// M1 accepts it and does no symmetry reduction (docs/sketch-format.md, section 5).
-    #[allow(dead_code)]
+    /// Its positions are interchangeable: the explorer keeps one state per class.
     pub symmetric: bool,
     pub show: Template,
 }

@@ -3,9 +3,12 @@
 
 use keel::explore::{System, explore_system};
 use keel::sketch_file::{Design, Sketch, compile, load};
-use keel::sketch_interp::{RunConfig, Succ, check, config, describe, instance, render_check};
+use keel::sketch_interp::{
+    Instance, RunConfig, Succ, check, config, describe, instance, render_check,
+};
 use keel::sketch_presence as native;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const PRESENCE: &str = "docs/sketches/presence.sketch.json";
 const TINY: &str = "tests/sketch-files/tiny.sketch.json";
@@ -382,6 +385,187 @@ fn lowest_takes_the_lowest_eligible_index() {
         .map(|s| s.label)
         .collect();
     assert_eq!(goes, ["x1 goes"]);
+}
+
+// ---------------------------------------------------------------- symmetry
+
+/// A renaming of indices in a label, word by word.
+type Names = [(&'static str, &'static str)];
+
+fn renamed(label: &str, names: &Names) -> String {
+    label
+        .split(' ')
+        .map(|w| names.iter().find(|(a, _)| *a == w).map_or(w, |(_, b)| b))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Every concrete state with its image under each renaming: the images follow the same
+/// path with the indices renamed. The representative takes no part in it.
+fn images(inst: &Instance, renamings: &[&Names]) -> Vec<Vec<Box<[u8]>>> {
+    let init = inst.concrete_initial().unwrap();
+    let mut seen = HashSet::from([init.clone()]);
+    let mut out = vec![vec![init; renamings.len() + 1]];
+    let mut k = 0;
+    while k < out.len() {
+        let row = out[k].clone();
+        k += 1;
+        let next: Vec<Vec<Succ>> = row.iter().map(|s| inst.successors(s).unwrap()).collect();
+        for x in &next[0] {
+            let mut to = vec![x.next.clone()];
+            for (succs, names) in next[1..].iter().zip(renamings) {
+                let want = renamed(&x.label, names);
+                let y = succs.iter().find(|y| y.label == want);
+                to.push(y.unwrap_or_else(|| panic!("no '{want}'")).next.clone());
+            }
+            if seen.insert(to[0].clone()) {
+                out.push(to);
+            }
+        }
+    }
+    out
+}
+
+/// The representative is the least image, and `check` keeps one state per class.
+fn symmetry_is_exact_for(sk: &Sketch, cfg: &RunConfig, renamings: &[&Names]) {
+    for d in sk.designs() {
+        let inst = instance(sk, &d, cfg);
+        let rows = images(&inst, renamings);
+        let mut classes = HashSet::new();
+        for row in &rows {
+            let least = row.iter().min().unwrap();
+            for s in row {
+                assert_eq!(&inst.canonical(s), least, "{}", sk.code(&d));
+            }
+            classes.insert(least.clone());
+        }
+        let c = check(sk, &d, cfg, "on").unwrap();
+        assert_eq!(c.states, classes.len(), "{}", sk.code(&d));
+        assert!(classes.len() < rows.len(), "nothing was reduced");
+    }
+}
+
+const SWAP_X: &Names = &[("x1", "x2"), ("x2", "x1")];
+
+fn stop_cfg(sk: &Sketch, params: &[(&str, usize)]) -> RunConfig {
+    let params: Vec<(String, usize)> = params.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+    config(sk, &params, &["stop".into()], &[], &[], &[], None).unwrap()
+}
+
+#[test]
+fn symmetry_is_exact_at_two_and_three_indices() {
+    let sk = tiny(|v| v["params"][0]["max"] = json!(3));
+    // Below the maximum, the third position never moves: it would give a lesser state.
+    symmetry_is_exact_for(&sk, &stop_cfg(&sk, &[("n", 2)]), &[SWAP_X]);
+    symmetry_is_exact_for(
+        &sk,
+        &stop_cfg(&sk, &[("n", 3)]),
+        &[
+            SWAP_X,
+            &[("x1", "x3"), ("x3", "x1")],
+            &[("x2", "x3"), ("x3", "x2")],
+            &[("x1", "x2"), ("x2", "x3"), ("x3", "x1")],
+            &[("x1", "x3"), ("x3", "x2"), ("x2", "x1")],
+        ],
+    );
+}
+
+#[test]
+fn symmetry_moves_and_renames_stored_sets() {
+    // A set in a run's local, an array of sets and a shared set.
+    let sk = tiny(|v| {
+        v["runs"][0]["locals"] = json!([{"name": "seen", "type": "set i"}]);
+        v["state"].as_array_mut().unwrap().extend([
+            json!({"name": "last", "type": "i -> set i"}),
+            json!({"name": "marks", "type": "set i"}),
+        ]);
+        v["runs"][0]["steps"][0]["do"] = json!([
+            "s = on",
+            "seen = {c in i | p[c] == busy}",
+            "marks = marks + {self}"
+        ]);
+        v["runs"][0]["steps"][1]["do"] = json!(["s = off", "last[self] = seen"]);
+    });
+    symmetry_is_exact_for(&sk, &stop_cfg(&sk, &[("n", 2)]), &[SWAP_X]);
+}
+
+/// Tiny with a second symmetric index, `k`, over a second parameter.
+fn two_sets(max: usize) -> Sketch {
+    tiny(|v| {
+        v["params"][0]["max"] = json!(max);
+        v["params"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "m", "min": 1, "max": max, "default": 1}));
+        v["index"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "k", "size": "m", "symmetric": true, "show": "y{n}"}));
+        v["phases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "q", "over": "k", "values": ["up", "down"]}));
+        v["actions"].as_array_mut().unwrap().push(json!(
+            {"key": "env.flip", "text": "an index of the second set flips", "for": "y in k",
+             "actor": "env", "steady": false, "guard": "q[y] == up", "do": ["q[y] = down"],
+             "label": "{y} flips"}));
+    })
+}
+
+#[test]
+fn symmetry_of_two_sets_is_the_product_of_theirs() {
+    let sk = two_sets(2);
+    let swap_y: &Names = &[("y1", "y2"), ("y2", "y1")];
+    let both: &Names = &[("x1", "x2"), ("x2", "x1"), ("y1", "y2"), ("y2", "y1")];
+    let cfg = stop_cfg(&sk, &[("n", 2), ("m", 2)]);
+    symmetry_is_exact_for(&sk, &cfg, &[SWAP_X, swap_y, both]);
+}
+
+#[test]
+fn symmetry_with_too_many_permutations_is_an_input_error() {
+    let sk = two_sets(8);
+    let cfg = |n, m| {
+        let p = [("n".to_string(), n), ("m".to_string(), m)];
+        config(&sk, &p, &[], &[], &[], &[], None).map(|_| ())
+    };
+    assert_eq!(cfg(8, 1), Ok(()));
+    let e = cfg(8, 2).unwrap_err();
+    assert!(e.contains("80640 permutations"), "{e}");
+}
+
+#[test]
+fn a_non_symmetric_index_is_not_reduced() {
+    let sk = tiny(|v| v["index"][0]["symmetric"] = json!(false));
+    let cfg = stop_cfg(&sk, &[("n", 2)]);
+    let d = sk.designs()[1].clone();
+    let rows = images(&instance(&sk, &d, &cfg), &[]);
+    assert_eq!(check(&sk, &d, &cfg, "on").unwrap().states, rows.len());
+}
+
+#[test]
+fn symmetry_counts_presence_states_as_native_at_two_connections() {
+    let sk = presence();
+    let faults = [native::Fault::Lapse, native::Fault::Crash];
+    for code in [
+        "separate+loaded",
+        "separate+guarded+rec",
+        "atomic+versioned+hb",
+    ] {
+        let ncfg = native::Config {
+            connections: 2,
+            ..native_cfg(&faults, false, (false, false))
+        };
+        let nd = native::Design::parse(code).unwrap();
+        let n = native::check(&nd, &ncfg, native::Prop::Converge);
+        let cfg = RunConfig {
+            params: vec![2],
+            ..presence_cfg(&sk, &["lapse", "crash"], (false, false))
+        };
+        let f = check(&sk, &design(&sk, code), &cfg, "converge").unwrap();
+        assert_eq!(f.states, n.states, "{code}");
+        let (fv, nv) = (format!("{:?}", f.verdict), format!("{:?}", n.verdict));
+        assert_eq!(fv, nv, "{code}");
+    }
 }
 
 // ---------------------------------------------------------------- check (Task 5)
