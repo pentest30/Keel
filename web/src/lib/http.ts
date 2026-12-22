@@ -28,13 +28,22 @@ export async function getJson<T>(url: string): Promise<T> {
   return (await r.json()) as T;
 }
 
-/** Sends a JSON body, or none, as the server asks. */
-export async function postJson<T>(url: string, body?: unknown): Promise<T> {
+/** Sends a JSON text as it is, or no body. */
+export async function postText<T>(url: string, body?: string): Promise<T> {
   const r = await fetch(url, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body }),
   });
   if (!r.ok) throw await failure(r);
   return (await r.json()) as T;
+}
+
+export async function postJson<T>(url: string, body: unknown): Promise<T> {
+  return postText<T>(url, JSON.stringify(body));
+}
+
+/** What went wrong, one entry per error. */
+export function errorsOf(error: Error): readonly string[] {
+  return error instanceof ApiError ? error.errors : [error.message];
 }

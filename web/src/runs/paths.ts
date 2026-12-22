@@ -14,7 +14,7 @@ export interface RunNavEntry {
 }
 
 export const RUN_NAV: readonly RunNavEntry[] = [
-  { view: "problem", label: runsText.sections.problem, Icon: FileCog, here: false },
+  { view: "problem", label: runsText.sections.problem, Icon: FileCog, here: true },
   { view: "candidates", label: runsText.sections.candidates, Icon: ListChecks, here: true },
   { view: "simulation", label: runsText.sections.simulation, Icon: LineChart, here: false },
   { view: "decision", label: runsText.sections.decision, Icon: Gavel, here: false },
@@ -27,8 +27,9 @@ export const VERDICT_PARAM = "verdict";
 export const QUERY_PARAM = "q";
 export const PAGE_PARAM = "page";
 
-/** Where the previous interface starts a run or imports a bundle. */
-export const CLASSIC_NEW = "/classic/#/problem";
+/** The form of a new run, from a template (`?template=`). */
+export const NEW_RUN = "/r/new";
+export const TEMPLATE_PARAM = "template";
 
 export function runViewPath(run: string, view: RunView): string {
   return `/r/${encodeURIComponent(run)}/${view}`;

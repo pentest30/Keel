@@ -16,9 +16,10 @@ import {
 import { en } from "@/messages/en";
 import { cellKey, counterexampleOf, failingSet, type ReportIndex } from "@/report/model";
 import type { ExportStep } from "@/report/types.gen";
+import { problemText } from "@/messages/problem";
 import { runsText } from "@/messages/runs";
 import { useRuns } from "@/runs/api";
-import { runPath } from "@/runs/paths";
+import { NEW_RUN, runPath } from "@/runs/paths";
 import { useCurrent, withReport } from "./current";
 import { CEX_ROUTE, NAV, SET_PARAM, STEP_PARAM, cexPath, matrixPath } from "./nav";
 
@@ -97,6 +98,7 @@ export function CommandPalette({
           <CommandEmpty>{en.command.empty}</CommandEmpty>
           <CommandGroup heading={en.command.screens}>
             <CommandItem onSelect={() => go("/")}>{en.app.home}</CommandItem>
+            <CommandItem onSelect={() => go(NEW_RUN)}>{problemText.new}</CommandItem>
             {base
               ? NAV.map((n) => (
                   <CommandItem

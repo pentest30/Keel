@@ -1,5 +1,6 @@
 // What jsdom lacks and the components use: ResizeObserver (Radix, TanStack Virtual),
-// matchMedia (the theme, the sidebar), pointer capture and scrollIntoView (Radix).
+// matchMedia (the theme, the sidebar), pointer capture and scrollIntoView (Radix), and the
+// text of a file (the import of a bundle).
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 
@@ -16,6 +17,15 @@ class NoResizeObserver {
 
 const noop = (): void => undefined;
 
+function textOf(this: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("cannot read the file"));
+    reader.readAsText(this);
+  });
+}
+
 Object.assign(globalThis, { ResizeObserver: NoResizeObserver });
 Object.defineProperty(window, "matchMedia", {
   writable: true,
@@ -30,6 +40,7 @@ Object.defineProperty(window, "matchMedia", {
     dispatchEvent: () => false,
   }),
 });
+Object.assign(Blob.prototype, { text: textOf });
 Object.assign(Element.prototype, {
   scrollIntoView: noop,
   hasPointerCapture: () => false,

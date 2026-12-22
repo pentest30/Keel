@@ -205,8 +205,118 @@ export interface Synthesis {
   readonly pruning: readonly PruningRule[];
 }
 
+/** Whether the platform has a capability. */
+export type Tri = "yes" | "no" | "unknown";
+
+/** What supports, or contradicts, a fact of a problem. */
+export interface Evidence {
+  readonly source: string;
+  readonly line?: number;
+  readonly end_line?: number;
+  readonly quote?: string;
+  readonly note?: string;
+}
+
+/** A documented exception: a behavior a property is checked without. */
+export interface PropertyException {
+  readonly property: string;
+  readonly behavior: string;
+}
+
+/** A problem as Keel reads it (src/spec.rs). A field left out has Keel's default. */
+export interface Problem {
+  readonly schema: string;
+  readonly name: string;
+  readonly allowed_authorities: readonly string[];
+  readonly capabilities: Readonly<Record<string, Tri>>;
+  readonly requirements: Readonly<Record<string, boolean>>;
+  readonly domain: {
+    readonly stock: number;
+    readonly stock_max?: number;
+    readonly quantities: readonly number[];
+    readonly keys?: readonly number[];
+  };
+  /** The number of crashes (`max_crashes`), and whether each other failure can happen. */
+  readonly failures: Readonly<Record<string, number | boolean>>;
+  readonly limits: Readonly<Record<string, number | boolean>>;
+  readonly assumes?: readonly string[];
+  readonly evidence?: Readonly<Record<string, readonly Evidence[]>>;
+  readonly contradicted_by?: Readonly<Record<string, readonly Evidence[]>>;
+  readonly exceptions?: readonly PropertyException[];
+}
+
+/** A time during which something is unavailable. */
+export interface OutageWindow {
+  readonly start_s: number;
+  readonly end_s: number;
+}
+
+/** A workload (src/sim/config.rs), as far as the form shows it: the rest is in its JSON. */
+export interface Workload {
+  readonly name: string;
+  readonly arrival: { readonly kind: string; readonly rate_per_s: number };
+  readonly duration_s: number;
+  readonly aggregates?: number;
+  readonly seed: number;
+  readonly repetitions: number;
+  readonly failures: {
+    readonly broker_outages: readonly OutageWindow[];
+    readonly db_outages: readonly OutageWindow[];
+    readonly journal_outages?: readonly OutageWindow[];
+  };
+}
+
+/** The inputs of a run (src/bundle.rs, `RunRequest`): what the form sends. */
+export interface RunRequest {
+  readonly problem: Problem;
+  /** Without a workload the run stops after the verification. */
+  readonly workload: Workload | null;
+  /** None: Keel's default ones. */
+  readonly objectives: readonly string[];
+  readonly weights: readonly (readonly [string, number])[];
+  readonly workload_sensitivity: boolean;
+  /** Reference designs to simulate beside the synthesized ones. */
+  readonly include: readonly string[];
+}
+
+export interface Metric {
+  readonly key: string;
+  readonly unit: string;
+  readonly higher_is_better: boolean;
+}
+
+export interface CatalogDesign {
+  readonly id: string;
+  readonly name: string;
+  readonly signature: string;
+}
+
+/** What a run can be made of. */
+export interface Meta {
+  readonly engine_version: string;
+  readonly scenarios: Readonly<Record<string, Problem>>;
+  readonly workload_presets: Readonly<Record<string, Workload>>;
+  readonly metrics: readonly Metric[];
+  readonly default_objectives: readonly string[];
+  readonly catalog: readonly CatalogDesign[];
+}
+
+/** A property Keel verifies for a problem. */
+export interface CheckedProperty {
+  readonly code: string;
+  readonly title: string;
+  readonly formula: string;
+  readonly origin: string;
+}
+
+/** A valid problem. */
+export interface CheckedProblem {
+  readonly id: string;
+  readonly properties: readonly CheckedProperty[];
+}
+
 export interface Run extends RunFacts {
-  readonly request: { readonly problem: { readonly name: string } };
+  readonly request: RunRequest;
   readonly results: {
     readonly synthesis: Synthesis | null;
     readonly comparison_errors: readonly string[];

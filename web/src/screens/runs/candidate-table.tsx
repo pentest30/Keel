@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { CANDIDATE_VERDICTS, EngineVerdictChip } from "@/components/engine-verdict";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
   TableBody,
@@ -146,11 +147,10 @@ function VerdictSelect({
   readonly onChange: (verdict: string) => void;
 }): ReactElement {
   return (
-    <select
+    <NativeSelect
       aria-label={text.filterVerdict}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="h-9 rounded-md border border-input bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <option value="">{text.anyVerdict}</option>
       {CANDIDATE_VERDICTS.map((v) => (
@@ -158,7 +158,7 @@ function VerdictSelect({
           {v}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 

@@ -1,9 +1,10 @@
 // The journeys in the real binary: from the dossiers to the code a step cites with the
 // keyboard alone (A3); every overlay opened under the Content-Security-Policy; a deep link;
 // the previous interface under /classic/ (A6); no request off the origin anywhere (A5); a
-// run, from the list to one of its candidates, and its cancellation.
+// run, from the list to one of its candidates, and its cancellation; a new run, the same run
+// again and the import of its bundle, with the inputs the previous interface sends (A14).
 import { expect, foreign, tabUntil, test } from "./fixtures";
-import { finishedRun, startRun } from "./runs";
+import { finishedRun, idle, sentBy, startRun, templates } from "./runs";
 
 const AS_BUILT_CRASH = "/d/presence-1/cex/separate%2Bloaded/conv%2Fcrash";
 const ANNOTATED = "/d/presence-1/cex/separate%2Bloaded/manual";
@@ -13,7 +14,6 @@ const NARROW_HEIGHT = 900;
 const VERIFY_MS = 60_000;
 /** The views of a run still in the previous interface, and what shows that each is there. */
 const CLASSIC_VIEWS = [
-  { view: "Problem", shows: "Run again with these inputs" },
   { view: "Simulation", shows: "No simulation results." },
   { view: "Decision", shows: "Download ADR (Markdown)" },
 ] as const;
@@ -118,6 +118,82 @@ test("cancels a run that waits for its turn", async ({ page, request }) => {
   await Promise.all(before.map((id) => request.post(`/runs/${id}/cancel`)));
 });
 
+test("starts a run from a template, without a simulation, with the keyboard alone (A14)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await tabUntil(page, 'a[href="/r/new"]');
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { level: 1, name: "New run" }).waitFor();
+  await page.getByLabel("Name", { exact: true }).focus();
+  await page.keyboard.type(" again");
+  await page.getByLabel("Preset").focus();
+  await page.keyboard.press("Home");
+  await expect(page.getByText("no design is simulated")).toBeVisible();
+  await page.getByRole("button", { name: "Validate the problem" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("table", { name: "The problem is valid" })).toBeVisible();
+  await page.getByRole("button", { name: "Start the run" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname.endsWith("/candidates"));
+  await expect(page.getByRole("region", { name: "Run", exact: true })).toContainText("again");
+  await expect(page.getByRole("heading", { name: "Verified designs found" })).toBeVisible({
+    timeout: VERIFY_MS,
+  });
+});
+
+test("runs the inputs of a run again under the same input hash (A14)", async ({
+  page,
+  request,
+}) => {
+  const run = await finishedRun(request);
+  const { input_hash } = (await (await request.get(`/runs/${run}`)).json()) as {
+    input_hash: string;
+  };
+  await page.goto(`/r/${run}/problem`);
+  await page.getByRole("button", { name: "Run again with these inputs" }).click();
+  await expect(page).toHaveURL((url) => url.pathname.endsWith("/candidates"));
+  await expect(page).not.toHaveURL((url) => url.pathname.includes(run));
+  await expect(page.getByRole("region", { name: "Run", exact: true })).toContainText(input_hash);
+});
+
+test("imports the bundle of a run, and finds the results identical", async ({ page, request }) => {
+  const run = await finishedRun(request);
+  await idle(request);
+  const buffer = await (await request.get(`/runs/${run}/export?format=json`)).body();
+  await page.goto("/");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Import bundle" }).click();
+  await (await chooser).setFiles({ name: "bundle.json", mimeType: "application/json", buffer });
+  const header = page.getByRole("region", { name: "Run", exact: true });
+  await expect(header).toContainText("Reproduction of a bundle");
+  await expect(header.getByText("Identical", { exact: true })).toBeVisible({ timeout: VERIFY_MS });
+});
+
+test("sends what the previous interface sends, for every template (A14)", async ({
+  page,
+  request,
+}) => {
+  const run = await finishedRun(request);
+  await (
+    await templates(request)
+  ).reduce(async (before, template) => {
+    await before;
+    const classic = await sentBy(page, run, async () => {
+      await page.goto("/classic/#/problem");
+      await page.reload();
+      await page.locator("main select").first().selectOption(template);
+      await page.getByRole("button", { name: "Synthesize, verify & simulate" }).click();
+    });
+    const now = await sentBy(page, run, async () => {
+      await page.goto(`/r/new?template=${template}`);
+      await page.getByRole("button", { name: "Start the run" }).click();
+    });
+    expect(classic).toHaveProperty("problem.name");
+    expect(now, template).toEqual(classic);
+  }, Promise.resolve());
+});
+
 test("keeps the previous interface under /classic/, linked from the new one (A6)", async ({
   page,
   request,
@@ -127,10 +203,6 @@ test("keeps the previous interface under /classic/, linked from the new one (A6)
   await expect(page).toHaveURL((url) => url.pathname === "/classic/");
   await expect(page.locator("#new-run")).toBeVisible();
   await expect(page.locator("#engine-version")).not.toBeEmpty();
-
-  await page.goto("/");
-  await page.getByRole("link", { name: "New run or import (previous interface)" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Problem", exact: true })).toBeVisible();
 
   // A run's views that this interface does not have open there at the same run.
   const run = await finishedRun(request);
