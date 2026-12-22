@@ -11,6 +11,7 @@ public sealed record Inventory(
     string Commit,
     IReadOnlyList<string> Entries,
     ReadScope Read,
+    IReadOnlyList<DeclaredCall>? Declared,
     IReadOnlyList<Call> Calls,
     IReadOnlyList<NotFollowed>? NotFollowed,
     IReadOnlyList<NotReached> NotReached)
@@ -42,10 +43,12 @@ public sealed record ReadScope(
 /// One line of the inventory. <c>Form</c> is <c>entry</c>, <c>call</c>, <c>catch</c> or
 /// <c>recursion</c>; <c>Id</c> is the path, <c>Place</c> the method that holds the call and the
 /// call in it, the same for every path; <c>Callee</c> is what is called, or the exception caught;
-/// <c>Overrides</c> the methods of base types that the callee overrides; <c>GivenTo</c> the places
-/// of the library calls that receive the function this call is written in; <c>ReadElsewhere</c>
-/// says that the function it runs is written where the caller hands it over; <c>Approximate</c>
-/// why the path may be wrong.
+/// <c>Overrides</c> the methods of base types that the callee overrides; <c>Request</c> the HTTP
+/// request that the callee is declared to be; <c>GivenTo</c> the places of the library calls that
+/// receive the function this call is written in; <c>ReadElsewhere</c> says that the function it
+/// runs is written where the caller hands it over; <c>Approximate</c> why the path may be wrong;
+/// <c>LeadsTo</c> the methods that a person declares it to lead to; <c>Through</c> the places of
+/// the declared calls that the path goes through.
 /// </summary>
 public sealed record Call(
     string Id,
@@ -53,6 +56,7 @@ public sealed record Call(
     string Form,
     string? Callee,
     IReadOnlyList<string>? Overrides,
+    string? Request,
     string Source,
     int Line,
     int? EndLine,
@@ -61,7 +65,13 @@ public sealed record Call(
     string? Unresolved,
     IReadOnlyList<string>? GivenTo,
     bool ReadElsewhere,
-    string? Approximate);
+    string? Approximate,
+    IReadOnlyList<string>? LeadsTo,
+    IReadOnlyList<string>? Through);
+
+/// <summary>Where a person declares that a call leads, on the paths that go through <c>From</c> when
+/// it is given; <c>Stale</c> says why no call of the flow matches.</summary>
+public sealed record DeclaredCall(string Place, string? From, IReadOnlyList<string> To, string Why, string? Stale);
 
 /// <summary>A method that a call of the flow would run if a class existed for it, and why it is left out.</summary>
 public sealed record NotFollowed(string Member, string Source, int Line, string Why);

@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "note": "Where the calls of the parcels program that the reader cannot follow lead. The last three are out of date on purpose.",
+  "calls": [
+    { "place": "Parcels.Board.AnnounceAsync > ?HearAsync#1", "quote": "listener.HearAsync(news)",
+      "to": ["Parcels.Mail.HearAsync", "Parcels.Ledger.HearAsync(Parcels.Arrived)", "Parcels.Ledger.HearAsync(Parcels.Billed)"],
+      "why": "the listeners that the program is started with" },
+    { "place": "Parcels.Machines.Run > MethodBase.Invoke#1", "from": "Parcels.Machines.Start",
+      "quote": "machine.GetMethod(step)!.Invoke(Activator.CreateInstance(machine), null)",
+      "to": ["Parcels.Sorter.Start"], "why": "the only machine there is" },
+    { "place": "Parcels.Machines.Run > MethodBase.Invoke#1", "from": "Parcels.Machines.Stop",
+      "quote": "machine.GetMethod(step)!.Invoke(Activator.CreateInstance(machine), null)",
+      "to": ["Parcels.Sorter.Stop"], "why": "the only machine there is" },
+    { "place": "Parcels.Machines.Run > MethodBase.Invoke#1", "from": "Parcels.Flow.Calls",
+      "quote": "machine.GetMethod(step)!.Invoke(Activator.CreateInstance(machine), null)",
+      "to": ["Parcels.Night.HearAsync"], "why": "out of date: this caller never leads there" },
+    { "place": "Parcels.Machines.Run > Activator.CreateInstance#1", "quote": "Activator.CreateInstance(machine, true)",
+      "to": ["Parcels.Night.HearAsync"], "why": "out of date: the call was written otherwise" },
+    { "place": "Parcels.Board.WhisperAsync > ?HearAsync#1", "quote": "listener.HearAsync(news)",
+      "to": ["Parcels.Night.HearAsync"], "why": "out of date: the method is gone" }
+  ]
+}

@@ -28,6 +28,9 @@ const ENTRY: &str = "entry";
 const SWALLOW: &str = "swallow";
 const UNKNOWN: &str = "unknown";
 const NONE: &str = "none";
+/// What the inventory itself can say of a call: a method declared as a request has a name of
+/// the code, which no catalogue knows.
+const HTTP: &str = "http";
 /// A call that may run again the function it is given.
 const RETRY: &str = "retry";
 
@@ -67,6 +70,8 @@ struct Call {
     callee: String,
     #[serde(default)]
     overrides: Vec<String>,
+    /// The HTTP request that the method called is declared to be: its verb and its route.
+    request: Option<String>,
     source: String,
     line: u32,
     end_line: Option<u32>,
@@ -82,6 +87,27 @@ struct Call {
     read_elsewhere: bool,
     /// Why the path may be wrong.
     approximate: Option<String>,
+    /// The methods that a person declares it to lead to.
+    #[serde(default)]
+    leads_to: Vec<String>,
+    /// The places of the declared calls that the path goes through.
+    #[serde(default)]
+    through: Vec<String>,
+}
+
+/// Where a person declares that a call leads: the reader could not follow it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Declared {
+    pub place: String,
+    /// The method that a path must go through for the declaration to hold; any path without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub to: Vec<String>,
+    pub why: String,
+    /// Why no call of the flow matches it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<String>,
 }
 
 /// A method that a call of the flow would run if a class existed for it.
@@ -111,6 +137,8 @@ struct RawInventory {
     commit: String,
     entries: Vec<String>,
     read: ReadScope,
+    #[serde(default)]
+    declared: Vec<Declared>,
     calls: Vec<Call>,
     #[serde(default)]
     not_followed: Vec<NotFollowed>,
@@ -125,6 +153,7 @@ pub struct Inventory {
     pub commit: String,
     pub entries: Vec<String>,
     pub read: ReadScope,
+    declared: Vec<Declared>,
     calls: Vec<Call>,
     not_followed: Vec<NotFollowed>,
     not_reached: Vec<RawNotReached>,
@@ -164,8 +193,17 @@ impl Inventory {
             }
         }
         for (i, c) in raw.calls.iter().enumerate() {
-            if let Some(p) = c.given_to.iter().find(|p| !lines.contains_key(p.as_str())) {
-                return Err(format!("calls[{i}].given_to: no call has the place '{p}'"));
+            for (field, places) in [("given_to", &c.given_to), ("through", &c.through)] {
+                if let Some(p) = places.iter().find(|p| !lines.contains_key(p.as_str())) {
+                    return Err(format!("calls[{i}].{field}: no call has the place '{p}'"));
+                }
+            }
+        }
+        // A declared call that is not listed would hide what else it may lead to.
+        for (i, d) in raw.declared.iter().enumerate() {
+            if d.stale.is_none() && !lines.contains_key(d.place.as_str()) {
+                let p = &d.place;
+                return Err(format!("declared[{i}]: no call has the place '{p}'"));
             }
         }
         Ok(Inventory {
@@ -173,6 +211,7 @@ impl Inventory {
             commit: raw.commit,
             entries: raw.entries,
             read: raw.read,
+            declared: raw.declared,
             calls: raw.calls,
             not_followed: raw.not_followed,
             not_reached: raw.not_reached,
@@ -250,6 +289,9 @@ impl Catalogue {
         }
         if c.unresolved.is_some() {
             return UNKNOWN;
+        }
+        if c.request.is_some() {
+            return HTTP;
         }
         if let Some(kind) = self.find(&c.callee) {
             return kind;
@@ -462,6 +504,9 @@ pub struct Effect {
     pub place: String,
     pub kind: String,
     pub callee: String,
+    /// The HTTP request it is declared to be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
     pub source: String,
     pub line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -478,6 +523,12 @@ pub struct Effect {
     /// Why the path that leads here may be wrong.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approximate: Option<String>,
+    /// The methods that a person declares it to lead to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leads_to: Vec<String>,
+    /// The places of the declared calls that the path goes through.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub through: Vec<String>,
     pub state: State,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
@@ -552,9 +603,12 @@ pub struct Report {
     pub places_undecided: usize,
     pub effects: Vec<Effect>,
     pub to_decide: Vec<ToDecide>,
-    /// Decisions about effects the inventory no longer holds, and callees that match no
-    /// unknown call.
+    /// Decisions about effects the inventory no longer holds, callees that match no unknown
+    /// call, and declared calls that match no call of the flow.
     pub stale: Vec<String>,
+    /// Where calls that the reader could not follow lead, as a person declares it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declared: Vec<Declared>,
     /// The steps no effect is tied to: a crash or a lapse has no code.
     pub steps_without_effect: Vec<String>,
     /// The events of the map that no effect gives, with a map.
@@ -683,6 +737,7 @@ pub fn report(
             place: c.place.clone(),
             kind: kind.to_string(),
             callee: c.callee.clone(),
+            request: c.request.clone(),
             source: c.source.clone(),
             line: c.line,
             end_line: c.end_line,
@@ -695,6 +750,8 @@ pub fn report(
                 .filter_map(|p| retries.get(p.as_str()).cloned())
                 .collect(),
             approximate: c.approximate.clone(),
+            leads_to: c.leads_to.clone(),
+            through: c.through.clone(),
             state: State::Undecided,
             steps: Vec::new(),
             why: None,
@@ -787,6 +844,12 @@ pub fn report(
             stale.push(format!("{callee} (matches no unknown call left to decide)"));
         }
     }
+    for d in &inventory.declared {
+        if let Some(why) = &d.stale {
+            let (place, to) = (&d.place, d.to.join(", "));
+            stale.push(format!("{place}, declared to lead to {to}: {why}"));
+        }
+    }
 
     let has_effect: HashSet<&String> = effects.iter().flat_map(|e| &e.steps).collect();
     let steps_without_effect = kinds
@@ -851,6 +914,7 @@ pub fn report(
         places_undecided: places.0.values().filter(undecided_at).count(),
         to_decide,
         stale,
+        declared: inventory.declared.clone(),
         steps_without_effect,
         events_without_effect,
         not_followed: inventory.not_followed.clone(),
@@ -891,6 +955,26 @@ fn on_paths(n: usize, of: usize) -> String {
     format!(" on {n} of {of} paths")
 }
 
+/// What some paths of a group say: each text once, with the number of paths it holds for.
+fn say(out: &mut String, group: &[&Effect], label: &str, said: impl Fn(&Effect) -> Option<String>) {
+    let mut texts: Vec<(String, usize)> = Vec::new();
+    for text in group.iter().filter_map(|e| said(e)) {
+        match texts.iter_mut().find(|(t, _)| *t == text) {
+            Some((_, n)) => *n += 1,
+            None => texts.push((text, 1)),
+        }
+    }
+    for (text, n) in texts {
+        let on = on_paths(n, group.len());
+        let _ = writeln!(out, "      {label}: {text}{on}");
+    }
+}
+
+/// The items of a list as one text, `None` when it is empty.
+fn all_of(items: &[String], and: &str) -> Option<String> {
+    (!items.is_empty()).then(|| items.join(and))
+}
+
 /// Effects told together, and all those of their place.
 fn show(out: &mut String, group: &[&Effect], here: &[&Effect]) {
     let e = group[0];
@@ -900,6 +984,9 @@ fn show(out: &mut String, group: &[&Effect], here: &[&Effect]) {
     };
     let _ = writeln!(out, "  {:<15} {}{repeated}", e.kind, e.lines());
     let _ = writeln!(out, "      {}", e.quote);
+    if let Some(request) = &e.request {
+        let _ = writeln!(out, "      request: {request}");
+    }
     if here.len() > 1 {
         let _ = writeln!(out, "      place: {}", e.place);
         let others: Vec<String> = [
@@ -939,18 +1026,13 @@ fn show(out: &mut String, group: &[&Effect], here: &[&Effect]) {
     for r in &e.retried_by {
         let _ = writeln!(out, "      retried by: {r}");
     }
-    // Each reason once, with the number of paths it holds for.
-    let mut doubts: Vec<(&String, usize)> = Vec::new();
-    for a in group.iter().filter_map(|e| e.approximate.as_ref()) {
-        match doubts.iter_mut().find(|(said, _)| *said == a) {
-            Some((_, n)) => *n += 1,
-            None => doubts.push((a, 1)),
-        }
-    }
-    for (a, n) in doubts {
-        let on = on_paths(n, group.len());
-        let _ = writeln!(out, "      approximate: {a}{on}");
-    }
+    say(out, group, "approximate", |e| e.approximate.clone());
+    say(out, group, "declared to lead to", |e| {
+        all_of(&e.leads_to, ", ")
+    });
+    say(out, group, "through a declared call", |e| {
+        all_of(&e.through, ", then ")
+    });
     if let Some(was) = &e.was {
         let _ = writeln!(out, "      decided when it read: {was}");
     }
@@ -995,6 +1077,14 @@ pub fn render(r: &Report) -> String {
         plural(r.places, "place"),
         r.places_undecided
     );
+    let through = r.effects.iter().filter(|e| !e.through.is_empty()).count();
+    if through > 0 {
+        let _ = writeln!(
+            out,
+            "  {} reached through a declared call: a claim, not read in the code",
+            plural(through, "effect")
+        );
+    }
     let _ = writeln!(out, "  from {}, at {}", r.entries.join(", "), r.commit);
     if r.read.compile_errors > 0 {
         let _ = writeln!(
@@ -1043,7 +1133,10 @@ pub fn render(r: &Report) -> String {
             }
         }
     };
-    list("STALE: decided, and no longer in the inventory", &r.stale);
+    list(
+        "STALE: decided or declared, and no longer in the inventory",
+        &r.stale,
+    );
     list("steps with no effect", &r.steps_without_effect);
     if let Some(events) = &r.events_without_effect {
         list(
@@ -1051,6 +1144,20 @@ pub fn render(r: &Report) -> String {
             events,
         );
     }
+    let declared: Vec<String> = r
+        .declared
+        .iter()
+        .filter(|d| d.stale.is_none())
+        .map(|d| {
+            let from = d.from.as_ref().map(|f| format!(", from {f}"));
+            let (place, from) = (&d.place, from.unwrap_or_default());
+            format!("{place}{from}: {} ({})", d.to.join(", "), d.why)
+        })
+        .collect();
+    list(
+        "declared by hand, where these calls lead: nothing checks that the list is right or whole",
+        &declared,
+    );
     let not_followed: Vec<String> = r
         .not_followed
         .iter()

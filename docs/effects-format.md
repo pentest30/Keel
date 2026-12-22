@@ -6,7 +6,8 @@ does outside, and shows each effect the sketch does not account for.
 
 ```
 dotnet run --project tools/csharp-effects -- <project.csproj> --entry <Namespace.Type.Method>...
-           [--out <file>] [--framework <tfm>] [--commit <revision>] [--program <name>] [--max-calls <n>]
+           [--declared <file>] [--out <file>] [--framework <tfm>] [--commit <revision>]
+           [--program <name>] [--max-calls <n>]
 keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
 ```
 
@@ -17,6 +18,7 @@ keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--j
 An example: the program in `tests/fixtures/effects/accounts/`, its inventory and its links beside it,
 and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, beside it, holds the
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
+`parcels/` holds calls whose code the reader cannot find, and `parcels.declared.json` where they lead.
 
 ## 1. Reading a flow
 
@@ -32,6 +34,11 @@ are read too. The handler's own project may only know interfaces.
   project may run it. A library's own method is listed, and the implementations
   the code gives it are followed too, except through what nearly every type has (`IDisposable`,
   `IEquatable`, collections, the methods of `object`).
+- **A request that Refit sends** is `http`, though the code holds no body for it. It is known by the
+  attribute of the interface's method, `[Get("/parcels/{id}")]` for example: one of Refit's, or one
+  that derives from `Refit.HttpMethodAttribute`. The name of the interface says nothing: without the
+  attribute, the call is not resolved. When a class of the code implements the interface too, both are
+  listed, the request and what this class does.
 - **Calls that no parenthesis shows** are read: `foreach` over a query, a query handed over as a plain
   sequence, `using`, `lock`, indexers, property bodies, subscriptions to a library's event, the
   initializers and base constructors of what is created.
@@ -60,11 +67,54 @@ The reader stops with an error, and writes nothing, when:
 
 - a tracked file has changes, or a compiled file is not in the commit: Keel reads the quotes again at
   that commit;
-- there are more calls and paths than `--max-calls` (20,000): a cut list would hide effects.
+- there are more calls and paths than `--max-calls` (20,000): a cut list would hide effects;
+- a file of declared calls is not valid, or names a method that is not in the code.
 
 It restores the packages and runs the project's own MSBuild logic: **read only code you would build.**
 Projects in the SDK style only. A project with several target frameworks needs `--framework`. In
 Windows PowerShell, use `--out` rather than `>`, which changes the encoding.
+
+### Saying where a call leads
+
+Some calls lead to code that only the running program knows: a method called by reflection, a
+`dynamic` receiver, a dispatcher written in the code base. A file given with `--declared` says where
+they lead. It is written by a person or an assistant, like the links:
+
+```json
+{
+  "format": 1,
+  "calls": [
+    { "place": "Parcels.Board.AnnounceAsync > ?HearAsync#1",
+      "quote": "listener.HearAsync(news)",
+      "to": ["Parcels.Mail.HearAsync", "Parcels.Ledger.HearAsync(Parcels.Arrived)"],
+      "why": "the listeners that the program is started with" },
+    { "place": "Parcels.Machines.Run > MethodBase.Invoke#1", "from": "Parcels.Machines.Start",
+      "quote": "machine.GetMethod(step)!.Invoke(Activator.CreateInstance(machine), null)",
+      "to": ["Parcels.Sorter.Start"], "why": "the only machine there is" }
+  ]
+}
+```
+
+- **`place` and `quote` are copied from an inventory** read without the file. Any call listed there may
+  be declared, a library's too.
+- **`to` names methods that have a body**, as `--entry` does, with their parameters when several have
+  the name. An interface's method is refused: name each class. Only the body named is followed, not
+  those that override it. What this body calls on its own object may lead to every class that derives
+  from it, as for an entry.
+- **What is found this way keeps its whole path**, through the call:
+  `... > ?HearAsync#1 > Mail.HearAsync#1 > ...`. Its `through` names the call. **It is a claim, not a
+  proof**: nobody checks that the program really goes there.
+- **Nothing is hidden.** The call stays listed, with what it `leads_to`, and stays to decide: the file
+  may forget a method. Every effect listed without the file is still there, under the same id. When
+  methods call each other in a circle through `from`, the circle is read once more, and its effects
+  have one more path.
+- **A declaration holds for every path to the call.** A dispatcher that all events share leads to every
+  method declared for it, whatever the event: there may be too many effects. `from` narrows it to the
+  paths that go through one method, by its full name. It does not tell apart two calls inside this
+  method, nor the values they pass. Several declarations of one call add up.
+- **A declaration that matches no call is stale**: its place is gone or not reached, the call reads
+  otherwise, or no path to it goes through `from`. It is not followed, and the report says why. Write
+  one file per flow.
 
 ## 2. The inventory
 
@@ -99,12 +149,16 @@ Written by the reader, never by hand.
 | `form` | `entry`, `call`, `catch` or `recursion` |
 | `callee` | the method's full name without type arguments, or the exception caught |
 | `overrides` | the methods of base types it overrides, if any |
+| `request` | the HTTP request that the callee is declared to be, as its attribute says: `GET /parcels/{id}`. The verb is the attribute's name when the attribute is not one of Refit's |
 | `source`, `line`, `end_line`, `quote` | as in a citation |
 | `loop` | true when a loop repeats the path. A hand-written retry is not recognized as one |
 | `unresolved` | why the reader does not know what is called |
 | `given_to` | the places of the library calls that receive the function this call is written in |
 | `read_elsewhere` | true when what the call runs is a function that the caller hands over, listed there |
 | `approximate` | why the path may be wrong |
+| `leads_to` | the methods that the file of declared calls gives for this call, on this path |
+| `through` | the places of the declared calls that the path goes through |
+| `declared` | the declarations themselves, with `stale` when one matches no call. Absent without a file |
 | `not_followed` | the methods left out though a call of the flow may run them, and why. Absent when there are none |
 | `not_reached` | the methods that call outside and that no entry reaches |
 | `read` | what was read, and what was seen and only counted |
@@ -132,10 +186,11 @@ Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
 - **What works on something already listed is `none`**: reading the body of a reply, the rows of a
   reader, a call marked `read_elsewhere`.
 - **An effect is "retried by" a call** when `given_to` leads to one whose kind is `retry`.
-- **The kind comes from the name.** `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
+- **The kind comes from the name**, except for a call that has a `request`: it is `http`, so a
+  `callee` of the links does not set it aside. `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
   the quote.
-- **Few rules for packages are covered by the repository's tests**: Polly's, and how MediatR's events
-  are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
+- **Few rules for packages are covered by the repository's tests**: Polly's, Refit's attributes, and
+  how MediatR's events are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
   StackExchange.Redis, Confluent.Kafka, RabbitMQ.Client, MassTransit and SignalR. Those left (SqlClient, Azure, AWS, Hangfire, Quartz,
   NServiceBus, gRPC...) were not. A misspelt rule gives `unknown`, which shows.
 
@@ -171,7 +226,8 @@ Written by a person or an assistant, and read against the sketch.
 - **`effect` comes before `place`, and `place` before `callee`.** A `place` whose paths are all decided
   by `effect` is stale.
 - **One effect may have several steps**, a request and its replies. Several effects may share a step.
-- **`callee` sets aside unknown calls by name**, never an effect that has a kind.
+- **`callee` sets aside unknown calls by name**, never an effect that has a kind. A request that Refit
+  sends was unknown in older inventories: once the code is read again, a `callee` that names it is stale.
 - **`quote` is copied from the inventory.** If the call reads otherwise later, the decision is
   reported as changed. Two identical calls that swap places cannot be told apart.
 - Any object may carry a `note`, which is ignored.
@@ -185,7 +241,8 @@ when no path to it is decided, one `effect` each otherwise. Before you keep a `p
 |---|---|
 | UNDECIDED | neither linked nor set aside |
 | CHANGED | decided for a call that reads otherwise now |
-| STALE | a decision whose effect or place is gone, or a `callee` that matches nothing |
+| STALE | a decision whose effect or place is gone, a `callee` that matches nothing, or a declaration that matches no call |
+| declared by hand | for information: where these calls lead, and the reason given |
 | not followed | for information: a body left out because no class of the loaded projects can run it |
 | steps with no effect | for information: a crash or a lapse has no code |
 | not reached | for information: a method that calls outside and that no entry reaches. A framework may call it: if it is part of the flow, name it as an entry |
@@ -211,14 +268,18 @@ lines for a replay, and the report lists the events of the map that no effect gi
 - **Which implementation injection picks**: all those a class can run are followed, so there may be too
   many effects. If the class is in a project that was not read, its base's body is in `not_followed`.
 - **Reflection, delegates, a `dynamic` receiver, `using` on what is declared as a library's type**
-  (`IDisposable`, for example): the call is listed as unknown, not what it runs.
+  (`IDisposable`, for example): the call is listed as unknown, not what it runs, until you say where
+  it leads (section 1). The reader does not check what you say, nor find what you forgot.
 - **Some retried calls are not marked.** A function is followed from argument to argument and through a
   local variable assigned once, not through a field, a return value, a condition or a second
   assignment. A retry written by hand or set up at startup is not seen. No mark does not mean that the
   call is made once.
 - **Mediators other than MediatR's events**: `ISender.Send`, its pipelines and other libraries stay
-  unknown; their handlers are in `not_reached`. An event built by reflection leads to no handler.
-- **Generated code**: source generators are not run. Their methods are listed as not resolved.
+  unknown; their handlers are in `not_reached`, and can be declared. An event built by reflection
+  leads to no handler.
+- **Generated code**: source generators are not run. Their methods are listed as not resolved, except
+  Refit's requests. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
+  or headers set elsewhere (`[PathPrefix]`, the client's base address) are not in `request`.
 - **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
   over, not where it is read. A collection that the code writes itself and reads through
   `IEnumerable`, `IList` or `IDictionary` is not followed: what it does shows only in `not_reached`.

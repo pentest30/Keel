@@ -204,6 +204,134 @@ fn the_reader_and_the_report_follow_a_layered_program() {
     assert_eq!(r.to_decide.len(), at.len());
 }
 
+/// The texts of a list in an inventory, joined; empty when it is absent.
+fn joined(v: &Value) -> String {
+    let texts = v.as_array().into_iter().flatten().filter_map(Value::as_str);
+    texts.collect::<Vec<_>>().join(", ")
+}
+
+/// A program whose calls lead to code that the reader cannot find by itself: requests that a
+/// library sends from an attribute, and methods chosen when the program runs, which a file
+/// declares.
+#[test]
+fn the_reader_and_the_report_know_calls_without_code() {
+    let v = parsed(&format!("{DIR}/parcels.effects.json"));
+    let r = run(&no_links(), &v);
+    let mut got: Vec<String> = Vec::new();
+    for c in v["calls"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        let effect = r.effects.iter().find(|e| e.id == id);
+        let mut says = Vec::new();
+        if let Some(request) = c.get("request") {
+            says.push(format!("request: {}", request.as_str().unwrap()));
+        }
+        for flag in ["unresolved", "loop"] {
+            if c.get(flag).is_some() {
+                says.push(flag.to_string());
+            }
+        }
+        for (field, label) in [("leads_to", "leads to"), ("through", "through")] {
+            if c.get(field).is_some() {
+                says.push(format!("{label}: {}", joined(&c[field])));
+            }
+        }
+        got.push(format!(
+            "{} | {id} | {} | {}",
+            c["form"].as_str().unwrap(),
+            effect.map_or("none", |e| &e.kind),
+            says.join("; ")
+        ));
+    }
+    for n in v["not_reached"].as_array().unwrap() {
+        for c in n["callees"].as_array().unwrap() {
+            let member = n["member"].as_str().unwrap();
+            got.push(format!(
+                "not reached | {member} | {} |",
+                c.as_str().unwrap()
+            ));
+        }
+    }
+    for d in v["declared"].as_array().into_iter().flatten() {
+        let from = d
+            .get("from")
+            .map(|f| format!(" from {}", f.as_str().unwrap()));
+        let stale = d
+            .get("stale")
+            .map(|s| format!("stale: {}", s.as_str().unwrap()));
+        got.push(format!(
+            "declared | {}{} | {} | {}",
+            d["place"].as_str().unwrap(),
+            from.unwrap_or_default(),
+            joined(&d["to"]),
+            stale.unwrap_or_default()
+        ));
+    }
+    let got: Vec<&str> = got.iter().map(|l| l.trim_end()).collect();
+    assert_eq!(got, expected_list("parcels"));
+    let shown = render(&r);
+    assert!(
+        shown.contains("      request: DELETE /parcels/{id}\n"),
+        "{shown}"
+    );
+}
+
+/// A declaration adds paths and hides nothing: the call it is about stays to decide, what it
+/// leads to says that it comes from there, and one that matches no call is stale.
+#[test]
+fn a_declared_call_is_a_claim_that_shows() {
+    let mut v = parsed(&format!("{DIR}/parcels.effects.json"));
+    let r = run(&no_links(), &v);
+    let place = "Parcels.Board.AnnounceAsync > ?HearAsync#1";
+    let call = r.effects.iter().find(|e| e.place == place).unwrap();
+    assert_eq!((call.state, call.leads_to.len()), (State::Undecided, 3));
+    let asked = "Parcels.Mail.HearAsync > IParcelsApi.FindAsync#1";
+    let through: Vec<&[String]> = r
+        .effects
+        .iter()
+        .filter(|e| e.place == asked)
+        .map(|e| e.through.as_slice())
+        .collect();
+    assert_eq!(through, [&[place.to_string()][..], &[]]);
+    assert_eq!(r.stale.len(), 3, "{:?}", r.stale);
+
+    let shown = render(&r);
+    for want in [
+        "  5 effects reached through a declared call: a claim, not read in the code\n",
+        "      declared to lead to: Parcels.Sorter.Start on 1 of 2 paths\n",
+        "      declared to lead to: Parcels.Sorter.Stop on 1 of 2 paths\n",
+        &format!("      through a declared call: {place} on 1 of 2 paths\n"),
+        "  Parcels.Machines.Run > MethodBase.Invoke#1, from Parcels.Machines.Start: Parcels.Sorter.Start (the only machine there is)\n",
+        "  Parcels.Board.WhisperAsync > ?HearAsync#1, declared to lead to Parcels.Night.HearAsync: no call listed from these entries has this place\n",
+    ] {
+        assert!(shown.contains(want), "no {want:?} in\n{shown}");
+    }
+
+    // Everything decided, a stale declaration still asks for a look.
+    let mut links = no_links();
+    for d in &r.to_decide {
+        let mut d = json!(d);
+        d["steps"] = json!(["handler.end"]);
+        links["links"].as_array_mut().unwrap().push(d);
+    }
+    let decided = run(&links, &v);
+    assert_eq!((decided.undecided, decided.changed), (0, 0));
+    assert!(!decided.settled());
+    let all = v["declared"].as_array_mut().unwrap();
+    all.retain(|d| d.get("stale").is_none());
+    assert!(run(&links, &v).settled());
+
+    // A path that says it goes through a call must have this call beside it.
+    v["calls"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c["place"] != place);
+    let e = Inventory::parse(&v.to_string()).unwrap_err();
+    assert!(
+        e.contains(&format!("no call has the place '{place}'")),
+        "{e}"
+    );
+}
+
 /// The mark follows the function given, not the method that is called: the same request is
 /// repeated on one path and not on another.
 #[test]

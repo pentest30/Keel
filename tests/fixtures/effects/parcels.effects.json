@@ -1,0 +1,365 @@
+{
+  "format": 1,
+  "program": "parcels",
+  "commit": "v1",
+  "entries": [
+    "Parcels.Flow.Calls",
+    "Parcels.Flow.Arrives"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 4,
+    "methods_reached": 16,
+    "properties": 0,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "declared": [
+    {
+      "place": "Parcels.Board.AnnounceAsync > ?HearAsync#1",
+      "to": [
+        "Parcels.Ledger.HearAsync(Parcels.Arrived)",
+        "Parcels.Ledger.HearAsync(Parcels.Billed)",
+        "Parcels.Mail.HearAsync"
+      ],
+      "why": "the listeners that the program is started with"
+    },
+    {
+      "place": "Parcels.Machines.Run > MethodBase.Invoke#1",
+      "from": "Parcels.Machines.Start",
+      "to": [
+        "Parcels.Sorter.Start"
+      ],
+      "why": "the only machine there is"
+    },
+    {
+      "place": "Parcels.Machines.Run > MethodBase.Invoke#1",
+      "from": "Parcels.Machines.Stop",
+      "to": [
+        "Parcels.Sorter.Stop"
+      ],
+      "why": "the only machine there is"
+    },
+    {
+      "place": "Parcels.Machines.Run > MethodBase.Invoke#1",
+      "from": "Parcels.Flow.Calls",
+      "to": [
+        "Parcels.Night.HearAsync"
+      ],
+      "why": "out of date: this caller never leads there",
+      "stale": "no path to this call goes through Parcels.Flow.Calls"
+    },
+    {
+      "place": "Parcels.Machines.Run > Activator.CreateInstance#1",
+      "to": [
+        "Parcels.Night.HearAsync"
+      ],
+      "why": "out of date: the call was written otherwise",
+      "stale": "the call reads otherwise now: Activator.CreateInstance(machine)"
+    },
+    {
+      "place": "Parcels.Board.WhisperAsync > ?HearAsync#1",
+      "to": [
+        "Parcels.Night.HearAsync"
+      ],
+      "why": "out of date: the method is gone",
+      "stale": "no call listed from these entries has this place"
+    }
+  ],
+  "calls": [
+    {
+      "id": "Flow.Calls",
+      "place": "Parcels.Flow.Calls",
+      "form": "entry",
+      "callee": "Parcels.Flow.Calls",
+      "source": "Flow.cs",
+      "line": 6,
+      "quote": "public async Task Calls(IParcelsApi parcels, ILabelsApi labels, IRatesApi rates)"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.FindAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.FindAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.FindAsync",
+      "request": "GET /parcels/{id}",
+      "source": "Flow.cs",
+      "line": 8,
+      "quote": "parcels.FindAsync(\"1\")"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.RemoveAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.RemoveAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.RemoveAsync",
+      "request": "DELETE /parcels/{id}",
+      "source": "Flow.cs",
+      "line": 9,
+      "quote": "parcels.RemoveAsync(\"1\")"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.SearchAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.SearchAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.SearchAsync",
+      "request": "Search /parcels",
+      "source": "Flow.cs",
+      "line": 10,
+      "quote": "parcels.SearchAsync(\"late\")"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.CountAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.CountAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.CountAsync",
+      "request": "HEAD",
+      "source": "Flow.cs",
+      "line": 11,
+      "quote": "parcels.CountAsync()"
+    },
+    {
+      "id": "Flow.Calls > IParcelsApi.PingAsync#1",
+      "place": "Parcels.Flow.Calls > IParcelsApi.PingAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.PingAsync",
+      "source": "Flow.cs",
+      "line": 12,
+      "quote": "parcels.PingAsync()",
+      "unresolved": "no implementation in the loaded projects"
+    },
+    {
+      "id": "Flow.Calls > ILabelsApi.PrintAsync#1",
+      "place": "Parcels.Flow.Calls > ILabelsApi.PrintAsync#1",
+      "form": "call",
+      "callee": "Parcels.ILabelsApi.PrintAsync",
+      "source": "Flow.cs",
+      "line": 13,
+      "quote": "labels.PrintAsync()",
+      "unresolved": "no implementation in the loaded projects"
+    },
+    {
+      "id": "Flow.Calls > IRatesApi.TodayAsync#1",
+      "place": "Parcels.Flow.Calls > IRatesApi.TodayAsync#1",
+      "form": "call",
+      "callee": "Parcels.IRatesApi.TodayAsync",
+      "request": "GET /rates",
+      "source": "Flow.cs",
+      "line": 14,
+      "quote": "rates.TodayAsync()"
+    },
+    {
+      "id": "Flow.Calls > StoredRates.TodayAsync#1 > File.ReadAllTextAsync#1",
+      "place": "Parcels.StoredRates.TodayAsync > File.ReadAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllTextAsync",
+      "source": "Clients.cs",
+      "line": 51,
+      "quote": "File.ReadAllTextAsync(\"rates.txt\")"
+    },
+    {
+      "id": "Flow.Arrives",
+      "place": "Parcels.Flow.Arrives",
+      "form": "entry",
+      "callee": "Parcels.Flow.Arrives",
+      "source": "Flow.cs",
+      "line": 17,
+      "quote": "public async Task Arrives(Machines machines, Board board, Mail mail)"
+    },
+    {
+      "id": "Flow.Arrives > Machines.Start#1 > Machines.Run#1 > Type.GetMethod#1",
+      "place": "Parcels.Machines.Run > Type.GetMethod#1",
+      "form": "call",
+      "callee": "System.Type.GetMethod",
+      "source": "Dispatch.cs",
+      "line": 48,
+      "quote": "machine.GetMethod(step)"
+    },
+    {
+      "id": "Flow.Arrives > Machines.Start#1 > Machines.Run#1 > MethodBase.Invoke#1",
+      "place": "Parcels.Machines.Run > MethodBase.Invoke#1",
+      "form": "call",
+      "callee": "System.Reflection.MethodBase.Invoke",
+      "source": "Dispatch.cs",
+      "line": 48,
+      "quote": "machine.GetMethod(step)!.Invoke(Activator.CreateInstance(machine), null)",
+      "leads_to": [
+        "Parcels.Sorter.Start"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Machines.Start#1 > Machines.Run#1 > MethodBase.Invoke#1 > Sorter.Start#1 > File.Create#1",
+      "place": "Parcels.Sorter.Start > File.Create#1",
+      "form": "call",
+      "callee": "System.IO.File.Create",
+      "source": "Dispatch.cs",
+      "line": 53,
+      "quote": "File.Create(\"sorter.txt\")",
+      "through": [
+        "Parcels.Machines.Run > MethodBase.Invoke#1"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Machines.Start#1 > Machines.Run#1 > Activator.CreateInstance#1",
+      "place": "Parcels.Machines.Run > Activator.CreateInstance#1",
+      "form": "call",
+      "callee": "System.Activator.CreateInstance",
+      "source": "Dispatch.cs",
+      "line": 48,
+      "quote": "Activator.CreateInstance(machine)"
+    },
+    {
+      "id": "Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1",
+      "place": "Parcels.Board.AnnounceAsync > ?HearAsync#1",
+      "form": "call",
+      "callee": "?HearAsync",
+      "source": "Dispatch.cs",
+      "line": 14,
+      "quote": "listener.HearAsync(news)",
+      "loop": true,
+      "unresolved": "dynamic: bound when the program runs",
+      "leads_to": [
+        "Parcels.Ledger.HearAsync(Parcels.Arrived)",
+        "Parcels.Ledger.HearAsync(Parcels.Billed)",
+        "Parcels.Mail.HearAsync"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Ledger.HearAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Parcels.Ledger.HearAsync(Parcels.Arrived) > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Dispatch.cs",
+      "line": 23,
+      "quote": "File.AppendAllTextAsync(\"ledger.txt\", news.Id)",
+      "loop": true,
+      "through": [
+        "Parcels.Board.AnnounceAsync > ?HearAsync#1"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Ledger.HearAsync#1 > Board.AnnounceAsync#1",
+      "place": "Parcels.Ledger.HearAsync(Parcels.Arrived) > Board.AnnounceAsync#1",
+      "form": "recursion",
+      "callee": "Parcels.Board.AnnounceAsync",
+      "source": "Dispatch.cs",
+      "line": 24,
+      "quote": "board.AnnounceAsync(new Billed(news.Id))",
+      "loop": true,
+      "through": [
+        "Parcels.Board.AnnounceAsync > ?HearAsync#1"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Ledger.HearAsync#2 > File.WriteAllTextAsync#1",
+      "place": "Parcels.Ledger.HearAsync(Parcels.Billed) > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Dispatch.cs",
+      "line": 27,
+      "quote": "File.WriteAllTextAsync(\"billed.txt\", news.Id)",
+      "loop": true,
+      "through": [
+        "Parcels.Board.AnnounceAsync > ?HearAsync#1"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Mail.HearAsync#1 > IParcelsApi.FindAsync#1",
+      "place": "Parcels.Mail.HearAsync > IParcelsApi.FindAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.FindAsync",
+      "request": "GET /parcels/{id}",
+      "source": "Dispatch.cs",
+      "line": 32,
+      "quote": "parcels.FindAsync(news.Id)",
+      "loop": true,
+      "through": [
+        "Parcels.Board.AnnounceAsync > ?HearAsync#1"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > Type.GetMethod#1",
+      "place": "Parcels.Machines.Run > Type.GetMethod#1",
+      "form": "call",
+      "callee": "System.Type.GetMethod",
+      "source": "Dispatch.cs",
+      "line": 48,
+      "quote": "machine.GetMethod(step)"
+    },
+    {
+      "id": "Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > MethodBase.Invoke#1",
+      "place": "Parcels.Machines.Run > MethodBase.Invoke#1",
+      "form": "call",
+      "callee": "System.Reflection.MethodBase.Invoke",
+      "source": "Dispatch.cs",
+      "line": 48,
+      "quote": "machine.GetMethod(step)!.Invoke(Activator.CreateInstance(machine), null)",
+      "leads_to": [
+        "Parcels.Sorter.Stop"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > MethodBase.Invoke#1 > Sorter.Stop#1 > File.Delete#1",
+      "place": "Parcels.Sorter.Stop > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Dispatch.cs",
+      "line": 55,
+      "quote": "File.Delete(\"sorter.txt\")",
+      "through": [
+        "Parcels.Machines.Run > MethodBase.Invoke#1"
+      ]
+    },
+    {
+      "id": "Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > Activator.CreateInstance#1",
+      "place": "Parcels.Machines.Run > Activator.CreateInstance#1",
+      "form": "call",
+      "callee": "System.Activator.CreateInstance",
+      "source": "Dispatch.cs",
+      "line": 48,
+      "quote": "Activator.CreateInstance(machine)"
+    },
+    {
+      "id": "Flow.Arrives > Mail.HearAsync#1 > IParcelsApi.FindAsync#1",
+      "place": "Parcels.Mail.HearAsync > IParcelsApi.FindAsync#1",
+      "form": "call",
+      "callee": "Parcels.IParcelsApi.FindAsync",
+      "request": "GET /parcels/{id}",
+      "source": "Dispatch.cs",
+      "line": 32,
+      "quote": "parcels.FindAsync(news.Id)"
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "SearchAttribute.new",
+      "source": "Clients.cs",
+      "line": 30,
+      "callees": [
+        "Refit.HttpMethodAttribute.new"
+      ]
+    },
+    {
+      "member": "SearchAttribute.Method.get",
+      "source": "Clients.cs",
+      "line": 32,
+      "callees": [
+        "System.Net.Http.HttpMethod.new"
+      ]
+    },
+    {
+      "member": "Forgotten.ClearAsync",
+      "source": "Clients.cs",
+      "line": 56,
+      "callees": [
+        "Parcels.IParcelsApi.RemoveAsync"
+      ]
+    },
+    {
+      "member": "Night.HearAsync",
+      "source": "Dispatch.cs",
+      "line": 37,
+      "callees": [
+        "System.IO.File.ReadAllTextAsync"
+      ]
+    }
+  ]
+}

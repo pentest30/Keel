@@ -4,15 +4,16 @@ using Microsoft.CodeAnalysis;
 const string Usage = """
     usage: csharp-effects <project.csproj> --entry <Namespace.Type.Method>... [--out <file>]
                           [--framework <tfm>] [--commit <revision>] [--program <name>]
-                          [--max-calls <n>]
+                          [--declared <file>] [--max-calls <n>]
 
     Lists what a C# flow calls outside its code, from its entry methods, as docs/effects-format.md
     describes. Give the project that holds the implementations the flow uses (the one that starts the
     program). It runs a restore and the project's own MSBuild logic: read only code you would build.
+    --declared gives a file that says where calls the reader cannot follow lead.
     --commit names the revision checked out (a tag, say); its default is the commit's full hash.
     """;
 
-string? project = null, output = null, framework = null, commit = null, program = null;
+string? project = null, output = null, framework = null, commit = null, program = null, declaredFile = null;
 var entries = new List<string>();
 var maxCalls = 20_000;
 for (var i = 0; i < args.Length; i++)
@@ -27,6 +28,7 @@ for (var i = 0; i < args.Length; i++)
             case "--framework": framework = Value(); break;
             case "--commit": commit = Value(); break;
             case "--program": program = Value(); break;
+            case "--declared": declaredFile = Value(); break;
             case "--max-calls":
                 maxCalls = int.TryParse(Value(), out var n) && n > 0
                     ? n
@@ -60,7 +62,9 @@ try
         throw new InputError($"compiled, but not in the commit:\n  {string.Join("\n  ", files)}");
     }
 
-    var walker = new Walker(new Code(loader.Compilations), repository, maxCalls);
+    var code = new Code(loader.Compilations);
+    var declared = declaredFile is null ? new Declared(code) : Declared.Read(declaredFile, code);
+    var walker = new Walker(code, declared, repository, maxCalls);
     var inventory = walker.Walk(
         program ?? Path.GetFileNameWithoutExtension(project), entries, loader.Compilations, loader.Missing);
     if (inventory.Read.CompileErrors > 0)
@@ -71,6 +75,11 @@ try
         {
             Console.Error.WriteLine($"  {repository.Relative(d.Location.SourceTree?.FilePath ?? project)}: {d.Id} {d.GetMessage()}");
         }
+    }
+
+    foreach (var d in inventory.Declared?.Where(d => d.Stale is not null) ?? [])
+    {
+        Console.Error.WriteLine($"stale: {d.Place}, declared to lead to {string.Join(", ", d.To)}: {d.Stale}");
     }
 
     if (output is null)
