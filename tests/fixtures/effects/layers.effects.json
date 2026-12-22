@@ -1,0 +1,636 @@
+{
+  "format": 1,
+  "program": "layers",
+  "commit": "v1",
+  "entries": [
+    "Layers.Flow.Saves",
+    "Layers.Flow.Retries",
+    "Layers.Flow.Relays",
+    "Layers.Flow.Publishes"
+  ],
+  "read": {
+    "projects": 2,
+    "files": 5,
+    "methods_reached": 16,
+    "properties": 0,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Flow.Saves",
+      "place": "Layers.Flow.Saves",
+      "form": "entry",
+      "callee": "Layers.Flow.Saves",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 9,
+      "quote": "public void Saves(IUnit unit, IAudit audit, Gate gate, TextWriter log)"
+    },
+    {
+      "id": "Flow.Saves > UnitOf.Save#1 > File.ReadAllText#1",
+      "place": "Layers.UnitOf.Save > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 15,
+      "quote": "File.ReadAllText(\"before.txt\")"
+    },
+    {
+      "id": "Flow.Saves > UnitOf.Save#1 > File.WriteAllText#1",
+      "place": "Layers.UnitOf.Save > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 16,
+      "quote": "File.WriteAllText(\"unit.txt\", \"\")"
+    },
+    {
+      "id": "Flow.Saves > IAudit.Write#1",
+      "place": "Layers.Flow.Saves > IAudit.Write#1",
+      "form": "call",
+      "callee": "Layers.IAudit.Write",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 12,
+      "quote": "audit.Write()",
+      "unresolved": "its body is in FileAudit: abstract, and no concrete class of the loaded projects derives from it"
+    },
+    {
+      "id": "Flow.Saves > Gate.Open#1",
+      "place": "Layers.Flow.Saves > Gate.Open#1",
+      "form": "call",
+      "callee": "Layers.Gate.Open",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 13,
+      "quote": "gate.Open()",
+      "unresolved": "its body is in Gate: abstract, and no concrete class of the loaded projects derives from it"
+    },
+    {
+      "id": "Flow.Saves > Gate.Close#1 > File.Create#1",
+      "place": "Layers.Gate.Close > File.Create#1",
+      "form": "call",
+      "callee": "System.IO.File.Create",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 39,
+      "quote": "File.Create(\"gate.txt\")"
+    },
+    {
+      "id": "Flow.Saves > TextWriter.WriteLine#1",
+      "place": "Layers.Flow.Saves > TextWriter.WriteLine#1",
+      "form": "call",
+      "callee": "System.IO.TextWriter.WriteLine",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 15,
+      "quote": "log.WriteLine(\"saved\")"
+    },
+    {
+      "id": "Flow.Saves > UnitOf.Save#2 > File.ReadAllText#1",
+      "place": "Layers.UnitOf.Save > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 15,
+      "quote": "File.ReadAllText(\"before.txt\")"
+    },
+    {
+      "id": "Flow.Saves > UnitOf.Save#2 > File.WriteAllText#1",
+      "place": "Layers.UnitOf.Save > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 16,
+      "quote": "File.WriteAllText(\"unit.txt\", \"\")"
+    },
+    {
+      "id": "Flow.Retries",
+      "place": "Layers.Flow.Retries",
+      "form": "entry",
+      "callee": "Layers.Flow.Retries",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 19,
+      "end_line": 21,
+      "quote": "public async Task Retries( Steps steps, IShop shop, ResiliencePipeline pipeline, Func<CancellationToken, Task> given, CancellationToken stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#1 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#1 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.OrderAsync#1 > HttpClient.PostAsync#1",
+      "place": "Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 29,
+      "quote": "http.PostAsync(\"order\", null, stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#2 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#2 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#2 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.BillAsync#1 > HttpClient.GetAsync#1",
+      "place": "Layers.HttpShop.BillAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 31,
+      "quote": "http.GetAsync(\"bill\", stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)"
+    },
+    {
+      "id": "Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.BillAsync#2 > HttpClient.GetAsync#1",
+      "place": "Layers.HttpShop.BillAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 31,
+      "quote": "http.GetAsync(\"bill\", stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#3 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#3 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#3 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.OrderAsync#2 > HttpClient.PostAsync#1",
+      "place": "Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 29,
+      "quote": "http.PostAsync(\"order\", null, stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#4 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#4 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#4 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#5 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "pipeline.ExecuteAsync(async token => await action(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#5 > Func.Invoke#1",
+      "place": "Layers.Steps.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 9,
+      "quote": "action(token)"
+    },
+    {
+      "id": "Flow.Retries > Steps.RunAsync#5 > File.WriteAllText#1",
+      "place": "Layers.Steps.RunAsync > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"step.txt\", name)"
+    },
+    {
+      "id": "Flow.Retries > Steps.OnceAsync#1 > Func.Invoke#1",
+      "place": "Layers.Steps.OnceAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 17,
+      "quote": "action(stop)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.OrderAsync#3 > HttpClient.PostAsync#1",
+      "place": "Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 29,
+      "quote": "http.PostAsync(\"order\", null, stop)"
+    },
+    {
+      "id": "Flow.Retries > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Layers.Flow.Retries > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 31,
+      "quote": "pipeline.ExecuteAsync(async token => await shop.BillAsync(token), stop)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.BillAsync#3 > HttpClient.GetAsync#1",
+      "place": "Layers.HttpShop.BillAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 31,
+      "quote": "http.GetAsync(\"bill\", stop)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.OrderAsync#4 > HttpClient.PostAsync#1",
+      "place": "Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 29,
+      "quote": "http.PostAsync(\"order\", null, stop)"
+    },
+    {
+      "id": "Flow.Retries > HttpShop.BillAsync#4 > HttpClient.GetAsync#1",
+      "place": "Layers.HttpShop.BillAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "line": 31,
+      "quote": "http.GetAsync(\"bill\", stop)"
+    },
+    {
+      "id": "Flow.Relays",
+      "place": "Layers.Flow.Relays",
+      "form": "entry",
+      "callee": "Layers.Flow.Relays",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 37,
+      "quote": "public void Relays(Relay relay, object payload)"
+    },
+    {
+      "id": "Flow.Relays > Relay.Send#1 > ?Deliver#1",
+      "place": "Layers.Relay.Send > ?Deliver#1",
+      "form": "call",
+      "callee": "?Deliver",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 8,
+      "quote": "Deliver(late, \"orders.txt\")",
+      "unresolved": "dynamic: bound when the program runs"
+    },
+    {
+      "id": "Flow.Relays > Relay.Send#1 > ?Choose#1",
+      "place": "Layers.Relay.Send > ?Choose#1",
+      "form": "call",
+      "callee": "?Choose",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 9,
+      "quote": "Choose(late)",
+      "unresolved": "dynamic: bound when the program runs"
+    },
+    {
+      "id": "Flow.Relays > Relay.Send#1 > ?Note.new#1",
+      "place": "Layers.Relay.Send > ?Note.new#1",
+      "form": "call",
+      "callee": "?Note.new",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 10,
+      "quote": "new Note(late)",
+      "unresolved": "dynamic: bound when the program runs"
+    },
+    {
+      "id": "Flow.Publishes",
+      "place": "Layers.Flow.Publishes",
+      "form": "entry",
+      "callee": "Layers.Flow.Publishes",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 39,
+      "quote": "public async Task Publishes(IPublisher publisher, Pending pending, CancellationToken stop)"
+    },
+    {
+      "id": "Flow.Publishes > IPublisher.Publish#1",
+      "place": "Layers.Flow.Publishes > IPublisher.Publish#1",
+      "form": "call",
+      "callee": "MediatR.IPublisher.Publish",
+      "source": "src/Layers.App/Flow.cs",
+      "line": 41,
+      "quote": "publisher.Publish(new OrderPlaced(\"1\"), stop)"
+    },
+    {
+      "id": "Flow.Publishes > Pending.Add#1 > List.Add#1",
+      "place": "Layers.Pending.Add > List.Add#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.List.Add",
+      "source": "src/Layers.App/Events.cs",
+      "line": 17,
+      "quote": "_events.Add(e)"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > List.GetEnumerator#1",
+      "place": "Layers.Pending.SendAsync > List.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.List.GetEnumerator",
+      "source": "src/Layers.App/Events.cs",
+      "line": 21,
+      "quote": "_events"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > IPublisher.Publish#1",
+      "place": "Layers.Pending.SendAsync > IPublisher.Publish#1",
+      "form": "call",
+      "callee": "MediatR.IPublisher.Publish",
+      "source": "src/Layers.App/Events.cs",
+      "line": 23,
+      "quote": "publisher.Publish(e, stop)",
+      "loop": true
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > Activator.CreateInstance#1",
+      "place": "Layers.Pending.SendAsync > Activator.CreateInstance#1",
+      "form": "call",
+      "callee": "System.Activator.CreateInstance",
+      "source": "src/Layers.App/Events.cs",
+      "line": 26,
+      "end_line": 27,
+      "quote": "Activator.CreateInstance( typeof(Wrapped<>).MakeGenericType(typeof(OrderPlaced)))"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > Type.MakeGenericType#1",
+      "place": "Layers.Pending.SendAsync > Type.MakeGenericType#1",
+      "form": "call",
+      "callee": "System.Type.MakeGenericType",
+      "source": "src/Layers.App/Events.cs",
+      "line": 27,
+      "quote": "typeof(Wrapped<>).MakeGenericType(typeof(OrderPlaced))"
+    },
+    {
+      "id": "Flow.Publishes > Pending.SendAsync#1 > IPublisher.Publish#2",
+      "place": "Layers.Pending.SendAsync > IPublisher.Publish#2",
+      "form": "call",
+      "callee": "MediatR.IPublisher.Publish",
+      "source": "src/Layers.App/Events.cs",
+      "line": 28,
+      "quote": "publisher.Publish(wrapped, stop)"
+    }
+  ],
+  "not_followed": [
+    {
+      "member": "TenantUnit.Save",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 22,
+      "why": "abstract, and no concrete class of the loaded projects derives from it"
+    },
+    {
+      "member": "FileAudit.Write",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 32,
+      "why": "abstract, and no concrete class of the loaded projects derives from it"
+    },
+    {
+      "member": "Gate.Open",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 37,
+      "why": "abstract, and no concrete class of the loaded projects derives from it"
+    },
+    {
+      "member": "Tee.WriteLine",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 44,
+      "why": "abstract, and no concrete class of the loaded projects derives from it"
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "OrderPlacedHandler.Map",
+      "source": "src/Layers.App/Events.cs",
+      "line": 34,
+      "callees": [
+        "System.IO.File.ReadAllText"
+      ]
+    },
+    {
+      "member": "OrderBilledHandler.Map",
+      "source": "src/Layers.App/Events.cs",
+      "line": 39,
+      "callees": [
+        "System.IO.File.ReadAllText"
+      ]
+    },
+    {
+      "member": "OrderBilledHandler.After",
+      "source": "src/Layers.App/Events.cs",
+      "line": 41,
+      "callees": [
+        "System.IO.File.Create"
+      ]
+    },
+    {
+      "member": "OrderDroppedHandler.Handle",
+      "source": "src/Layers.App/Events.cs",
+      "line": 48,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    },
+    {
+      "member": "EveryEventHandler.Handle",
+      "source": "src/Layers.App/Events.cs",
+      "line": 57,
+      "callees": [
+        "System.IO.File.WriteAllText"
+      ]
+    },
+    {
+      "member": "Relay.Deliver",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 13,
+      "callees": [
+        "?Publish"
+      ]
+    },
+    {
+      "member": "Relay.Choose",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 15,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    },
+    {
+      "member": "Relay.Choose",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 17,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    },
+    {
+      "member": "FileBus.Publish",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 29,
+      "callees": [
+        "System.IO.File.AppendAllText"
+      ]
+    },
+    {
+      "member": "Note.new",
+      "source": "src/Layers.App/Relay.cs",
+      "line": 34,
+      "callees": [
+        "System.IO.File.Create",
+        "System.Object.new"
+      ]
+    },
+    {
+      "member": "TenantUnit.Save",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 22,
+      "callees": [
+        "System.IO.File.WriteAllText"
+      ]
+    },
+    {
+      "member": "FileAudit.Write",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 32,
+      "callees": [
+        "System.IO.File.AppendAllText"
+      ]
+    },
+    {
+      "member": "Gate.Open",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 37,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    },
+    {
+      "member": "Tee.WriteLine",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 44,
+      "callees": [
+        "System.IO.File.AppendAllText"
+      ]
+    },
+    {
+      "member": "EventHandlerOf.Handle",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 55,
+      "callees": [
+        "System.IO.File.AppendAllText"
+      ]
+    },
+    {
+      "member": "EventHandlerOf.After",
+      "source": "src/Layers.Core/Shared.cs",
+      "line": 62,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    }
+  ]
+}

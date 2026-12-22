@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the reader on the two test programs and compares with the inventories in the repository.
+# Runs the reader on the three test programs and compares with the inventories in the repository.
 # Each program is copied to a repository of its own, tagged v1: the inventory names that revision.
 # Then changes the accounts program: moved lines keep the ids, a removed call loses its own only.
 # With --update, writes the inventories first.
@@ -37,6 +37,7 @@ handler=src/Accounts.Core/AccountHandler.cs
 entry=Accounts.AccountHandler.CreateAsync
 copy accounts accounts
 copy constructs constructs
+copy layers layers
 copy accounts moved
 find "$work/moved" -name '*.cs' -exec sed -i '1i // One line more.\n' {} +
 copy accounts shorter
@@ -48,11 +49,14 @@ read_flow accounts accounts "$app" "$entry" & pids+=($!)
 read_flow constructs constructs Constructs.csproj \
   Constructs.Flow.Run Constructs.Flow.Catches Constructs.Flow.Shares Constructs.Flow.Borrows \
   & pids+=($!)
+read_flow layers layers src/Layers.App/Layers.App.csproj \
+  Layers.Flow.Saves Layers.Flow.Retries Layers.Flow.Relays Layers.Flow.Publishes \
+  & pids+=($!)
 read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
-for name in accounts constructs; do
+for name in accounts constructs layers; do
   if [ "${1:-}" = --update ]; then
     cp "$work/$name.effects.json" "$fixtures/$name.effects.json"
   fi

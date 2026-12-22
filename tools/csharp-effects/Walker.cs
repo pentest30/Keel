@@ -73,7 +73,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
         var found = code.Methods.Values.Where(m => Names.Full(m) == name && !m.IsAbstract).ToList();
         if (open >= 0)
         {
-            found = [.. found.Where(m => Signature(m) == entry.Replace(" ", ""))];
+            found = [.. found.Where(m => Names.Signature(m) == entry.Replace(" ", ""))];
         }
 
         return found switch
@@ -81,12 +81,9 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
             [var only] => only,
             [] => throw new InputError($"no method {entry} with a body in the loaded projects"),
             _ => throw new InputError(
-                $"several methods are named {entry}; give one of:\n  {string.Join("\n  ", found.Select(Signature))}"),
+                $"several methods are named {entry}; give one of:\n  {string.Join("\n  ", found.Select(Names.Signature))}"),
         };
     }
-
-    private static string Signature(IMethodSymbol m) =>
-        $"{Names.Full(m)}({string.Join(",", m.Parameters.Select(p => p.Type.ToDisplayString().Replace(" ", "")))})";
 
     // The methods the entries reach, and among them those that lead to a line of the inventory:
     // the others are not walked again for each path.
@@ -136,19 +133,21 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
     {
         var key = Code.Key(method);
         _onPath.Add(key);
+        var here = code.NameOf(method);
         var counts = new Dictionary<string, int>();
         foreach (var site in _bodies.Of(method).Sites)
         {
             var n = counts[site.Name] = counts.GetValueOrDefault(site.Name) + 1;
-            var id = $"{path} > {site.Name}#{n}";
+            var hop = $" > {site.Name}#{n}";
+            var id = path + hop;
             var again = loop || site.Loop;
             if (site.Follow is not { } to)
             {
-                List(site, id, site.Form, again);
+                List(site, id, here + hop, site.Form, again);
             }
             else if (_onPath.Contains(to))
             {
-                List(site, id, "recursion", again);
+                List(site, id, here + hop, "recursion", again);
             }
             else if (_leads.Contains(to))
             {
@@ -159,7 +158,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
         _onPath.Remove(key);
     }
 
-    private void List(Site site, string id, string form, bool loop)
+    private void List(Site site, string id, string place, string form, bool loop)
     {
         if (_calls.Count >= maxCalls)
         {
@@ -169,7 +168,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
 
         var (line, end, quote) = Excerpt(site.Tree, site.Start, site.End, site.At);
         _calls.Add(new Call(
-            id, form, site.Callee, site.Overrides, repository.Relative(site.Tree.FilePath), line, end, quote,
+            id, place, form, site.Callee, site.Overrides, repository.Relative(site.Tree.FilePath), line, end, quote,
             loop, site.Unresolved));
     }
 
@@ -185,7 +184,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
         };
         var (line, last, quote) = Excerpt(node.SyntaxTree, start, end, start);
         return new Call(
-            id, "entry", Names.Full(method), null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
+            id, code.NameOf(method), "entry", Names.Full(method), null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
             false, null);
     }
 

@@ -16,6 +16,7 @@
   "calls": [
     {
       "id": "AccountHandler.CreateAsync",
+      "place": "Accounts.AccountHandler.CreateAsync",
       "form": "entry",
       "callee": "Accounts.AccountHandler.CreateAsync",
       "source": "src/Accounts.Core/AccountHandler.cs",
@@ -24,6 +25,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > Uri.EscapeDataString#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > Uri.EscapeDataString#1",
       "form": "call",
       "callee": "System.Uri.EscapeDataString",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -32,6 +34,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpResponseMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpResponseMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -40,6 +43,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -48,6 +52,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -56,6 +61,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
       "form": "call",
       "callee": "System.Net.Http.StringContent.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -64,6 +70,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpClient.SendAsync",
       "overrides": [
@@ -75,6 +82,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > HttpContent.ReadAsStringAsync#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpContent.ReadAsStringAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpContent.ReadAsStringAsync",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -83,6 +91,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.CreateAsync > HttpResponseMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpResponseMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -91,6 +100,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -99,6 +109,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -107,6 +118,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
       "form": "call",
       "callee": "System.Net.Http.StringContent.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -115,6 +127,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpClient.SendAsync",
       "overrides": [
@@ -126,6 +139,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > HttpContent.ReadAsStringAsync#1",
+      "place": "Accounts.App.RemoteAccounts.CreateAsync > HttpContent.ReadAsStringAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpContent.ReadAsStringAsync",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -134,6 +148,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > catch TaskCanceledException#1",
+      "place": "Accounts.App.RemoteAccounts.CreateAsync > catch TaskCanceledException#1",
       "form": "catch",
       "callee": "System.Threading.Tasks.TaskCanceledException",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -142,6 +157,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > Uri.EscapeDataString#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > Uri.EscapeDataString#1",
       "form": "call",
       "callee": "System.Uri.EscapeDataString",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -150,6 +166,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpResponseMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpResponseMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -158,6 +175,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -166,6 +184,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -174,6 +193,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
       "form": "call",
       "callee": "System.Net.Http.StringContent.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -182,6 +202,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpClient.SendAsync",
       "overrides": [
@@ -193,6 +214,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > HttpContent.ReadAsStringAsync#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpContent.ReadAsStringAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpContent.ReadAsStringAsync",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -201,6 +223,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbConnection.DisposeAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbConnection.DisposeAsync#1",
       "form": "call",
       "callee": "System.Data.Common.DbConnection.DisposeAsync",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -209,6 +232,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbDataSource.OpenConnectionAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbDataSource.OpenConnectionAsync#1",
       "form": "call",
       "callee": "System.Data.Common.DbDataSource.OpenConnectionAsync",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -217,6 +241,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.DisposeAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbCommand.DisposeAsync#1",
       "form": "call",
       "callee": "System.Data.Common.DbCommand.DisposeAsync",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -225,6 +250,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbConnection.CreateCommand#1",
       "form": "call",
       "callee": "System.Data.Common.DbConnection.CreateCommand",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -233,6 +259,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.CreateParameter#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbCommand.CreateParameter#1",
       "form": "call",
       "callee": "System.Data.Common.DbCommand.CreateParameter",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -241,6 +268,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbParameterCollection.Add#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbParameterCollection.Add#1",
       "form": "call",
       "callee": "System.Data.Common.DbParameterCollection.Add",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -249,6 +277,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbCommand.ExecuteNonQueryAsync#1",
       "form": "call",
       "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -257,6 +286,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > catch DbException#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > catch DbException#1",
       "form": "catch",
       "callee": "System.Data.Common.DbException",
       "source": "src/Accounts.App/AccountStore.cs",
@@ -265,6 +295,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.AuditAsync > HttpResponseMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpResponseMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -273,6 +304,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.Dispose",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -281,6 +313,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
       "form": "call",
       "callee": "System.Net.Http.HttpRequestMessage.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -289,6 +322,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
       "form": "call",
       "callee": "System.Net.Http.StringContent.new",
       "source": "src/Accounts.App/RemoteAccounts.cs",
@@ -297,6 +331,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
       "form": "call",
       "callee": "System.Net.Http.HttpClient.SendAsync",
       "overrides": [
@@ -308,6 +343,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > UdpCounters.Add#1 > Encoding.GetBytes#1",
+      "place": "Accounts.App.UdpCounters.Add > Encoding.GetBytes#1",
       "form": "call",
       "callee": "System.Text.Encoding.GetBytes",
       "source": "src/Accounts.App/UdpCounters.cs",
@@ -316,6 +352,7 @@
     },
     {
       "id": "AccountHandler.CreateAsync > UdpCounters.Add#1 > UdpClient.Send#1",
+      "place": "Accounts.App.UdpCounters.Add > UdpClient.Send#1",
       "form": "call",
       "callee": "System.Net.Sockets.UdpClient.Send",
       "source": "src/Accounts.App/UdpCounters.cs",

@@ -58,6 +58,9 @@ enum Form {
 #[serde(deny_unknown_fields)]
 struct Call {
     id: String,
+    /// The call in the code, whatever path leads to it. Its id when the reader gives none.
+    #[serde(default)]
+    place: String,
     form: Form,
     callee: String,
     #[serde(default)]
@@ -69,6 +72,16 @@ struct Call {
     #[serde(default, rename = "loop")]
     in_loop: bool,
     unresolved: Option<String>,
+}
+
+/// A method that a call of the flow would run if a class existed for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotFollowed {
+    pub member: String,
+    pub source: String,
+    pub line: u32,
+    pub why: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -90,6 +103,8 @@ struct RawInventory {
     read: ReadScope,
     calls: Vec<Call>,
     #[serde(default)]
+    not_followed: Vec<NotFollowed>,
+    #[serde(default)]
     not_reached: Vec<RawNotReached>,
 }
 
@@ -101,13 +116,14 @@ pub struct Inventory {
     pub entries: Vec<String>,
     pub read: ReadScope,
     calls: Vec<Call>,
+    not_followed: Vec<NotFollowed>,
     not_reached: Vec<RawNotReached>,
     pub sha256: String,
 }
 
 impl Inventory {
     pub fn parse(json: &str) -> Result<Inventory, String> {
-        let raw: RawInventory =
+        let mut raw: RawInventory =
             serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
         if raw.format != 1 {
             return Err(format!("format: {} is not 1", raw.format));
@@ -121,12 +137,29 @@ impl Inventory {
         if !raw.calls.iter().any(|c| c.form == Form::Entry) {
             return Err("calls: no entry, so nothing was read".into());
         }
+        for c in &mut raw.calls {
+            if c.place.is_empty() {
+                c.place.clone_from(&c.id);
+            }
+        }
+        // Two calls under one place would be decided together, unseen.
+        let mut lines: HashMap<&str, (&str, u32, &str)> = HashMap::new();
+        for (i, c) in raw.calls.iter().enumerate() {
+            let at = (c.source.as_str(), c.line, c.callee.as_str());
+            if *lines.entry(&c.place).or_insert(at) != at {
+                return Err(format!(
+                    "calls[{i}].place: '{}' is given to two calls of the code",
+                    c.place
+                ));
+            }
+        }
         Ok(Inventory {
             program: raw.program,
             commit: raw.commit,
             entries: raw.entries,
             read: raw.read,
             calls: raw.calls,
+            not_followed: raw.not_followed,
             not_reached: raw.not_reached,
             sha256: hex(&sha256(json.as_bytes())),
         })
@@ -225,25 +258,69 @@ pub fn none_patterns() -> Vec<&'static str> {
 
 // ---------------------------------------------------------------- the links
 
+/// What a decision is about: the effect of one path, or every path to one place, with their
+/// number.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target<'a> {
+    Effect(&'a str),
+    Place(&'a str, usize),
+}
+
+impl<'a> Target<'a> {
+    fn new(
+        effect: &'a Option<String>,
+        place: &'a Option<String>,
+        paths: Option<usize>,
+    ) -> Option<Target<'a>> {
+        match (effect, place, paths) {
+            (Some(e), None, None) => Some(Target::Effect(e)),
+            (None, Some(p), Some(n)) => Some(Target::Place(p, n)),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'a str {
+        match self {
+            Target::Effect(s) | Target::Place(s, _) => s,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Link {
-    effect: String,
+    effect: Option<String>,
+    place: Option<String>,
+    paths: Option<usize>,
     quote: String,
     steps: Vec<String>,
     #[serde(default, rename = "note")]
     _note: Value,
 }
 
+impl Link {
+    fn target(&self) -> Option<Target<'_>> {
+        Target::new(&self.effect, &self.place, self.paths)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Aside {
     effect: Option<String>,
+    place: Option<String>,
+    paths: Option<usize>,
     quote: Option<String>,
     callee: Option<String>,
     why: String,
     #[serde(default, rename = "note")]
     _note: Value,
+}
+
+impl Aside {
+    fn target(&self) -> Option<Target<'_>> {
+        Target::new(&self.effect, &self.place, self.paths)
+    }
 }
 
 #[derive(Deserialize)]
@@ -281,15 +358,26 @@ impl Links {
             errs.push(error("sketch".into(), reason));
         }
         let kinds: Vec<String> = sketch.kinds().into_iter().map(|(k, _)| k).collect();
-        // An effect is decided once: two answers would hide that one of them is wrong.
+        // An effect or a place is decided once: two answers would hide that one is wrong.
         let mut once = HashSet::new();
-        let mut decided = |errs: &mut Vec<CheckError>, path: String, effect: &String| {
-            if !once.insert(effect.clone()) {
-                errs.push(error(path, format!("effect '{effect}' decided twice")));
+        let mut decided = |errs: &mut Vec<CheckError>, path: &str, target: Target| {
+            let (what, name) = match target {
+                Target::Effect(e) => ("effect", e),
+                Target::Place(p, _) => ("place", p),
+            };
+            if !once.insert((what, name.to_string())) {
+                let reason = format!("{what} '{name}' decided twice");
+                errs.push(error(format!("{path}.{what}"), reason));
             }
         };
         for (i, l) in raw.links.iter().enumerate() {
-            decided(&mut errs, format!("links[{i}].effect"), &l.effect);
+            match l.target() {
+                Some(t) => decided(&mut errs, &format!("links[{i}]"), t),
+                None => errs.push(error(
+                    format!("links[{i}]"),
+                    "takes an effect, or a place and its number of paths".into(),
+                )),
+            }
             if l.steps.is_empty() {
                 let reason = "no step: put the effect in outside, with a reason".to_string();
                 errs.push(error(format!("links[{i}].steps"), reason));
@@ -305,12 +393,13 @@ impl Links {
         }
         for (i, a) in raw.outside.iter().enumerate() {
             let path = format!("outside[{i}]");
-            match (&a.effect, &a.callee, &a.quote) {
-                (Some(e), None, Some(_)) => decided(&mut errs, format!("{path}.effect"), e),
-                (None, Some(_), None) => {}
+            let bare = a.effect.is_none() && a.place.is_none() && a.paths.is_none();
+            match (a.target(), &a.callee, &a.quote) {
+                (Some(t), None, Some(_)) => decided(&mut errs, &path, t),
+                (None, Some(_), None) if bare => {}
                 _ => errs.push(error(
                     path.clone(),
-                    "takes an effect and its quote, or a callee alone".into(),
+                    "takes an effect and its quote, a place with its number of paths and its quote, or a callee alone".into(),
                 )),
             }
             if a.why.trim().is_empty() {
@@ -351,6 +440,8 @@ pub enum State {
 #[derive(Clone, Debug, Serialize)]
 pub struct Effect {
     pub id: String,
+    /// The call in the code: every path to it has the same place.
+    pub place: String,
     pub kind: String,
     pub callee: String,
     pub source: String,
@@ -371,6 +462,9 @@ pub struct Effect {
     /// The quote the links file holds, when the call reads otherwise now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
+    /// The number of paths the decision was taken for, when another number leads here now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was_paths: Option<usize>,
     /// The events to record at these lines, with a map.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub record: Vec<String>,
@@ -382,7 +476,7 @@ pub struct Effect {
 }
 
 impl Effect {
-    fn place(&self) -> String {
+    fn lines(&self) -> String {
         match self.end_line {
             Some(end) => format!("{}:{}-{end}", self.source, self.line),
             None => format!("{}:{}", self.source, self.line),
@@ -390,10 +484,16 @@ impl Effect {
     }
 }
 
-/// An undecided effect in the form of the links file, ready to complete.
+/// What is undecided, in the form of the links file, ready to complete: a place when no path
+/// to it is decided, an effect otherwise.
 #[derive(Clone, Debug, Serialize)]
 pub struct ToDecide {
-    pub effect: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<usize>,
     pub quote: String,
     pub steps: Vec<String>,
 }
@@ -423,6 +523,9 @@ pub struct Report {
     pub outside: usize,
     pub changed: usize,
     pub undecided: usize,
+    /// The places in the code that the effects come from, and those with an undecided one.
+    pub places: usize,
+    pub places_undecided: usize,
     pub effects: Vec<Effect>,
     pub to_decide: Vec<ToDecide>,
     /// Decisions about effects the inventory no longer holds, and callees that match no
@@ -433,6 +536,8 @@ pub struct Report {
     /// The events of the map that no effect gives, with a map.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events_without_effect: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_followed: Vec<NotFollowed>,
     pub not_reached: Vec<NotReached>,
     /// Calls the catalogue says do nothing outside, by method.
     pub no_effect: BTreeMap<String, usize>,
@@ -454,6 +559,29 @@ impl Report {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Decision<'a> {
+    Link(&'a Link),
+    Aside(&'a Aside),
+}
+
+/// The effects by the place they come from.
+struct Places<'a>(HashMap<&'a str, Vec<&'a Effect>>);
+
+impl<'a> Places<'a> {
+    fn new(effects: &'a [Effect]) -> Self {
+        let mut at: HashMap<&str, Vec<&Effect>> = HashMap::new();
+        for e in effects {
+            at.entry(&e.place).or_default().push(e);
+        }
+        Places(at)
+    }
+
+    fn at(&self, e: &Effect) -> &[&'a Effect] {
+        &self.0[e.place.as_str()]
+    }
+}
+
 /// Reads a file at a revision of the code base.
 pub type Read<'a> = &'a mut dyn FnMut(&str, &str) -> Result<String, ReadFailure>;
 
@@ -468,25 +596,50 @@ pub fn report(
     read: Option<Read>,
 ) -> Report {
     let kinds = sketch.kinds();
-    let linked: HashMap<&str, &Link> = links.links.iter().map(|l| (l.effect.as_str(), l)).collect();
-    let aside = links.outside.iter();
-    let aside: HashMap<&str, &Aside> = aside
-        .filter_map(|a| a.effect.as_deref().map(|e| (e, a)))
-        .collect();
+    let mut by_path: HashMap<&str, Decision> = HashMap::new();
+    let mut by_place: HashMap<&str, (Decision, usize)> = HashMap::new();
+    let decisions = links.links.iter().map(|l| (l.target(), Decision::Link(l)));
+    let asides = links
+        .outside
+        .iter()
+        .map(|a| (a.target(), Decision::Aside(a)));
+    for (target, d) in decisions.chain(asides) {
+        match target {
+            Some(Target::Effect(e)) => drop(by_path.insert(e, d)),
+            Some(Target::Place(p, n)) => drop(by_place.insert(p, (d, n))),
+            None => {}
+        }
+    }
+    // The paths to a place that a decision on it covers: those that need one, or all of them
+    // when the catalogue says that none does.
+    let mut paths_to: HashMap<&str, (usize, usize)> = HashMap::new();
+    for c in inventory.calls.iter().filter(|c| c.form != Form::Recursion) {
+        let (needed, all) = paths_to.entry(&c.place).or_default();
+        *all += 1;
+        *needed += usize::from(CATALOGUE.kind(c) != NONE || by_path.contains_key(c.id.as_str()));
+    }
     let mut used_callees = BTreeSet::new();
+    let mut used_places = HashSet::new();
     let mut effects = Vec::new();
     let mut no_effect = BTreeMap::new();
     let mut recursive = 0;
     for c in &inventory.calls {
         let kind = CATALOGUE.kind(c);
-        let link = linked.get(c.id.as_str());
-        let set_aside = aside.get(c.id.as_str());
+        let (needed, all) = paths_to.get(c.place.as_str()).copied().unwrap_or_default();
+        let paths = if needed > 0 { needed } else { all };
+        // The decision on the path comes first. The person who decides may see more than the
+        // catalogue: a decision on a call without an effect counts.
+        let alone = by_path.get(c.id.as_str()).map(|d| (*d, paths));
+        let covered = c.form != Form::Recursion && (kind != NONE || needed == 0);
+        let decision = alone.or_else(|| {
+            let found = by_place.get(c.place.as_str()).filter(|_| covered)?;
+            used_places.insert(c.place.as_str());
+            Some(*found)
+        });
         if c.form == Form::Recursion {
             recursive += 1;
         }
-        // The person who decides may see more than the catalogue: a decision on a call
-        // without an effect counts.
-        if kind == NONE && link.is_none() && set_aside.is_none() {
+        if kind == NONE && decision.is_none() {
             if c.form == Form::Call {
                 *no_effect.entry(c.callee.clone()).or_insert(0) += 1;
             }
@@ -494,6 +647,7 @@ pub fn report(
         }
         let mut e = Effect {
             id: c.id.clone(),
+            place: c.place.clone(),
             kind: kind.to_string(),
             callee: c.callee.clone(),
             source: c.source.clone(),
@@ -506,36 +660,44 @@ pub fn report(
             steps: Vec::new(),
             why: None,
             was: None,
+            was_paths: None,
             record: Vec::new(),
             citation: None,
             citation_detail: String::new(),
         };
-        let quote = if let Some(l) = link {
-            e.state = State::Linked;
-            e.steps = l.steps.clone();
-            Some(&l.quote)
-        } else if let Some(a) = set_aside {
-            e.state = State::Outside;
-            e.why = Some(a.why.clone());
-            a.quote.as_ref()
-        } else {
-            if kind == UNKNOWN {
-                let mut all = links.outside.iter().enumerate();
-                let by_name = all.find(|(_, a)| {
-                    let callee = a.callee.as_deref();
-                    callee.is_some_and(|p| matches(p, &c.callee))
-                });
-                if let Some((i, a)) = by_name {
-                    used_callees.insert(i);
+        if let Some((d, for_paths)) = decision {
+            let quote = match d {
+                Decision::Link(l) => {
+                    e.state = State::Linked;
+                    e.steps = l.steps.clone();
+                    Some(&l.quote)
+                }
+                Decision::Aside(a) => {
                     e.state = State::Outside;
                     e.why = Some(a.why.clone());
+                    a.quote.as_ref()
                 }
+            };
+            if let Some(q) = quote.filter(|q| **q != c.quote) {
+                e.state = State::Changed;
+                e.was = Some(q.clone());
             }
-            None
-        };
-        if let Some(q) = quote.filter(|q| **q != c.quote) {
-            e.state = State::Changed;
-            e.was = Some(q.clone());
+            // A path more may be the call that nobody thought of.
+            if for_paths != paths {
+                e.state = State::Changed;
+                e.was_paths = Some(for_paths);
+            }
+        } else if kind == UNKNOWN {
+            let mut all = links.outside.iter().enumerate();
+            let by_name = all.find(|(_, a)| {
+                let callee = a.callee.as_deref();
+                callee.is_some_and(|p| matches(p, &c.callee))
+            });
+            if let Some((i, a)) = by_name {
+                used_callees.insert(i);
+                e.state = State::Outside;
+                e.why = Some(a.why.clone());
+            }
         }
         if let Some(m) = map {
             for event in e.steps.iter().filter_map(|s| m.event_of(s)) {
@@ -569,9 +731,18 @@ pub fn report(
 
     let ids: HashSet<&str> = inventory.calls.iter().map(|c| c.id.as_str()).collect();
     let mut stale: Vec<String> = Vec::new();
-    let decided = links.links.iter().map(|l| &l.effect);
-    let decided = decided.chain(links.outside.iter().filter_map(|a| a.effect.as_ref()));
-    stale.extend(decided.filter(|e| !ids.contains(e.as_str())).cloned());
+    let decided = links.links.iter().filter_map(Link::target);
+    for target in decided.chain(links.outside.iter().filter_map(Aside::target)) {
+        let name = target.name();
+        match target {
+            Target::Effect(_) if !ids.contains(name) => stale.push(name.to_string()),
+            Target::Place(..) if !paths_to.contains_key(name) => stale.push(name.to_string()),
+            Target::Place(..) if !used_places.contains(name) => {
+                stale.push(format!("{name} (every path to it is decided on its own)"));
+            }
+            _ => {}
+        }
+    }
     for (i, a) in links.outside.iter().enumerate() {
         if let Some(callee) = a.callee.as_ref().filter(|_| !used_callees.contains(&i)) {
             stale.push(format!("{callee} (matches no unknown call left to decide)"));
@@ -607,6 +778,23 @@ pub fn report(
         })
     });
     let count = |s: State| effects.iter().filter(|e| e.state == s).count();
+    let mut to_decide: Vec<ToDecide> = Vec::new();
+    let places = Places::new(&effects);
+    for e in effects.iter().filter(|e| e.state == State::Undecided) {
+        let here = places.at(e);
+        let whole = here.len() > 1 && here.iter().all(|o| o.state == State::Undecided);
+        if whole && here[0].id != e.id {
+            continue;
+        }
+        to_decide.push(ToDecide {
+            effect: (!whole).then(|| e.id.clone()),
+            place: whole.then(|| e.place.clone()),
+            paths: whole.then_some(here.len()),
+            quote: e.quote.clone(),
+            steps: Vec::new(),
+        });
+    }
+    let undecided_at = |e: &&Vec<&Effect>| e.iter().any(|e| e.state == State::Undecided);
     Report {
         sketch: sketch.name().to_string(),
         program: inventory.program.clone(),
@@ -620,18 +808,13 @@ pub fn report(
         outside: count(State::Outside),
         changed: count(State::Changed),
         undecided: count(State::Undecided),
-        to_decide: effects
-            .iter()
-            .filter(|e| e.state == State::Undecided)
-            .map(|e| ToDecide {
-                effect: e.id.clone(),
-                quote: e.quote.clone(),
-                steps: Vec::new(),
-            })
-            .collect(),
+        places: places.0.len(),
+        places_undecided: places.0.values().filter(undecided_at).count(),
+        to_decide,
         stale,
         steps_without_effect,
         events_without_effect,
+        not_followed: inventory.not_followed.clone(),
         not_reached: not_reached.collect(),
         no_effect,
         recursive,
@@ -646,16 +829,78 @@ fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn show(out: &mut String, e: &Effect) {
-    let repeated = if e.in_loop { "  (in a loop)" } else { "" };
-    let _ = writeln!(out, "  {:<15} {}{repeated}", e.kind, e.place());
+/// The paths shown under one place; `--json` has them all.
+const PATHS_SHOWN: usize = 4;
+
+/// Whether two effects of one place are told once: they read the same but for their paths.
+fn told_together(a: &Effect, b: &Effect) -> bool {
+    a.place == b.place
+        && a.state == b.state
+        && a.kind == b.kind
+        && a.steps == b.steps
+        && a.why == b.why
+        && a.was == b.was
+        && a.was_paths == b.was_paths
+}
+
+/// ` on 2 of 8 paths`, when it is not all of them.
+fn on_paths(n: usize, of: usize) -> String {
+    if n == of {
+        return String::new();
+    }
+    format!(" on {n} of {of} paths")
+}
+
+/// Effects told together, and all those of their place.
+fn show(out: &mut String, group: &[&Effect], here: &[&Effect]) {
+    let e = group[0];
+    let repeated = match group.iter().filter(|e| e.in_loop).count() {
+        0 => String::new(),
+        n => format!("  (in a loop{})", on_paths(n, group.len())),
+    };
+    let _ = writeln!(out, "  {:<15} {}{repeated}", e.kind, e.lines());
     let _ = writeln!(out, "      {}", e.quote);
-    let _ = writeln!(out, "      path: {}", e.id);
+    if here.len() > 1 {
+        let _ = writeln!(out, "      place: {}", e.place);
+        let others: Vec<String> = [
+            (State::Undecided, "undecided"),
+            (State::Changed, "changed"),
+            (State::Linked, "linked"),
+            (State::Outside, "set aside"),
+        ]
+        .into_iter()
+        .filter_map(|(state, word)| {
+            let others = here.iter().filter(|o| !told_together(o, e));
+            let n = others.filter(|o| o.state == state).count();
+            (n > 0).then(|| format!("{n} {word}"))
+        })
+        .collect();
+        let _ = if others.is_empty() {
+            writeln!(out, "      {} paths lead here", here.len())
+        } else {
+            let (n, all) = (group.len(), here.len());
+            let others = others.join(", ");
+            writeln!(
+                out,
+                "      {n} of the {all} paths that lead here; the others: {others}"
+            )
+        };
+    }
+    for e in &group[..group.len().min(PATHS_SHOWN)] {
+        let _ = writeln!(out, "      path: {}", e.id);
+    }
+    if group.len() > PATHS_SHOWN {
+        let more = group.len() - PATHS_SHOWN;
+        let _ = writeln!(out, "      and {more} more (--json lists them)");
+    }
     if let Some(u) = &e.unresolved {
         let _ = writeln!(out, "      not resolved: {u}");
     }
     if let Some(was) = &e.was {
         let _ = writeln!(out, "      decided when it read: {was}");
+    }
+    if let Some(was) = e.was_paths {
+        let _ = writeln!(out, "      decided for {}", plural(was, "path"));
     }
     if !e.steps.is_empty() {
         let _ = writeln!(out, "      steps: {}", e.steps.join(", "));
@@ -674,6 +919,7 @@ fn show(out: &mut String, e: &Effect) {
 /// The report as text: what is left to decide first.
 pub fn render(r: &Report) -> String {
     let mut out = String::new();
+    let places = Places::new(&r.effects);
     let _ = writeln!(
         out,
         "{} against the sketch '{}': {}, {} linked, {} set aside, {} undecided{}",
@@ -687,6 +933,12 @@ pub fn render(r: &Report) -> String {
             0 => String::new(),
             n => format!(", {n} changed since decided"),
         }
+    );
+    let _ = writeln!(
+        out,
+        "  at {} in the code, {} with something undecided",
+        plural(r.places, "place"),
+        r.places_undecided
     );
     let _ = writeln!(out, "  from {}, at {}", r.entries.join(", "), r.commit);
     if r.read.compile_errors > 0 {
@@ -709,10 +961,23 @@ pub fn render(r: &Report) -> String {
         (State::Linked, "linked"),
         (State::Outside, "set aside"),
     ] {
-        let of_state: Vec<&Effect> = r.effects.iter().filter(|e| e.state == state).collect();
-        if !of_state.is_empty() {
+        let mut groups: Vec<Vec<&Effect>> = Vec::new();
+        let mut last: HashMap<&str, Vec<usize>> = HashMap::new();
+        for e in r.effects.iter().filter(|e| e.state == state) {
+            let same = last.entry(&e.place).or_default();
+            match same.iter().find(|g| told_together(groups[**g][0], e)) {
+                Some(g) => groups[*g].push(e),
+                None => {
+                    same.push(groups.len());
+                    groups.push(vec![e]);
+                }
+            }
+        }
+        if !groups.is_empty() {
             let _ = writeln!(out, "\n{title}");
-            of_state.iter().for_each(|e| show(&mut out, e));
+            groups
+                .iter()
+                .for_each(|g| show(&mut out, g, places.at(g[0])));
         }
     }
     let mut list = |title: &str, items: &[String]| {
@@ -731,6 +996,15 @@ pub fn render(r: &Report) -> String {
             events,
         );
     }
+    let not_followed: Vec<String> = r
+        .not_followed
+        .iter()
+        .map(|n| format!("{}  {}:{}  {}", n.member, n.source, n.line, n.why))
+        .collect();
+    list(
+        "not followed, though a call of the flow may run it: a class of another project may exist",
+        &not_followed,
+    );
     let not_reached: Vec<String> = r
         .not_reached
         .iter()

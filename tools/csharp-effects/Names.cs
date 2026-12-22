@@ -11,6 +11,10 @@ public static class Names
     /// <summary><c>Namespace.Type.Method</c>.</summary>
     public static string Full(IMethodSymbol m) => $"{FullType(m.ContainingType)}.{Member(m)}";
 
+    /// <summary>The full name and the types of its parameters.</summary>
+    public static string Signature(IMethodSymbol m) =>
+        $"{Full(m)}({string.Join(",", m.Parameters.Select(p => p.Type.ToDisplayString().Replace(" ", "")))})";
+
     public static string Type(ITypeSymbol? t) => t switch
     {
         null => "?",

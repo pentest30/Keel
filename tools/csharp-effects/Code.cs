@@ -15,6 +15,7 @@ public sealed class Code
     private readonly Dictionary<string, List<(INamedTypeSymbol As, IMethodSymbol Method)>> _implementations = [];
     private readonly HashSet<string> _assemblies = [];
     private readonly HashSet<string> _instantiable = [];
+    private readonly Dictionary<string, string> _names;
 
     public Code(IReadOnlyList<CSharpCompilation> compilations)
     {
@@ -60,11 +61,21 @@ public sealed class Code
                 }
             }
         }
+
+        // The full name, with its parameters where several methods share it.
+        _names = _methods.GroupBy(m => Names.Full(m.Value))
+            .SelectMany(same => same.Count() == 1
+                ? [(same.Single().Key, Name: same.Key)]
+                : same.GroupBy(m => Names.Signature(m.Value)).SelectMany(s => s.Select(m => (m.Key, Name: s.Count() == 1 ? s.Key : m.Key))))
+            .ToDictionary(n => n.Key, n => n.Name);
     }
 
     public IReadOnlyDictionary<string, IMethodSymbol> Methods => _methods;
 
     public IReadOnlyList<INamedTypeSymbol> AllTypes { get; }
+
+    /// <summary>A name that no other method of the code has.</summary>
+    public string NameOf(IMethodSymbol m) => _names[Key(m)];
 
     public static string Key(IMethodSymbol m)
     {

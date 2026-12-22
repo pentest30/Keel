@@ -160,7 +160,8 @@ fn a_link_removed_leaves_its_effect_undecided() {
         r.steps_without_effect,
         ["handler.find_again", "remote.absent_again"]
     );
-    let left: Vec<&str> = r.to_decide.iter().map(|d| d.effect.as_str()).collect();
+    let left = r.to_decide.iter().map(|d| d.effect.as_deref().unwrap());
+    let left: Vec<&str> = left.collect();
     assert_eq!(left, [id, AUDIT, COUNTER]);
 }
 
@@ -249,7 +250,7 @@ fn the_links_file_is_checked() {
     };
     assert_eq!(errors(&|_| {}), "");
     type Change<'a> = &'a dyn Fn(&mut Value);
-    let cases: [(Change, &str); 9] = [
+    let cases: [(Change, &str); 12] = [
         (&|l| l["format"] = json!(2), "format: 2 is not 1"),
         (
             &|l| l["sketch"] = json!("presence"),
@@ -280,7 +281,22 @@ fn the_links_file_is_checked() {
         ),
         (
             &|l| l["outside"] = json!([{"effect": AUDIT, "callee": "x", "why": "y"}]),
-            "outside[0]: takes an effect and its quote, or a callee alone",
+            "outside[0]: takes an effect and its quote, a place",
+        ),
+        (
+            &|l| l["links"][1]["place"] = json!("Accounts.App.RemoteAccounts.SendAsync"),
+            "links[1]: takes an effect, or a place and its number of paths",
+        ),
+        (
+            &|l| l["outside"] = json!([{"place": "x", "quote": "y", "why": "z"}]),
+            "outside[0]: takes an effect and its quote, a place",
+        ),
+        (
+            &|l| {
+                let one = json!({"place": "x", "paths": 2, "quote": "y", "why": "z"});
+                l["outside"] = json!([one, one]);
+            },
+            "outside[1].place: place 'x' decided twice",
         ),
         (
             &|l| l["outside"] = json!([{"callee": "*", "why": "all of it"}]),
@@ -293,6 +309,103 @@ fn the_links_file_is_checked() {
     }
 }
 
+// ---------------------------------------------------------------- the places
+
+const SEND: &str = "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1";
+
+/// The links of the accounts program with one decision for the request that three methods and
+/// the audit share, in place of the three on their paths.
+fn links_by_place(paths: usize) -> Value {
+    let mut links = links_json();
+    let all = links["links"].as_array_mut().unwrap();
+    all.retain(|l| !l["effect"].as_str().unwrap().ends_with("SendAsync#1"));
+    all.push(json!({
+        "place": SEND, "paths": paths, "quote": "http.SendAsync(request, stop)",
+        "steps": ["handler.find", "handler.create"]
+    }));
+    links
+}
+
+/// One decision for a shared request covers the audit nobody modelled. The number of paths is
+/// what shows it: someone who knew of three is told of the fourth.
+#[test]
+fn a_place_is_decided_for_the_number_of_paths_that_lead_to_it() {
+    let r = run(&links_by_place(4), &inventory_json());
+    assert_eq!((r.linked, r.changed, r.undecided), (8, 0, 1));
+    assert_eq!(state_of(&r, AUDIT), State::Linked);
+
+    let r = run(&links_by_place(3), &inventory_json());
+    assert_eq!((r.linked, r.changed, r.undecided), (4, 4, 1));
+    assert_eq!(state_of(&r, AUDIT), State::Changed);
+    let shown = render(&r);
+    assert!(shown.contains("4 paths lead here"), "{shown}");
+    assert!(shown.contains("decided for 3 paths"), "{shown}");
+}
+
+#[test]
+fn a_decision_on_a_path_comes_before_the_one_on_its_place() {
+    let mut links = links_by_place(4);
+    links["outside"] = json!([{
+        "effect": AUDIT, "quote": "http.SendAsync(request, stop)", "why": "nobody reads the audit back"
+    }]);
+    let r = run(&links, &inventory_json());
+    assert_eq!(state_of(&r, AUDIT), State::Outside);
+    assert_eq!((r.linked, r.outside, r.undecided), (7, 1, 1));
+    // One place, two states: told apart, each with what the other is.
+    let shown = render(&r);
+    let linked = "3 of the 4 paths that lead here; the others: 1 set aside";
+    let aside = "1 of the 4 paths that lead here; the others: 3 linked";
+    assert!(shown.contains(linked) && shown.contains(aside), "{shown}");
+}
+
+#[test]
+fn a_place_that_is_gone_or_that_changed_shows() {
+    let mut links = links_by_place(4);
+    let last = links["links"].as_array().unwrap().len() - 1;
+    links["links"][last]["quote"] = json!("http.SendAsync(request)");
+    let r = run(&links, &inventory_json());
+    assert_eq!((r.linked, r.changed), (4, 4));
+    links["links"][last]["place"] = json!("Accounts.App.RemoteAccounts.Gone > HttpClient.SendAsync#1");
+    let r = run(&links, &inventory_json());
+    assert_eq!(
+        r.stale,
+        ["Accounts.App.RemoteAccounts.Gone > HttpClient.SendAsync#1"]
+    );
+    assert_eq!(state_of(&r, AUDIT), State::Undecided);
+
+    // Every path decided on its own: the decision on the place says nothing.
+    let mut links = links_json();
+    links["outside"] = json!([
+        {"effect": AUDIT, "quote": "http.SendAsync(request, stop)", "why": "audit"},
+        {"place": SEND, "paths": 4, "quote": "http.SendAsync(request, stop)", "why": "audit"}
+    ]);
+    let r = run(&links, &inventory_json());
+    assert_eq!(
+        r.stale,
+        [format!("{SEND} (every path to it is decided on its own)")]
+    );
+}
+
+/// With no decision at all, what is left is one line per place. What it gives can be completed
+/// and put in the links file as it is.
+#[test]
+fn what_is_left_to_decide_comes_by_place() {
+    let none = json!({"format": 1, "sketch": "account", "links": [], "outside": []});
+    let r = run(&none, &inventory_json());
+    assert_eq!((r.undecided, r.places, r.places_undecided), (9, 6, 6));
+    let mut links = none.clone();
+    for d in &r.to_decide {
+        let mut d = json!(d);
+        d["steps"] = json!(["handler.end"]);
+        links["links"].as_array_mut().unwrap().push(d);
+    }
+    assert_eq!(links["links"].as_array().unwrap().len(), 6);
+    assert_eq!(links["links"][1]["paths"], json!(4));
+    let r = run(&links, &inventory_json());
+    assert_eq!((r.linked, r.undecided, r.changed), (9, 0, 0));
+    assert!(r.settled());
+}
+
 #[test]
 fn an_inventory_that_says_nothing_or_repeats_itself_is_refused() {
     let mut v = inventory_json();
@@ -300,6 +413,11 @@ fn an_inventory_that_says_nothing_or_repeats_itself_is_refused() {
     v["calls"].as_array_mut().unwrap().push(first);
     let e = Inventory::parse(&v.to_string()).unwrap_err();
     assert!(e.contains("given twice"), "{e}");
+    // One name for two calls would decide both, unseen.
+    let mut v = inventory_json();
+    v["calls"][2]["place"] = v["calls"][1]["place"].clone();
+    let e = Inventory::parse(&v.to_string()).unwrap_err();
+    assert!(e.contains("is given to two calls of the code"), "{e}");
     v["calls"] = json!([]);
     let e = Inventory::parse(&v.to_string()).unwrap_err();
     assert!(e.contains("no entry"), "{e}");

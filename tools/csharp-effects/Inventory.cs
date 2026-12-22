@@ -40,11 +40,13 @@ public sealed record ReadScope(
 
 /// <summary>
 /// One line of the inventory. <c>Form</c> is <c>entry</c>, <c>call</c>, <c>catch</c> or
-/// <c>recursion</c>; <c>Callee</c> is what is called, or the exception caught;
+/// <c>recursion</c>; <c>Id</c> is the path, <c>Place</c> the method that holds the call and the
+/// call in it, the same for every path; <c>Callee</c> is what is called, or the exception caught;
 /// <c>Overrides</c> the methods of base types that the callee overrides.
 /// </summary>
 public sealed record Call(
     string Id,
+    string Place,
     string Form,
     string? Callee,
     IReadOnlyList<string>? Overrides,
