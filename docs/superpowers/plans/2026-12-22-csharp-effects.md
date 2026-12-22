@@ -1,6 +1,7 @@
 # Inventory of a C# flow's effects: design
 
-Status: proposed. No tool code before it is approved.
+Status: approved and built, with the three recommended choices. The format as built is in
+`docs/effects-format.md`; the last section lists what changed from this design.
 
 **Goal.** List what a C# flow does to the outside (HTTP, database, messages, cache, timers, swallowed
 errors), each with its file, lines and quote. Then link each effect to steps of a sketch, or set it
@@ -182,3 +183,15 @@ not measured; the first real flow will tell.
 3. **CI:** a .NET job (recommended), or the reader is only tested by hand.
 
 Out of scope: extracting a model, Java, instrumenting a program, any change to existing verdicts.
+
+## What changed when it was built
+
+- **`none` may name a method of a package, one at a time.** Section 2 said never for a package. EF Core
+  puts `AsNoTracking`, `Include` or `Add` in every flow, and an unknown call for each is noise. A
+  pattern with `*` stays limited to the base library, and a test enforces it.
+- **A kind was added, `memory`**: concurrent collections, channels and locks. Requests of one process
+  share them, which matters to a sketch.
+- **`--out`** writes the inventory to a file: a redirection in Windows PowerShell changes its encoding.
+- **Reading across two projects** needed nothing more than planned: one package, no build.
+- **A second program**, `tests/fixtures/effects/constructs/`, holds what a reader can miss (a query
+  read by a `foreach`, a recursion, `dynamic`, `lock`...). It is not part of the frozen answers.

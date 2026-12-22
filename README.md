@@ -601,6 +601,30 @@ The example replays two small teaching programs, one in C# and one in Java, that
 at a remote service: their 28 recorded traces, and six traces written by hand from known mutations.
 The formats and the calculation are in [docs/trace-format.md](docs/trace-format.md).
 
+## Inventory of effects (prototype)
+
+`keel sketch effects` asks the opposite of a citation: what does the code do outside that the sketch
+does not say?
+
+```bash
+dotnet run --project tools/csharp-effects -- src/App/App.csproj \
+  --entry Shop.OrderHandler.PlaceAsync --out order.effects.json
+keel sketch effects order.sketch.json order.links.json order.effects.json .
+```
+
+The first command reads the C# with the compiler and lists every call that leaves the code from the
+entry methods of a flow, with its file, line, quote and the path that leads to it. The second says
+what each call does (HTTP, database, message, cache, file, timer...), and ties it to steps of the
+sketch through a links file. An effect that is neither linked nor set aside with a reason is
+**undecided**, and shows. So does a call that Keel does not know.
+
+Exit code: 0 if every effect is decided, 2 otherwise. Nothing undecided does not prove that the model
+is complete: what a stored procedure or a library does inside is not seen. No verdict changes.
+
+With `--map`, each effect also names the events to record there for a trace replay. The formats, the
+kinds and the blind spots are in [docs/effects-format.md](docs/effects-format.md). The reader needs
+the .NET 10 SDK; Keel does not.
+
 ## Simulation and comparison (M4)
 
 **What is simulated.** The simulator runs each *minimal verified* design from synthesis,
@@ -1268,6 +1292,10 @@ src/sketch_file.rs     Sketch files: reading, typing and checking; `keel sketch 
 src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file>` runs every design against the file's scenarios, `--design <code>` one design (a hypothesis not given is withdrawn until M4)
 src/sketch_replay.rs   Trace replay: `keel sketch replay` explains a program's traces with a sketch file (docs/trace-format.md)
 tests/sketch_replay.rs Trace replay: the known answers, frozen by SHA-256 in tests/fixtures/replay/, and the sets of states
+src/effects.rs         Inventory of effects: `keel sketch effects` ties what a code base does outside to a sketch (docs/effects-format.md)
+src/effects/catalogue.json  What each known .NET method does outside
+tools/csharp-effects/  The reader of C#, a .NET tool that cargo does not build; check.sh runs it on the test programs
+tests/effects.rs       Inventory of effects: the known answers, frozen by SHA-256 in tests/fixtures/effects/
 tests/sketch_differential.rs  The presence file equals the native sketch at 1 and 2 connections (720 checks each; at 2, the CI runs 240)
 tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and counterexamples as the CLI,
                        text outputs unchanged

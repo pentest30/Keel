@@ -69,6 +69,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release
 
+  # The C# reader: it still writes the inventories the Rust tests read.
+  csharp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: bash tools/csharp-effects/check.sh
+
   # The journeys, axe-core and the network test, in a browser, against the binary that
   # embeds web/dist.
   e2e:

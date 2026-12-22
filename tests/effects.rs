@@ -248,7 +248,8 @@ fn the_links_file_is_checked() {
         }
     };
     assert_eq!(errors(&|_| {}), "");
-    let cases: [(&dyn Fn(&mut Value), &str); 9] = [
+    type Change<'a> = &'a dyn Fn(&mut Value);
+    let cases: [(Change, &str); 9] = [
         (&|l| l["format"] = json!(2), "format: 2 is not 1"),
         (
             &|l| l["sketch"] = json!("presence"),
