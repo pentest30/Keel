@@ -50,6 +50,12 @@ public sealed record Site(
 
     /// <summary>Why the path that goes through here may be wrong.</summary>
     public string? Approximate { get; init; }
+
+    /// <summary>The methods that a person declares this call to lead to.</summary>
+    public IReadOnlyList<string>? LeadsTo { get; init; }
+
+    /// <summary>For a method to follow because a call is declared to lead to it: the place of this call.</summary>
+    public string? DeclaredAt { get; init; }
 }
 
 /// <summary>A function handed to a call: to a library's (<c>Method</c> is null), or to a

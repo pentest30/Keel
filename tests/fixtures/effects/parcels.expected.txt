@@ -3,6 +3,9 @@
 # Corrected after a run of the reader as it was: the base constructor that SearchAttribute names.
 # form | id | kind | what else the line says
 # `request`: the verb and the route that the attribute of the method called gives.
+# The lines of Flow.Arrives were written in the same way, with parcels.declared.json, before the reader
+# knew of such a file. `leads to`: the methods that this file gives for the call. `through`: the calls
+# of the path whose next step comes from this file.
 entry | Flow.Calls | entry |
 call | Flow.Calls > IParcelsApi.FindAsync#1 | http | request: GET /parcels/{id}
 call | Flow.Calls > IParcelsApi.RemoveAsync#1 | http | request: DELETE /parcels/{id}
@@ -12,6 +15,28 @@ call | Flow.Calls > IParcelsApi.PingAsync#1 | unknown | unresolved
 call | Flow.Calls > ILabelsApi.PrintAsync#1 | unknown | unresolved
 call | Flow.Calls > IRatesApi.TodayAsync#1 | http | request: GET /rates
 call | Flow.Calls > StoredRates.TodayAsync#1 > File.ReadAllTextAsync#1 | file |
+entry | Flow.Arrives | entry |
+call | Flow.Arrives > Machines.Start#1 > Machines.Run#1 > Type.GetMethod#1 | unknown |
+call | Flow.Arrives > Machines.Start#1 > Machines.Run#1 > MethodBase.Invoke#1 | unknown | leads to: Parcels.Sorter.Start
+call | Flow.Arrives > Machines.Start#1 > Machines.Run#1 > MethodBase.Invoke#1 > Sorter.Start#1 > File.Create#1 | file | through: Parcels.Machines.Run > MethodBase.Invoke#1
+call | Flow.Arrives > Machines.Start#1 > Machines.Run#1 > Activator.CreateInstance#1 | unknown |
+call | Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 | unknown | unresolved; loop; leads to: Parcels.Ledger.HearAsync(Parcels.Arrived), Parcels.Ledger.HearAsync(Parcels.Billed), Parcels.Mail.HearAsync
+call | Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Ledger.HearAsync#1 > File.AppendAllTextAsync#1 | file | loop; through: Parcels.Board.AnnounceAsync > ?HearAsync#1
+recursion | Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Ledger.HearAsync#1 > Board.AnnounceAsync#1 | none | loop; through: Parcels.Board.AnnounceAsync > ?HearAsync#1
+call | Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Ledger.HearAsync#2 > File.WriteAllTextAsync#1 | file | loop; through: Parcels.Board.AnnounceAsync > ?HearAsync#1
+call | Flow.Arrives > Board.AnnounceAsync#1 > ?HearAsync#1 > Mail.HearAsync#1 > IParcelsApi.FindAsync#1 | http | request: GET /parcels/{id}; loop; through: Parcels.Board.AnnounceAsync > ?HearAsync#1
+call | Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > Type.GetMethod#1 | unknown |
+call | Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > MethodBase.Invoke#1 | unknown | leads to: Parcels.Sorter.Stop
+call | Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > MethodBase.Invoke#1 > Sorter.Stop#1 > File.Delete#1 | file | through: Parcels.Machines.Run > MethodBase.Invoke#1
+call | Flow.Arrives > Machines.Stop#1 > Machines.Run#1 > Activator.CreateInstance#1 | unknown |
+call | Flow.Arrives > Mail.HearAsync#1 > IParcelsApi.FindAsync#1 | http | request: GET /parcels/{id}
 not reached | SearchAttribute.new | Refit.HttpMethodAttribute.new |
 not reached | SearchAttribute.Method.get | System.Net.Http.HttpMethod.new |
 not reached | Forgotten.ClearAsync | Parcels.IParcelsApi.RemoveAsync |
+not reached | Night.HearAsync | System.IO.File.ReadAllTextAsync |
+declared | Parcels.Board.AnnounceAsync > ?HearAsync#1 | Parcels.Ledger.HearAsync(Parcels.Arrived), Parcels.Ledger.HearAsync(Parcels.Billed), Parcels.Mail.HearAsync |
+declared | Parcels.Machines.Run > MethodBase.Invoke#1 from Parcels.Machines.Start | Parcels.Sorter.Start |
+declared | Parcels.Machines.Run > MethodBase.Invoke#1 from Parcels.Machines.Stop | Parcels.Sorter.Stop |
+declared | Parcels.Machines.Run > MethodBase.Invoke#1 from Parcels.Flow.Calls | Parcels.Night.HearAsync | stale: no path to this call goes through Parcels.Flow.Calls
+declared | Parcels.Machines.Run > Activator.CreateInstance#1 | Parcels.Night.HearAsync | stale: the call reads otherwise now: Activator.CreateInstance(machine)
+declared | Parcels.Board.WhisperAsync > ?HearAsync#1 | Parcels.Night.HearAsync | stale: no call listed from these entries has this place

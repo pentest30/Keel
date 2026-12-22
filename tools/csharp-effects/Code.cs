@@ -77,6 +77,26 @@ public sealed class Code
     /// <summary>A name that no other method of the code has.</summary>
     public string NameOf(IMethodSymbol m) => _names[Key(m)];
 
+    /// <summary>The method of this full name, with the types of its parameters when several have it.</summary>
+    public IMethodSymbol Find(string name)
+    {
+        var open = name.IndexOf('(');
+        var bare = open < 0 ? name : name[..open];
+        var found = _methods.Values.Where(m => Names.Full(m) == bare && !m.IsAbstract).ToList();
+        if (open >= 0)
+        {
+            found = [.. found.Where(m => Names.Signature(m) == name.Replace(" ", ""))];
+        }
+
+        return found switch
+        {
+            [var only] => only,
+            [] => throw new InputError($"no method {name} with a body in the loaded projects"),
+            _ => throw new InputError(
+                $"several methods are named {name}; give one of:\n  {string.Join("\n  ", found.Select(Names.Signature))}"),
+        };
+    }
+
     public static string Key(IMethodSymbol m)
     {
         m = Definition(m);

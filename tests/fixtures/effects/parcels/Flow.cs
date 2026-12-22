@@ -13,4 +13,12 @@ public sealed class Flow
         await labels.PrintAsync();
         await rates.TodayAsync();
     }
+
+    public async Task Arrives(Machines machines, Board board, Mail mail)
+    {
+        machines.Start(typeof(Sorter));
+        await board.AnnounceAsync(new Arrived("1"));
+        machines.Stop(typeof(Sorter));
+        await mail.HearAsync(new Arrived("2"));
+    }
 }
