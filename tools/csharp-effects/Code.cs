@@ -1,0 +1,156 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Keel.CSharpEffects;
+
+/// <summary>
+/// The methods of the loaded projects. A method is known by its assembly and its
+/// documentation id: the same method seen from another project is another symbol.
+/// </summary>
+public sealed class Code
+{
+    private readonly Dictionary<SyntaxTree, CSharpCompilation> _owner = [];
+    private readonly Dictionary<string, IMethodSymbol> _methods = [];
+    private readonly Dictionary<string, List<IMethodSymbol>> _overrides = [];
+    private readonly Dictionary<string, List<(INamedTypeSymbol As, IMethodSymbol Method)>> _implementations = [];
+    private readonly HashSet<string> _assemblies = [];
+
+    public Code(IReadOnlyList<CSharpCompilation> compilations)
+    {
+        foreach (var c in compilations)
+        {
+            _assemblies.Add(c.Assembly.Name);
+            foreach (var tree in c.SyntaxTrees)
+            {
+                _owner[tree] = c;
+            }
+        }
+
+        AllTypes = [.. compilations.SelectMany(c => Types(c.Assembly.GlobalNamespace))];
+        foreach (var type in AllTypes)
+        {
+            foreach (var m in type.GetMembers().OfType<IMethodSymbol>())
+            {
+                _methods[Key(m)] = Definition(m);
+                for (var o = m.OverriddenMethod; o is not null; o = o.OverriddenMethod)
+                {
+                    Add(_overrides, Key(o), m);
+                }
+            }
+
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                continue;
+            }
+
+            foreach (var i in type.AllInterfaces.Where(InCode))
+            {
+                foreach (var member in i.GetMembers().OfType<IMethodSymbol>())
+                {
+                    if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol found)
+                    {
+                        Add(_implementations, Key(member), (i, found));
+                    }
+                }
+            }
+        }
+    }
+
+    public IReadOnlyDictionary<string, IMethodSymbol> Methods => _methods;
+
+    public IReadOnlyList<INamedTypeSymbol> AllTypes { get; }
+
+    public static string Key(IMethodSymbol m)
+    {
+        m = Definition(m);
+        return $"{m.ContainingAssembly?.Name}|{m.GetDocumentationCommentId()}";
+    }
+
+    public SemanticModel Model(SyntaxTree tree) => _owner[tree].GetSemanticModel(tree);
+
+    public bool InCode(ISymbol s) => s.ContainingAssembly is { } a && _assemblies.Contains(a.Name);
+
+    /// <summary>
+    /// The methods of the code a call may run: the method itself, its overrides when the call
+    /// is virtual, every implementation when it goes through an interface.
+    /// </summary>
+    public IReadOnlyList<IMethodSymbol> Targets(IMethodSymbol called, bool isVirtual)
+    {
+        var key = Key(called);
+        var found = new Dictionary<string, IMethodSymbol>();
+        void Take(IMethodSymbol m)
+        {
+            var k = Key(m);
+            if (_methods.TryGetValue(k, out var own))
+            {
+                found.TryAdd(k, own);
+            }
+
+            foreach (var o in isVirtual ? _overrides.GetValueOrDefault(k) ?? [] : [])
+            {
+                found.TryAdd(Key(o), o);
+            }
+        }
+
+        Take(Definition(called));
+        if (called.ContainingType?.TypeKind == TypeKind.Interface)
+        {
+            foreach (var (type, method) in _implementations.GetValueOrDefault(key) ?? [])
+            {
+                if (MayBe(type, called.ContainingType))
+                {
+                    Take(method);
+                }
+            }
+        }
+
+        return [.. found.Values];
+    }
+
+    /// <summary>The method as declared: no type arguments, not reduced, with its body.</summary>
+    public static IMethodSymbol Definition(IMethodSymbol m)
+    {
+        m = (m.ReducedFrom ?? m).OriginalDefinition;
+        return m.PartialImplementationPart ?? m;
+    }
+
+    // IHandler<Order> cannot be IHandler<Invoice>; IHandler<T> may be either.
+    private static bool MayBe(INamedTypeSymbol a, INamedTypeSymbol b) =>
+        IsOpen(a) || IsOpen(b)
+        || a.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            == b.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    private static bool IsOpen(ITypeSymbol t) => t switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol a => IsOpen(a.ElementType),
+        INamedTypeSymbol n => n.TypeArguments.Any(IsOpen) || (n.ContainingType is { } c && IsOpen(c)),
+        _ => false,
+    };
+
+    private static void Add<T>(Dictionary<string, List<T>> map, string key, T value)
+    {
+        if (!map.TryGetValue(key, out var list))
+        {
+            map[key] = list = [];
+        }
+
+        list.Add(value);
+    }
+
+    private static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol at)
+    {
+        foreach (var member in at.GetMembers().OfType<INamespaceOrTypeSymbol>())
+        {
+            if (member is INamedTypeSymbol type)
+            {
+                yield return type;
+            }
+
+            foreach (var inner in Types(member))
+            {
+                yield return inner;
+            }
+        }
+    }
+}

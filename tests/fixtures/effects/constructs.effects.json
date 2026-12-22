@@ -1,0 +1,283 @@
+{
+  "format": 1,
+  "program": "constructs",
+  "commit": "v1",
+  "entries": [
+    "Constructs.Flow.Run",
+    "Constructs.Flow.Catches"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 1,
+    "methods_reached": 11,
+    "property_reads": 0,
+    "operators": 0,
+    "compile_errors": 1
+  },
+  "calls": [
+    {
+      "id": "Flow.Run",
+      "form": "entry",
+      "callee": "Constructs.Flow.Run",
+      "source": "Flow.cs",
+      "line": 13,
+      "quote": "public void Run(Func<int> given, dynamic late)"
+    },
+    {
+      "id": "Flow.Run > IQueryable.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Linq.IQueryable.GetEnumerator",
+      "source": "Flow.cs",
+      "line": 15,
+      "quote": "rows"
+    },
+    {
+      "id": "Flow.Run > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 17,
+      "quote": "File.Delete(row)",
+      "loop": true
+    },
+    {
+      "id": "Flow.Run > IQueryable.GetEnumerator#2",
+      "form": "call",
+      "callee": "System.Linq.IQueryable.GetEnumerator",
+      "source": "Flow.cs",
+      "line": 20,
+      "quote": "rows.Where(r => r != \"\")"
+    },
+    {
+      "id": "Flow.Run > Queryable.Where#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Where",
+      "source": "Flow.cs",
+      "line": 20,
+      "quote": "rows.Where(r => r != \"\")"
+    },
+    {
+      "id": "Flow.Run > IQueryable.GetEnumerator#3",
+      "form": "call",
+      "callee": "System.Linq.IQueryable.GetEnumerator",
+      "source": "Flow.cs",
+      "line": 21,
+      "quote": "rows"
+    },
+    {
+      "id": "Flow.Run > Enumerable.ToList#1",
+      "form": "call",
+      "callee": "System.Linq.Enumerable.ToList",
+      "source": "Flow.cs",
+      "line": 21,
+      "quote": "rows.ToList()"
+    },
+    {
+      "id": "Flow.Run > NumberStep.Do#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 91,
+      "quote": "File.Delete(\"number.txt\")"
+    },
+    {
+      "id": "Flow.Run > INobody.Knows#1",
+      "form": "call",
+      "callee": "Constructs.INobody.Knows",
+      "source": "Flow.cs",
+      "line": 23,
+      "quote": "nobody.Knows()",
+      "unresolved": "no implementation in the loaded projects"
+    },
+    {
+      "id": "Flow.Run > Base.Work#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 101,
+      "quote": "File.Delete(\"base.txt\")"
+    },
+    {
+      "id": "Flow.Run > Derived.Work#1 > Base.Work#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 101,
+      "quote": "File.Delete(\"base.txt\")"
+    },
+    {
+      "id": "Flow.Run > Derived.Work#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 109,
+      "quote": "File.Delete(\"derived.txt\")"
+    },
+    {
+      "id": "Flow.Run > Flow.Latest.get#1 > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Flow.cs",
+      "line": 11,
+      "quote": "File.ReadAllText(\"latest.txt\")"
+    },
+    {
+      "id": "Flow.Run > Flow.Again#1 > Flow.Once#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 46,
+      "quote": "File.Delete(\"once.txt\")",
+      "loop": true
+    },
+    {
+      "id": "Flow.Run > Flow.Again#1 > Flow.Once#1 > Flow.Again#1",
+      "form": "recursion",
+      "callee": "Constructs.Flow.Again",
+      "source": "Flow.cs",
+      "line": 47,
+      "quote": "Again(n)",
+      "loop": true
+    },
+    {
+      "id": "Flow.Run > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "Flow.cs",
+      "line": 27,
+      "quote": "given()"
+    },
+    {
+      "id": "Flow.Run > ?Send#1",
+      "form": "call",
+      "callee": "?Send",
+      "source": "Flow.cs",
+      "line": 28,
+      "quote": "late.Send(1)",
+      "unresolved": "dynamic: bound when the program runs"
+    },
+    {
+      "id": "Flow.Run > List.ForEach#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.List.ForEach",
+      "source": "Flow.cs",
+      "line": 29,
+      "quote": "all.ForEach(Remove)"
+    },
+    {
+      "id": "Flow.Run > Flow.Remove#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 50,
+      "quote": "File.Delete(path)"
+    },
+    {
+      "id": "Flow.Run > ?Missing#1",
+      "form": "call",
+      "callee": "?Missing",
+      "source": "Flow.cs",
+      "line": 30,
+      "quote": "this.Missing()",
+      "unresolved": "the compiler could not resolve it"
+    },
+    {
+      "id": "Flow.Run > File.Delete#2",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 33,
+      "quote": "File.Delete(\"inner.txt\")"
+    },
+    {
+      "id": "Flow.Catches",
+      "form": "entry",
+      "callee": "Constructs.Flow.Catches",
+      "source": "Flow.cs",
+      "line": 52,
+      "quote": "public void Catches()"
+    },
+    {
+      "id": "Flow.Catches > Held.Dispose#1 > Stream.Dispose#1",
+      "form": "call",
+      "callee": "System.IO.Stream.Dispose",
+      "source": "Flow.cs",
+      "line": 117,
+      "quote": "_file.Dispose()"
+    },
+    {
+      "id": "Flow.Catches > Held.new#1 > File.OpenRead#1",
+      "form": "call",
+      "callee": "System.IO.File.OpenRead",
+      "source": "Flow.cs",
+      "line": 115,
+      "quote": "File.OpenRead(\"held.txt\")"
+    },
+    {
+      "id": "Flow.Catches > InvalidOperationException.new#1",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Flow.cs",
+      "line": 64,
+      "quote": "new InvalidOperationException(\"wrapped\", e)"
+    },
+    {
+      "id": "Flow.Catches > catch TimeoutException#1",
+      "form": "catch",
+      "callee": "System.TimeoutException",
+      "source": "Flow.cs",
+      "line": 66,
+      "quote": "catch (TimeoutException) when (rows.Any())"
+    },
+    {
+      "id": "Flow.Catches > Queryable.Any#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Any",
+      "source": "Flow.cs",
+      "line": 66,
+      "quote": "rows.Any()"
+    },
+    {
+      "id": "Flow.Catches > catch Exception#1",
+      "form": "catch",
+      "callee": "System.Exception",
+      "source": "Flow.cs",
+      "line": 69,
+      "quote": "catch"
+    },
+    {
+      "id": "Flow.Catches > Queryable.Any#2",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Any",
+      "source": "Flow.cs",
+      "line": 71,
+      "quote": "rows.Any()"
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "Flow.static",
+      "source": "Flow.cs",
+      "line": 7,
+      "callees": [
+        "System.Threading.Timer.new"
+      ]
+    },
+    {
+      "member": "Flow.new",
+      "source": "Flow.cs",
+      "line": 9,
+      "callees": [
+        "System.IO.File.OpenRead"
+      ]
+    },
+    {
+      "member": "TextStep.Do",
+      "source": "Flow.cs",
+      "line": 96,
+      "callees": [
+        "System.IO.File.Delete"
+      ]
+    }
+  ]
+}
