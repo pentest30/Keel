@@ -1,18 +1,25 @@
 # The web interface
 
-`keel serve --dossiers <directory>` serves, besides the API of the catalogue's synthesis, the
-web interface in `web/`: it reads the run reports Keel wrote and shows them. It never computes
-a verdict, CONDITIONAL included: every symbol it shows is one the engine wrote in a report.
+`keel serve` serves the web interface in `web/`. It shows two things: the **dossiers**, which
+are run reports Keel wrote about a code base (`--dossiers <directory>`), and the **runs** of the
+decision workflow, which synthesize, verify and compare designs for a problem. It never computes
+a verdict, CONDITIONAL included: every symbol it shows is one the engine wrote.
 It sends no request outside the page's own origin (no CDN, no web font, no analytics).
 
 The screens, each with a URL that can be copied and opened again:
 
 | Screen | URL |
 |---|---|
+| The first screen: the dossiers and the runs (the runs first without `--dossiers`) | `/` |
 | The matrix: which designs hold, in which scenarios, and what the verdicts rest on | `/d/<dossier>/matrix` |
 | The counterexamples: every failing cell, and its counterexample under each set of values | `/d/<dossier>/cex` |
 | A counterexample in sequence, each step tied to the code it models | `/d/<dossier>/cex/<design>/<scenario>?set=<set>&step=<n>` |
 | The hypotheses: what the sources say of each, and the matrix under each set of values, the cells that differ from the reference outlined | `/d/<dossier>/hypotheses?set=<set>` (`combined` for the combined matrix; `&changed=1` for the rows that change only) |
+| The candidates of a run: the outcome, the minimal designs, what to relax, why the others were rejected, and the table of them all | `/r/<run>/candidates?verdict=<verdict>&q=<text>&page=<n>` |
+| A candidate: its design, the verdict of every property, the counterexamples, and what the verified properties depend on | `/r/<run>/candidates/<candidate>` |
+
+The problem, simulation and decision views of a run, a new run and the import of a bundle are
+still in the previous interface, under `/classic/`; the new one links to them.
 
 ## Dossiers
 
@@ -99,16 +106,18 @@ npm --prefix web run build      # writes web/dist/, which `cargo build` embeds
 `build.rs` embeds each file of `web/dist/` in the binary with `include_bytes!`; cargo never
 needs Node. Without `web/dist/`, `cargo build` still succeeds, and `keel serve` shows a page
 that says how to build the interface. While developing, `npm --prefix web run dev` serves the
-interface on `127.0.0.1:5173` and passes `/api` to a `keel serve` on `127.0.0.1:8080`.
+interface on `127.0.0.1:5173` and passes the requests for the APIs and `/classic/` to a
+`keel serve` on `127.0.0.1:8080`.
 
 What `keel serve` serves:
 
 | Path | What |
 |---|---|
-| `/`, and every deep link `/d/…` | The interface's page, so that each screen's URL opens directly |
+| `/`, and every deep link `/d/…` or `/r/…` | The interface's page, so that each screen's URL opens directly |
 | `/assets/…` | The interface's scripts and styles |
 | `/api/dossiers…` | The dossiers' API (above) |
-| `/classic/` | The previous interface, the decision workflow's, until the new one covers its pages; it calls the API at the root (`/runs`, `/problems`, `/meta`), which stays there |
+| `/runs`, `/problems`, `/meta` | The runs' API (see the README) |
+| `/classic/` | The previous interface, the decision workflow's, until the new one covers its pages |
 
 Each page has a strict Content-Security-Policy. The dialogs and sheets of the interface add a
 `<style>` element (their scroll lock): `keel serve` gives each page a fresh nonce, in the CSP
@@ -124,7 +133,8 @@ serves the demo dossiers on `127.0.0.1:4317` (`KEEL_E2E_PORT`) and runs Playwrig
 Chromium, or an installed browser named by `PLAYWRIGHT_CHANNEL` (`msedge`, `chrome`):
 
 - the keyboard alone, from the dossiers to the code a step cites;
-- axe-core on the three screens, in the light theme and the dark one;
+- the keyboard alone, from the runs to a candidate's counterexample; a run cancelled;
+- axe-core on every screen, in the light theme and the dark one;
 - the palette, popovers, hover cards, tooltips and the sheet, opened under the CSP;
 - no request off the origin, through every screen and the JSON download;
 - a deep link, and the previous interface under `/classic/`.

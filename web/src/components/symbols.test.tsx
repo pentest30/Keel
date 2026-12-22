@@ -1,6 +1,7 @@
 // The symbols of section 4: character, icon, label and tooltip of each, and a chip that
 // names its verdict to assistive technology.
 import { render, screen } from "@testing-library/react";
+import { ENGINE_VERDICTS } from "./engine-verdict";
 import { Legend } from "./legend";
 import {
   CITATION_SYMBOLS,
@@ -23,6 +24,18 @@ describe("the symbols", () => {
       conditional: "?",
       inconclusive: "…",
       none: "–",
+    });
+  });
+
+  it("give the engine's verdicts the characters of the matrix, and UNKNOWN its own", () => {
+    const chars = Object.fromEntries(Object.entries(ENGINE_VERDICTS).map(([k, v]) => [k, v.char]));
+    expect(chars).toEqual({
+      VERIFIED: VERDICT_SYMBOLS.holds.char,
+      REJECTED: VERDICT_SYMBOLS.fails.char,
+      CONDITIONAL: VERDICT_SYMBOLS.conditional.char,
+      INCONCLUSIVE: VERDICT_SYMBOLS.inconclusive.char,
+      UNKNOWN: "◐",
+      NOT_EVALUATED: VERDICT_SYMBOLS.none.char,
     });
   });
 

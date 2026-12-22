@@ -1,16 +1,19 @@
-// Renders the whole interface at a path, its API answered from the test fixtures that
-// Keel wrote (tests/fixtures/report): the same reports the Rust tests check.
+// Renders the whole interface at a path, its API answered from the test fixtures that Keel
+// wrote (tests/fixtures/report, tests/fixtures/run): the Rust tests check the same files.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, type RenderResult } from "@testing-library/react";
+import { act, render, type RenderResult } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ReactElement } from "react";
-import { MemoryRouter, useLocation, useRoutes } from "react-router";
+import { MemoryRouter, useLocation, useNavigate, useRoutes } from "react-router";
 import { routes } from "@/app/routes";
 import { ThemeProvider } from "@/app/theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Annotation, DossierDetail, DossierList, Excerpt } from "@/lib/api";
 import type { Report } from "@/report/types.gen";
+import { recordedAnswers } from "./runs";
+// The interface loads these when a run opens: loaded here first, so that no test waits for it.
+import "@/screens/runs";
 
 export const FIXTURES = resolve(import.meta.dirname, "../../../tests/fixtures/report");
 
@@ -136,7 +139,7 @@ function dossierList(): DossierList {
 
 const HTTP_OK = 200;
 
-const ok = (body: unknown): Response =>
+export const ok = (body: unknown): Response =>
   new Response(JSON.stringify(body), {
     status: HTTP_OK,
     headers: { "Content-Type": "application/json" },
@@ -144,8 +147,10 @@ const ok = (body: unknown): Response =>
 
 const HTTP_NOT_FOUND = 404;
 
-/** The API of `keel serve --dossiers`, for the two fixture dossiers. */
+/** The API of `keel serve --dossiers`, for the two fixture dossiers, and that of the runs. */
 export function fakeApi(url: string): Response {
+  const recorded = recordedAnswers()[url];
+  if (recorded !== undefined) return ok(recorded);
   const [rawPath = "", query = ""] = url.split("?");
   const path = decodeURIComponent(rawPath);
   const citation = new URLSearchParams(query).get("citation") ?? "";
@@ -174,29 +179,57 @@ export function fakeApi(url: string): Response {
   return hit ? ok(hit[1]()) : new Response('{"errors":["not found"]}', { status: HTTP_NOT_FOUND });
 }
 
+/** Matches an accessible name, or a text, by how it starts. */
+export function startsWith(start: string): (text: string) => boolean {
+  return (text) => text.startsWith(start);
+}
+
+/** Matches an accessible name by a part of it. */
+export function contains(part: string): (text: string) => boolean {
+  return (text) => text.includes(part);
+}
+
+/** Answers a request in place of the fixtures, or leaves it to them. */
+export type Answer = (method: string, url: string) => Response | undefined;
+
 export interface App extends RenderResult {
   /** The path the interface shows now. */
   readonly path: () => string;
   /** The path and the query the interface shows now. */
   readonly url: () => string;
+  /** The browser's Back (-1) and Forward (1). */
+  readonly go: (delta: number) => void;
+}
+
+interface Seen {
+  path: string;
+  url: string;
+  go: (delta: number) => void;
 }
 
 /** The routes in a memory router: a data router would build fetch Requests, whose
  * AbortSignal jsdom and Node do not share. */
-function Routed({ seen }: { readonly seen: { path: string } }): ReactElement | null {
+function Routed({ seen }: { readonly seen: Seen }): ReactElement | null {
   const element = useRoutes(routes);
   // Read by the test after each step: a plain object written during render.
   const { pathname, search } = useLocation();
-  Object.assign(seen, { path: pathname, url: `${pathname}${search}` });
+  const navigate = useNavigate();
+  Object.assign(seen, {
+    path: pathname,
+    url: `${pathname}${search}`,
+    go: (delta: number) => void navigate(delta),
+  });
   return element;
 }
 
-export function renderApp(path: string): App {
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL): Promise<Response> =>
-    fakeApi(String(input)),
+export function renderApp(path: string, answer: Answer = () => undefined): App {
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+      answer(init?.method ?? "GET", String(input)) ?? fakeApi(String(input)),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const seen = { path, url: path };
+  const seen: Seen = { path, url: path, go: () => undefined };
   const ui: ReactElement = (
     <ThemeProvider>
       <QueryClientProvider client={client}>
@@ -208,5 +241,10 @@ export function renderApp(path: string): App {
       </QueryClientProvider>
     </ThemeProvider>
   );
-  return { ...render(ui), path: () => seen.path, url: () => seen.url };
+  return {
+    ...render(ui),
+    path: () => seen.path,
+    url: () => seen.url,
+    go: (delta) => act(() => seen.go(delta)),
+  };
 }

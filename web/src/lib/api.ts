@@ -1,30 +1,7 @@
-// The read-only API of `keel serve --dossiers` (src/dossier.rs). Every request goes to
-// the page's own origin: the interface fetches nothing from anywhere else.
+// The read-only API of `keel serve --dossiers` (src/dossier.rs).
 import { useQuery } from "@tanstack/react-query";
 import type { Citation, Report } from "@/report/types.gen";
-
-export class ApiError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function getJson<T>(url: string): Promise<T> {
-  const r = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!r.ok) {
-    let message = `${r.status} ${r.statusText}`;
-    try {
-      const body = (await r.json()) as { errors?: string[] };
-      if (body.errors?.length) message = body.errors.join("; ");
-    } catch {
-      // not JSON: keep the status line
-    }
-    throw new ApiError(r.status, message);
-  }
-  return (await r.json()) as T;
-}
+import { getJson } from "./http";
 
 export interface LatestReport {
   id: string;

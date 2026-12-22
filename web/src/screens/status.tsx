@@ -20,14 +20,17 @@ export function Failed({
   what,
   error,
   retry,
+  heading: Heading = "h1",
 }: {
   readonly what: string;
   readonly error: Error;
   readonly retry?: () => void;
+  /** The level of its heading, when it stands for a part of the screen. */
+  readonly heading?: "h1" | "h3";
 }): ReactElement {
   return (
     <div role="alert" className="space-y-3 rounded-lg border p-4">
-      <h1 className="font-semibold">{en.app.error(what)}</h1>
+      <Heading className="font-semibold">{en.app.error(what)}</Heading>
       <p className="text-sm text-muted-foreground">{error.message}</p>
       {retry ? (
         <Button variant="outline" size="sm" onClick={retry}>

@@ -1,13 +1,22 @@
 // The journeys in the real binary: from the dossiers to the code a step cites with the
 // keyboard alone (A3); every overlay opened under the Content-Security-Policy; a deep link;
-// the previous interface under /classic/ (A6); no request off the origin anywhere (A5).
+// the previous interface under /classic/ (A6); no request off the origin anywhere (A5); a
+// run, from the list to one of its candidates, and its cancellation.
 import { expect, foreign, tabUntil, test } from "./fixtures";
+import { finishedRun, startRun } from "./runs";
 
 const AS_BUILT_CRASH = "/d/presence-1/cex/separate%2Bloaded/conv%2Fcrash";
 const ANNOTATED = "/d/presence-1/cex/separate%2Bloaded/manual";
 const NARROW_WIDTH = 760;
 const NARROW_HEIGHT = 900;
-const HTTP_OK = 200;
+/** Keel enumerates the designs again to verify one: seconds here, more on a busy machine. */
+const VERIFY_MS = 60_000;
+/** The views of a run still in the previous interface, and what shows that each is there. */
+const CLASSIC_VIEWS = [
+  { view: "Problem", shows: "Run again with these inputs" },
+  { view: "Simulation", shows: "No simulation results." },
+  { view: "Decision", shows: "Download ADR (Markdown)" },
+] as const;
 
 test("goes from the dossiers to the code a step cites, with the keyboard alone (A3)", async ({
   page,
@@ -74,23 +83,76 @@ test("renders the interface at a deep link", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Combined", exact: false })).toBeChecked();
 });
 
+test("goes from the runs to a candidate's counterexample, with the keyboard alone (A17)", async ({
+  page,
+  request,
+}) => {
+  const run = await finishedRun(request);
+  await page.goto("/");
+  await tabUntil(page, `a[href="/r/${run}/candidates"]`);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Verified designs found" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Verdict" }).selectOption("REJECTED");
+  await page.getByRole("searchbox").fill("LIV-01");
+  await expect(page).toHaveURL((url) => url.search === "?verdict=REJECTED&q=LIV-01");
+  await page.getByRole("searchbox").focus();
+  await tabUntil(page, "tbody th a");
+  const candidate = await page.locator(":focus").textContent();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname.startsWith(`/r/${run}/candidates/`));
+  await expect(page.getByRole("table", { name: "Counterexample to LIV-01" })).toBeVisible({
+    timeout: VERIFY_MS,
+  });
+  await expect(page.getByText(candidate ?? "", { exact: true }).last()).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("searchbox")).toHaveValue("LIV-01");
+});
+
+test("cancels a run that waits for its turn", async ({ page, request }) => {
+  const before = [await startRun(request), await startRun(request)];
+  const waiting = await startRun(request);
+  await page.goto(`/r/${waiting}/candidates`);
+  await page.getByRole("button", { name: "Cancel the run" }).click();
+  await expect(page.locator('[data-run-status="cancelled"]')).toBeVisible();
+  await expect(page.getByText("cancelled before it started")).toBeVisible();
+  await Promise.all(before.map((id) => request.post(`/runs/${id}/cancel`)));
+});
+
 test("keeps the previous interface under /classic/, linked from the new one (A6)", async ({
   page,
+  request,
 }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Decision workflow (previous interface)" }).click();
+  await page.getByRole("link", { name: "Previous interface", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/classic/");
-  const response = await page.goto("/classic/");
-  expect(response?.status()).toBe(HTTP_OK);
   await expect(page.locator("#new-run")).toBeVisible();
   await expect(page.locator("#engine-version")).not.toBeEmpty();
+
+  await page.goto("/");
+  await page.getByRole("link", { name: "New run or import (previous interface)" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Problem", exact: true })).toBeVisible();
+
+  // A run's views that this interface does not have open there at the same run.
+  const run = await finishedRun(request);
+  await CLASSIC_VIEWS.reduce(async (before, { view, shows }) => {
+    await before;
+    await page.goto(`/r/${run}/candidates`);
+    await page.getByRole("link", { name: `${view} (previous interface)` }).click();
+    await expect(page).toHaveURL((url) => url.hash === `#/${view.toLowerCase()}/${run}`);
+    await expect(page.locator("#run-bar")).toContainText(run);
+    await expect(page.getByText(shows).first()).toBeVisible();
+  }, Promise.resolve());
 });
 
 test("makes no request off the origin, through every screen and the download (A5)", async ({
   page,
+  request,
   watched,
   baseURL,
 }) => {
+  await page.goto(`/r/${await finishedRun(request)}/candidates`);
+  await page.locator("tbody th a").first().click();
+  await page.getByRole("table", { name: "Properties" }).waitFor();
   await page.goto("/");
   await page.getByRole("link", { name: "Presence, 2 connections (demo)" }).click();
   await page.getByRole("grid").waitFor();

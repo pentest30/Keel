@@ -1,6 +1,6 @@
 // The frame of every screen: the sidebar (dossier switcher and sections), the header
 // (breadcrumb, command palette, theme) and the screen itself.
-import { ChevronsUpDown, Folder, History, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronsUpDown, Folder, History, Monitor, Moon, Play, Sun } from "lucide-react";
 import { Fragment, type ReactElement, useState } from "react";
 import { Link, Outlet, useLocation, useMatch, useNavigate, useParams } from "react-router";
 import {
@@ -41,6 +41,9 @@ import {
 } from "@/components/ui/sidebar";
 import { useDossier, useDossiers } from "@/lib/api";
 import { en } from "@/messages/en";
+import { runsText } from "@/messages/runs";
+import { useRun, useRuns } from "@/runs/api";
+import { CANDIDATE_ROUTE, RUN_NAV, classicPath, runPath, runViewPath } from "@/runs/paths";
 import { CommandPalette } from "./command-palette";
 import { REPORT_PARAM, withReport } from "./current";
 import { CEX_ROUTE, NAV } from "./nav";
@@ -57,20 +60,36 @@ const THEME_LABELS: Readonly<Record<Theme, string>> = {
   system: en.app.system,
 };
 
-function DossierSwitcher(): ReactElement {
-  const { dossier: id } = useParams();
+/** The latest runs the switcher offers; the first screen lists them all. */
+const RECENT_RUNS = 10;
+
+interface Opened {
+  readonly title: string;
+  readonly where: string;
+  readonly Icon: typeof Folder;
+}
+
+/** What is open: a dossier, a run, or neither. */
+function useOpened(): Opened {
+  const { dossier: dossierId, run: runId } = useParams();
+  const dossier = useDossier(dossierId).data;
+  const run = useRun(runId).data;
+  if (dossier) {
+    const where = [
+      dossier.codebase,
+      dossier.sources?.commit && en.dossiers.revision(dossier.sources.commit),
+    ];
+    return { title: dossier.title, where: where.filter(Boolean).join(" "), Icon: Folder };
+  }
+  if (runId) return { title: runId, where: run?.request.problem.name ?? "", Icon: Play };
+  return { title: en.dossiers.pick, where: en.app.home, Icon: Folder };
+}
+
+function Switcher(): ReactElement {
   const list = useDossiers();
-  const current = useDossier(id);
+  const runs = useRuns();
+  const { title, where, Icon } = useOpened();
   const navigate = useNavigate();
-  const title = current.data?.title ?? en.dossiers.pick;
-  const where = current.data
-    ? [
-        current.data.codebase,
-        current.data.sources?.commit && en.dossiers.revision(current.data.sources.commit),
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : en.app.home;
   return (
     <SidebarMenu>
       <SidebarMenuItem>
@@ -78,7 +97,7 @@ function DossierSwitcher(): ReactElement {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg">
               <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                <Folder aria-hidden="true" className="size-4" />
+                <Icon aria-hidden="true" className="size-4" />
               </span>
               <span className="grid flex-1 text-left text-sm leading-tight">
                 <span className="sr-only">{en.dossiers.switch}: </span>
@@ -89,7 +108,9 @@ function DossierSwitcher(): ReactElement {
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-64">
-            <DropdownMenuLabel>{en.dossiers.title}</DropdownMenuLabel>
+            {list.data?.dossiers.length ? (
+              <DropdownMenuLabel>{en.dossiers.title}</DropdownMenuLabel>
+            ) : null}
             {(list.data?.dossiers ?? []).map((d) => (
               <DropdownMenuItem
                 key={d.id}
@@ -97,6 +118,13 @@ function DossierSwitcher(): ReactElement {
                 onSelect={() => navigate(`/d/${encodeURIComponent(d.id)}/matrix`)}
               >
                 <span className="truncate">{d.title ?? d.id}</span>
+              </DropdownMenuItem>
+            ))}
+            {runs.data?.length ? <DropdownMenuLabel>{runsText.title}</DropdownMenuLabel> : null}
+            {(runs.data ?? []).slice(0, RECENT_RUNS).map((r) => (
+              <DropdownMenuItem key={r.id} onSelect={() => navigate(runPath(r.id))}>
+                <span className="font-mono">{r.id}</span>
+                <span className="max-w-64 truncate text-muted-foreground">{r.name}</span>
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
@@ -108,45 +136,85 @@ function DossierSwitcher(): ReactElement {
   );
 }
 
+/** The views of a run. Those of the previous interface are plain links to its pages. */
+function RunSections({ run }: { readonly run: string }): ReactElement {
+  const { pathname } = useLocation();
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>{runsText.run}</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {RUN_NAV.map(({ view, label, Icon, here }) => {
+            const to = runViewPath(run, view);
+            const active = here && pathname.startsWith(to);
+            return (
+              <SidebarMenuItem key={view}>
+                <SidebarMenuButton asChild isActive={active} tooltip={label}>
+                  {here ? (
+                    <Link to={to} aria-current={active ? "page" : undefined}>
+                      <Icon aria-hidden="true" />
+                      <span>{label}</span>
+                    </Link>
+                  ) : (
+                    <a href={classicPath(run, view)}>
+                      <Icon aria-hidden="true" />
+                      <span>{label}</span>
+                      <span className="sr-only"> ({runsText.sections.previous})</span>
+                      <History aria-hidden="true" className="ml-auto opacity-60" />
+                    </a>
+                  )}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
 function AppSidebar(): ReactElement {
-  const { dossier } = useParams();
+  const { dossier, run } = useParams();
   const { pathname, search } = useLocation();
   const report = new URLSearchParams(search).get(REPORT_PARAM);
   const sections = [...new Set(NAV.map((n) => n.section))];
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
-        <DossierSwitcher />
+        <Switcher />
       </SidebarHeader>
       <SidebarContent>
-        {dossier
-          ? sections.map((section) => (
-              <SidebarGroup key={section}>
-                <SidebarGroupLabel>{en.sections[section]}</SidebarGroupLabel>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {NAV.filter((n) => n.section === section).map((n) => {
-                      const base = `/d/${encodeURIComponent(dossier)}/${n.path}`;
-                      const to = report
-                        ? `${base}?${REPORT_PARAM}=${encodeURIComponent(report)}`
-                        : base;
-                      const active = pathname.startsWith(base);
-                      return (
-                        <SidebarMenuItem key={n.path}>
-                          <SidebarMenuButton asChild isActive={active} tooltip={n.label}>
-                            <Link to={to} aria-current={active ? "page" : undefined}>
-                              <n.Icon aria-hidden="true" />
-                              <span>{n.label}</span>
-                            </Link>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      );
-                    })}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </SidebarGroup>
-            ))
-          : null}
+        <nav aria-label={en.app.screens} className="contents">
+          {run ? <RunSections run={run} /> : null}
+          {dossier
+            ? sections.map((section) => (
+                <SidebarGroup key={section}>
+                  <SidebarGroupLabel>{en.sections[section]}</SidebarGroupLabel>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {NAV.filter((n) => n.section === section).map((n) => {
+                        const base = `/d/${encodeURIComponent(dossier)}/${n.path}`;
+                        const to = report
+                          ? `${base}?${REPORT_PARAM}=${encodeURIComponent(report)}`
+                          : base;
+                        const active = pathname.startsWith(base);
+                        return (
+                          <SidebarMenuItem key={n.path}>
+                            <SidebarMenuButton asChild isActive={active} tooltip={n.label}>
+                              <Link to={to} aria-current={active ? "page" : undefined}>
+                                <n.Icon aria-hidden="true" />
+                                <span>{n.label}</span>
+                              </Link>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </SidebarGroup>
+              ))
+            : null}
+        </nav>
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
@@ -222,15 +290,30 @@ function ThemeMenu(): ReactElement {
   );
 }
 
+/** The breadcrumb of a run's screens. */
+function useRunTrail(): Crumb[] {
+  const { run } = useParams();
+  const { pathname } = useLocation();
+  const candidate = useMatch(CANDIDATE_ROUTE)?.params.candidate;
+  if (!run) return [];
+  const view = RUN_NAV.find((n) => pathname.startsWith(runViewPath(run, n.view)));
+  return [
+    { label: run, to: runPath(run) },
+    ...(view ? [{ label: view.label, to: runViewPath(run, view.view) }] : []),
+    ...(candidate ? [{ label: candidate }] : []),
+  ];
+}
+
 function useTrail(): Crumb[] {
   const { dossier: id } = useParams();
+  const runTrail = useRunTrail();
   const dossier = useDossier(id);
   const { pathname, search } = useLocation();
   const cex = useMatch(CEX_ROUTE);
   const report = new URLSearchParams(search).get(REPORT_PARAM) ?? undefined;
   const keep = (to: string): string => withReport(to, report, dossier.data?.latest?.id);
   const trail: Crumb[] = [{ label: en.app.home, to: "/" }];
-  if (!id) return trail;
+  if (!id) return [...trail, ...runTrail];
   const base = `/d/${encodeURIComponent(id)}`;
   const screen = NAV.find((n) => pathname.startsWith(`${base}/${n.path}`));
   const cell = cex ? [{ label: `${cex.params.design ?? ""} · ${cex.params.scenario ?? ""}` }] : [];

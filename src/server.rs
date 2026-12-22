@@ -471,10 +471,23 @@ fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
     serde_json::from_slice(body).map_err(|e| err(400, format!("invalid JSON: {e}")))
 }
 
+/// Whether an `Origin` header names a page of this server.
+fn own_origin(allowed_hosts: &[String], origin: &str) -> bool {
+    origin
+        .strip_prefix("http://")
+        .is_some_and(|h| allowed_hosts.iter().any(|a| a == h))
+}
+
 fn route(st: &State, req: &mut Request) -> Reply {
     // DNS-rebinding guard: only answer requests addressed to this server.
     if !header(req, "Host").is_some_and(|h| st.allowed_hosts.contains(&h)) {
         return err(421, "unexpected Host header");
+    }
+    // Cross-site guard: a browser names the page a POST comes from. A script sends no Origin.
+    if req.method() == &Method::Post
+        && header(req, "Origin").is_some_and(|o| !own_origin(&st.allowed_hosts, &o))
+    {
+        return err(403, "a POST from another origin is refused");
     }
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
@@ -492,9 +505,10 @@ fn route(st: &State, req: &mut Request) -> Reply {
     let method = req.method().clone();
 
     match (&method, seg.as_slice()) {
-        // The web interface at `/`, its files under `/assets/`, and its deep links `/d/…`
-        // (D6); the previous interface under `/classic/`, its API calls unchanged.
-        (Method::Get, []) | (Method::Get, ["d", ..]) => web_index(),
+        // The web interface at `/`, its files under `/assets/`, and its deep links: `/d/…`
+        // for a dossier, `/r/…` for a run (`/runs/…` is the API's). The previous interface
+        // is under `/classic/`, its API calls unchanged.
+        (Method::Get, []) | (Method::Get, ["d" | "r", ..]) => web_index(),
         (Method::Get, ["assets", ..]) => web_file(&seg.join("/")),
         (Method::Get, ["classic"]) => text("text/html; charset=utf-8", web::CLASSIC_HTML),
         // Browsers ask for it by themselves; neither interface has one.

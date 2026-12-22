@@ -4,7 +4,8 @@
 import { defineConfig } from "@playwright/test";
 
 const PORT = process.env.KEEL_E2E_PORT ?? "4317";
-const TEST_MS = 60_000;
+/** The first test that needs a run waits for one to finish (e2e/runs.ts). */
+const TEST_MS = 120_000;
 const SERVER_MS = 120_000;
 const ON_CI = Boolean(process.env.CI);
 

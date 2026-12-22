@@ -16,6 +16,9 @@ import {
 import { en } from "@/messages/en";
 import { cellKey, counterexampleOf, failingSet, type ReportIndex } from "@/report/model";
 import type { ExportStep } from "@/report/types.gen";
+import { runsText } from "@/messages/runs";
+import { useRuns } from "@/runs/api";
+import { runPath } from "@/runs/paths";
 import { useCurrent, withReport } from "./current";
 import { CEX_ROUTE, NAV, SET_PARAM, STEP_PARAM, cexPath, matrixPath } from "./nav";
 
@@ -46,6 +49,7 @@ export function CommandPalette({
   const { dossierId, dossier, index, reportId } = useCurrent();
   const cex = useMatch(CEX_ROUTE);
   const [params] = useSearchParams();
+  const runs = useRuns();
   const { design, scenario } = cex?.params ?? {};
   const shown = stepsShown(index, design, scenario, params.get(SET_PARAM));
   const latest = dossier?.latest?.id;
@@ -105,6 +109,20 @@ export function CommandPalette({
                 ))
               : null}
           </CommandGroup>
+          {runs.data?.length ? (
+            <CommandGroup heading={runsText.title}>
+              {runs.data.map((r) => (
+                <CommandItem
+                  key={r.id}
+                  value={`run ${r.id} ${r.name}`}
+                  onSelect={() => go(runPath(r.id))}
+                >
+                  <span className="font-mono">{r.id}</span>
+                  <span className="truncate text-muted-foreground">{r.name}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
           {base && index ? (
             <CommandGroup heading={en.command.designs}>
               {index.report.designs.map((d) => (
