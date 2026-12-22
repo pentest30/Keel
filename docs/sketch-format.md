@@ -11,6 +11,9 @@ declarative sketches' format, and two cases written in it:
   `src/sketch_presence.rs`;
 - [`sketches/cache-aside.sketch.json`](sketches/cache-aside.sketch.json), the new case (A3).
 
+A third file, [`sketches/account.sketch.json`](sketches/account.sketch.json), states no property: it
+is replayed against the traces of real programs ([trace-format.md](trace-format.md)).
+
 The decisions behind it, as validated on 19/12/2026:
 
 - **D1.** The file is JSON. Guards and effects are short expressions in strings, read by a

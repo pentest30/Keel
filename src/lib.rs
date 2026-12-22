@@ -31,6 +31,7 @@ pub mod sketch_file;
 pub mod sketch_interp;
 pub mod sketch_lang;
 pub mod sketch_presence;
+pub mod sketch_replay;
 pub mod sketch_report;
 pub mod sketch_saga;
 pub mod sourcing;

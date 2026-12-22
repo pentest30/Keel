@@ -1,3 +1,5 @@
 # Test fixtures read byte for byte (demo code bases, reports): the same on every checkout.
 tests/fixtures/** text eol=lf
 web/** text=auto eol=lf
+# Sketch files and maps: a replay reports their SHA-256.
+docs/sketches/** text eol=lf

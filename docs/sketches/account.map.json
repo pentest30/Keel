@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "sketch": "account",
+  "note": "What each step of the account sketch looks like from outside the program: the commands the handler sends, the replies it receives, and its end. Every step is observed.",
+  "steps": [
+    { "step": "handler.find", "event": "FIND" },
+    { "step": "remote.absent", "event": "FIND.reply", "values": { "result": "NONE" } },
+    { "step": "remote.found", "event": "FIND.reply", "values": { "result": "{i}" } },
+    { "step": "handler.create", "event": "CREATE" },
+    { "step": "remote.created", "event": "CREATE.reply", "values": { "result": "{i}" } },
+    { "step": "remote.conflict", "event": "CREATE.reply", "values": { "result": "409" } },
+    { "step": "remote.timeout", "event": "CREATE.reply", "values": { "result": "TIMEOUT" } },
+    { "step": "handler.find_again", "event": "FIND" },
+    { "step": "remote.absent_again", "event": "FIND.reply", "values": { "result": "NONE" } },
+    { "step": "handler.save", "event": "SAVE", "values": { "id": "{i}" } },
+    { "step": "store.saved", "event": "SAVE.reply", "values": { "result": "OK" } },
+    { "step": "store.refused", "event": "SAVE.reply", "values": { "result": "ERROR" } },
+    { "step": "handler.end", "event": "END", "values": { "outcome": "{outcome}" } }
+  ],
+  "invisible": [],
+  "ends": ["END"]
+}

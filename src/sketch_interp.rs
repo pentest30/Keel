@@ -143,6 +143,8 @@ pub struct Succ {
     /// Its kind of step.
     pub key: String,
     pub actor: String,
+    /// The values a replay's map reads at this step (`sketch_file::Seen`), in its order.
+    pub seen: Vec<String>,
 }
 
 /// The evaluation context: the run being stepped, `self`, the `let`s and bound variables.
@@ -576,8 +578,9 @@ impl<'a> Ev<'a> {
         Ok(())
     }
 
-    /// A body's `do`, then the first case that holds and its `do`; returns the label.
-    fn body(&self, b: &Body, t: &mut [u8], cx: &mut Cx) -> R<String> {
+    /// A body's `do`, then the first case that holds and its `do`; returns the label, and
+    /// the values read with it.
+    fn body(&self, b: &Body, t: &mut [u8], cx: &mut Cx) -> R<(String, Vec<String>)> {
         for st in &b.act {
             self.exec(st, t, cx)?;
         }
@@ -590,7 +593,9 @@ impl<'a> Ev<'a> {
                 for st in &case.act {
                     self.exec(st, t, cx)?;
                 }
-                return self.render(&case.label, t, cx);
+                let label = self.render(&case.label, t, cx)?;
+                let seen = case.seen.iter().map(|v| self.render(v, t, cx));
+                return Ok((label, seen.collect::<R<_>>()?));
             }
         }
         Err("no case holds".into())
@@ -768,7 +773,7 @@ impl<'a> Ev<'a> {
         let mut t = s.to_vec();
         let mut cx = Cx::of_run(run, x, r.per.is_some(), body.lets);
         self.stepping.set(Some((run, x)));
-        let label = self.body(body, &mut t, &mut cx).map_err(at)?;
+        let (label, seen) = self.body(body, &mut t, &mut cx).map_err(at)?;
         // A step that stopped or restarted its own run leaves it where it put it.
         if self.stepping.take().is_some() {
             match self.next_pos(run, x, usize::from(pos), &t).map_err(at)? {
@@ -783,6 +788,7 @@ impl<'a> Ev<'a> {
             steady: r.steady,
             key: key.clone(),
             actor: self.run_title(run, x, s).map_err(at)?,
+            seen,
         }))
     }
 
@@ -803,7 +809,7 @@ impl<'a> Ev<'a> {
             ..Cx::default()
         };
         let actor = self.actor(&a.actor, s, &mut cx).map_err(at)?;
-        let label = self.body(&a.body, &mut t, &mut cx).map_err(at)?;
+        let (label, seen) = self.body(&a.body, &mut t, &mut cx).map_err(at)?;
         if let Some(f) = fault {
             t[f.slot] += 1;
         }
@@ -814,6 +820,7 @@ impl<'a> Ev<'a> {
             steady: fault.is_none() && a.steady,
             key,
             actor,
+            seen,
         })
     }
 

@@ -139,6 +139,9 @@ pub(crate) struct Case {
     pub when: Option<CExpr>,
     pub act: Vec<CStmt>,
     pub label: CTemplate,
+    /// What the step shows from outside, read with the label: the templates of a replay's
+    /// map (`sketch_replay`), none otherwise.
+    pub seen: Vec<CTemplate>,
 }
 
 /// What a step or an action does: its `do`, then the first case that holds.
