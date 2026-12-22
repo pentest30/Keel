@@ -192,6 +192,11 @@ test("takes a problem to a recorded decision, and its bundle back into Keel (A16
     timeout: VERIFY_MS,
   });
 
+  await page.locator("tbody th a").first().click();
+  await expect(page.getByRole("table", { name: "Properties" })).toBeVisible({
+    timeout: VERIFY_MS,
+  });
+
   await page.getByRole("link", { name: "Simulation" }).click();
   await expect(page.getByRole("table", { name: "Metrics" })).toBeVisible();
   const chart = page.getByRole("slider", { name: "Outstanding operations" });
