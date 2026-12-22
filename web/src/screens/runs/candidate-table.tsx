@@ -1,6 +1,6 @@
 // Every candidate of a run, a page at a time, as the server filters and pages them. The
 // filter and the page are in the address, so that a view of the table can be shared.
-import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { type ReactElement, useCallback } from "react";
 import { Link, useSearchParams } from "react-router";
 import { CANDIDATE_VERDICTS, EngineVerdictChip } from "@/components/engine-verdict";
 import { Button } from "@/components/ui/button";
@@ -18,13 +18,11 @@ import { cn } from "@/lib/utils";
 import { en } from "@/messages/en";
 import { runsText } from "@/messages/runs";
 import { type CandidateFilter, PAGE_SIZE, useCandidates } from "@/runs/api";
+import { useFilterText } from "@/runs/filter-text";
 import { PAGE_PARAM, QUERY_PARAM, VERDICT_PARAM, candidatePath } from "@/runs/paths";
 import type { CandidateRow } from "@/runs/types";
 
 const text = runsText.candidates;
-
-/** How long the filter waits for the next key before it asks the server. */
-const DEBOUNCE_MS = 250;
 
 const HEADS = [
   text.candidate,
@@ -60,29 +58,6 @@ function matchesText(total: number, page: number): string {
   return total && first > total
     ? text.pastEnd(total)
     : text.matches(total, first, Math.min(first + PAGE_SIZE - 1, total));
-}
-
-/** The text of the filter: what the address says, which a link or the browser's history can
- * change, and what is typed over it. The address repeats a text just asked for: typing goes
- * on through that one change, and `asked` is forgotten with it. */
-function useFilterText(q: string, ask: (q: string) => void): [string, (typed: string) => void] {
-  const [typed, setTyped] = useState(q);
-  const [asked, setAsked] = useState<string | null>(null);
-  const [seen, setSeen] = useState(q);
-  if (q !== seen) {
-    setSeen(q);
-    setAsked(null);
-    if (q !== asked) setTyped(q);
-  }
-  useEffect(() => {
-    if (typed === q) return undefined;
-    const timer = setTimeout(() => {
-      setAsked(typed);
-      ask(typed);
-    }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [typed, q, ask]);
-  return [typed, setTyped];
 }
 
 function Row({ run, c }: { readonly run: string; readonly c: CandidateRow }): ReactElement {

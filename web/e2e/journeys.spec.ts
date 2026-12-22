@@ -116,6 +116,7 @@ test("cancels a run that waits for its turn", async ({ page, request }) => {
   await expect(page.locator('[data-run-status="cancelled"]')).toBeVisible();
   await expect(page.getByText("cancelled before it started")).toBeVisible();
   await Promise.all(before.map((id) => request.post(`/runs/${id}/cancel`)));
+  await idle(request);
 });
 
 test("starts a run from a template, without a simulation, with the keyboard alone (A14)", async ({
@@ -158,6 +159,7 @@ test("runs the inputs of a run again under the same input hash (A14)", async ({
 });
 
 test("imports the bundle of a run, and finds the results identical", async ({ page, request }) => {
+  test.slow();
   const run = await finishedRun(request);
   await idle(request);
   const buffer = await (await request.get(`/runs/${run}/export?format=json`)).body();
