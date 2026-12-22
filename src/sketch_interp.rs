@@ -14,7 +14,7 @@ use crate::sketch_file::ir::{
 };
 use crate::sketch_file::{Design, Sketch, Ty};
 use serde::Serialize;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
@@ -171,6 +171,8 @@ struct Ev<'a> {
     sizes: Vec<usize>,
     /// Per index and position: the slots of that position, in layout order.
     by_pos: Vec<Vec<Vec<usize>>>,
+    /// The run instance taking a step, until its own step stops or restarts it.
+    stepping: Cell<Option<(usize, usize)>>,
 }
 
 /// How deep runs may start each other inside one transition.
@@ -195,6 +197,7 @@ impl<'a> Ev<'a> {
             cfg,
             sizes,
             by_pos,
+            stepping: Cell::new(None),
         }
     }
 
@@ -425,6 +428,9 @@ impl<'a> Ev<'a> {
     }
 
     fn stop_run(&self, run: usize, x: usize, t: &mut [u8]) {
+        if self.stepping.get() == Some((run, x)) {
+            self.stepping.set(None);
+        }
         let r = &self.p.runs[run];
         let slot = r.slot(x);
         for k in 0..r.stride() {
@@ -757,9 +763,10 @@ impl<'a> Ev<'a> {
         let at = |e: String| format!("step {key}: {e}");
         let mut t = s.to_vec();
         let mut cx = Cx::of_run(run, x, r.per.is_some(), body.lets);
+        self.stepping.set(Some((run, x)));
         let label = self.body(body, &mut t, &mut cx).map_err(at)?;
-        // A step that stopped its own run (by its phase) leaves it stopped.
-        if t[slot] == pos {
+        // A step that stopped or restarted its own run leaves it where it put it.
+        if self.stepping.take().is_some() {
             match self.next_pos(run, x, usize::from(pos), &t).map_err(at)? {
                 Some(next) => t[slot] = next,
                 None => self.end_run(run, x, &mut t, 0).map_err(at)?,
@@ -1112,7 +1119,8 @@ pub struct FileCheck {
 }
 
 /// Rebuilds a path of the graph as steps: from `at`, each step takes the first successor
-/// that reaches the next state, as native `replay` does.
+/// that reaches the next state with the steadiness of the edge taken, so that a cycle of
+/// steady steps shows steady steps.
 fn replay(
     inst: &Instance,
     g: &Graph<Box<[u8]>, String>,
@@ -1120,12 +1128,12 @@ fn replay(
     path: &[(u32, u32)],
 ) -> R<(Vec<Step>, Box<[u8]>)> {
     let mut steps = Vec::new();
-    for &(_, t) in path {
+    for &(l, t) in path {
         let want = &g.states[t as usize];
         let x = inst
             .successors(&at)?
             .into_iter()
-            .find(|x| &x.next == want)
+            .find(|x| x.steady == g.fair[l as usize] && &x.next == want)
             .ok_or("a step of the path has no successor")?;
         steps.push(Step {
             action: x.label,

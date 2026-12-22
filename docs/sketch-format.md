@@ -215,6 +215,8 @@ following step whose `if` holds.
      the client has gone, which starts the close handler in the same transition (`finish`).
 2. **By `start r(i)`** in an action. The run is placed at its first step. `client.heartbeat`
    does this and takes no step itself.
+   - Starting a run in progress restarts it. A step that restarts its own run, by `start` or
+     by its phase, leaves it at its first step.
 3. **By `spawn`** in the action list: `{spawn: r, guard}`. When `r` is not running and the
    guard holds, the run starts and takes its first step in the same transition. That
    transition has the key, label, actor and steadiness of that first step. The reconciler

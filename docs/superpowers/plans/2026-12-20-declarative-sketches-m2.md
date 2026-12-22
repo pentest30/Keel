@@ -38,7 +38,7 @@ Work on `feature/declarative-sketches-m2`, cut from `feature/declarative-sketche
 - **CI time.** The CI's test job has a 30-minute timeout. Its last green run on #30 took 10 minutes, compilation included, on a runner with 4 cores. The 2-connection tests that run in CI take at most 10 minutes of CPU time on the development machine, measured with `--test-threads 1`, which keeps the job under about 20 minutes. A wall time measured on the 12 cores of the development machine says nothing about the runner. Anything over that budget is `#[ignore]`, run locally before the commit, and named in the commit message.
 - **Errors.** Command-line values are validated as in M1: an input error, never a panic.
 - **Before each commit:** `cargo fmt --all --check` and `cargo clippy --release --all-targets -- -D warnings`.
-- **Commit messages** end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- **Commit messages** end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
 ## Leaving room for the catalogue's primitives (spec §12)
 

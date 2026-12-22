@@ -306,6 +306,54 @@ fn a_phase_change_in_end_keeps_the_locals_for_the_rest_of_end() {
 }
 
 #[test]
+fn a_step_that_restarts_its_own_run_leaves_it_at_its_first_step() {
+    // The design with f on: the run sets s, then unsets it. Its first step restarts it, so
+    // the run never reaches its second step.
+    let by_phase = |v: &mut Value| {
+        v["runs"][0]["steps"][0]["do"] = json!(["s = on", "p[self] = idle", "p[self] = busy"]);
+    };
+    let by_start = |v: &mut Value| {
+        let run = v["runs"][0].as_object_mut().unwrap();
+        run.remove("phase");
+        run.remove("end");
+        v["runs"][0]["steps"][0]["do"] = json!(["s = on", "start r(self)"]);
+        v["actions"][0]["do"] = json!(["start r(x)"]);
+        v["faults"][0]["actions"][0]["do"] = json!(["stop r(x)"]);
+    };
+    for sk in [tiny(by_phase), tiny(by_start)] {
+        let d = sk.designs()[1].clone();
+        assert_eq!(sk.code(&d), "f");
+        let cfg = tiny_cfg(&sk, 1);
+        let inst = instance(&sk, &d, &cfg);
+        let s = take(&inst.successors(&inst.initial()).unwrap(), "x1 goes").next;
+        let s = take(&inst.successors(&s).unwrap(), "x1 run sets s").next;
+        take(&inst.successors(&s).unwrap(), "x1 run sets s");
+    }
+}
+
+#[test]
+fn a_cycle_shows_its_steady_steps() {
+    // Two self-loops on the wrong end: the cycle is the steady one, declared second.
+    let sk = tiny(|v| {
+        let action = |key: &str, steady: bool| {
+            json!({"key": key, "text": key, "actor": "env", "steady": steady,
+                   "guard": "true", "do": [], "label": key})
+        };
+        v["actions"] = json!([action("env.look", false), action("env.tick", true)]);
+    });
+    let d = sk.designs()[0].clone();
+    let c = check(&sk, &d, &tiny_cfg(&sk, 1), "on").unwrap();
+    let cycle: Vec<String> = c
+        .counterexample
+        .expect("s stays off")
+        .cycle
+        .into_iter()
+        .map(|s| s.kind)
+        .collect();
+    assert_eq!(cycle, ["env.tick"]);
+}
+
+#[test]
 fn same_label_different_steadiness_is_an_error() {
     let sk = tiny(|v| {
         let mut other = v["actions"][0].clone();
