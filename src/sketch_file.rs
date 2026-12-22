@@ -69,8 +69,7 @@ pub(crate) enum Ty {
 pub(crate) struct Index {
     pub name: String,
     pub param: usize,
-    /// M1 accepts it and does no symmetry reduction (docs/sketch-format.md, section 5).
-    #[allow(dead_code)]
+    /// Its positions are interchangeable: the explorer keeps one state per class.
     pub symmetric: bool,
     pub show: Template,
 }
@@ -267,6 +266,19 @@ pub fn compile(json: &str) -> Result<Sketch, Vec<CheckError>> {
     let mut c = Ctx::default();
     let sk = c.sketch(&v);
     if c.errs.is_empty() {
+        for (run, d) in crate::sketch_interp::runs_without_a_step(&sk) {
+            let design = if d == sk.as_built() {
+                "the design as built".to_string()
+            } else {
+                format!("design {}", sk.code(&d))
+            };
+            c.error(
+                item("runs", run),
+                format!("the run ends as it starts, with no step taken, in {design}"),
+            );
+        }
+    }
+    if c.errs.is_empty() {
         Ok(sk)
     } else {
         Err(c.errs)
@@ -446,10 +458,10 @@ impl Ctx {
         }
         let name = self.string(m, "", "sketch", true).unwrap_or_default();
         let params = self.params(m);
-        let max_states = match m.get("max_states") {
-            None => 0,
-            Some(_) => self.number(m, "", "max_states").unwrap_or(0),
-        };
+        let max_states = self.number(m, "", "max_states").unwrap_or(1);
+        if max_states == 0 {
+            self.error("max_states", "expected a positive number");
+        }
         let indexes = self.indexes(m, &params);
         let enums = self.enums(m);
         let mut types: Vec<&str> = indexes.iter().map(|i| i.name.as_str()).collect();

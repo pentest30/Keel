@@ -3,9 +3,13 @@
 
 use keel::explore::{System, explore_system};
 use keel::sketch_file::{Design, Sketch, compile, load};
-use keel::sketch_interp::{RunConfig, Succ, check, config, describe, instance, render_check};
+use keel::sketch_interp::{
+    FileMatrix, Instance, RunConfig, Succ, check, config, describe, instance, matrix, render_check,
+    render_matrix,
+};
 use keel::sketch_presence as native;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const PRESENCE: &str = "docs/sketches/presence.sketch.json";
 const TINY: &str = "tests/sketch-files/tiny.sketch.json";
@@ -306,6 +310,54 @@ fn a_phase_change_in_end_keeps_the_locals_for_the_rest_of_end() {
 }
 
 #[test]
+fn a_step_that_restarts_its_own_run_leaves_it_at_its_first_step() {
+    // The design with f on: the run sets s, then unsets it. Its first step restarts it, so
+    // the run never reaches its second step.
+    let by_phase = |v: &mut Value| {
+        v["runs"][0]["steps"][0]["do"] = json!(["s = on", "p[self] = idle", "p[self] = busy"]);
+    };
+    let by_start = |v: &mut Value| {
+        let run = v["runs"][0].as_object_mut().unwrap();
+        run.remove("phase");
+        run.remove("end");
+        v["runs"][0]["steps"][0]["do"] = json!(["s = on", "start r(self)"]);
+        v["actions"][0]["do"] = json!(["start r(x)"]);
+        v["faults"][0]["actions"][0]["do"] = json!(["stop r(x)"]);
+    };
+    for sk in [tiny(by_phase), tiny(by_start)] {
+        let d = sk.designs()[1].clone();
+        assert_eq!(sk.code(&d), "f");
+        let cfg = tiny_cfg(&sk, 1);
+        let inst = instance(&sk, &d, &cfg);
+        let s = take(&inst.successors(&inst.initial()).unwrap(), "x1 goes").next;
+        let s = take(&inst.successors(&s).unwrap(), "x1 run sets s").next;
+        take(&inst.successors(&s).unwrap(), "x1 run sets s");
+    }
+}
+
+#[test]
+fn a_cycle_shows_its_steady_steps() {
+    // Two self-loops on the wrong end: the cycle is the steady one, declared second.
+    let sk = tiny(|v| {
+        let action = |key: &str, steady: bool| {
+            json!({"key": key, "text": key, "actor": "env", "steady": steady,
+                   "guard": "true", "do": [], "label": key})
+        };
+        v["actions"] = json!([action("env.look", false), action("env.tick", true)]);
+    });
+    let d = sk.designs()[0].clone();
+    let c = check(&sk, &d, &tiny_cfg(&sk, 1), "on").unwrap();
+    let cycle: Vec<String> = c
+        .counterexample
+        .expect("s stays off")
+        .cycle
+        .into_iter()
+        .map(|s| s.kind)
+        .collect();
+    assert_eq!(cycle, ["env.tick"]);
+}
+
+#[test]
 fn same_label_different_steadiness_is_an_error() {
     let sk = tiny(|v| {
         let mut other = v["actions"][0].clone();
@@ -334,6 +386,217 @@ fn lowest_takes_the_lowest_eligible_index() {
         .map(|s| s.label)
         .collect();
     assert_eq!(goes, ["x1 goes"]);
+}
+
+// ---------------------------------------------------------------- symmetry
+
+/// A renaming of indices in a label, word by word.
+type Names = [(&'static str, &'static str)];
+
+fn renamed(label: &str, names: &Names) -> String {
+    label
+        .split(' ')
+        .map(|w| names.iter().find(|(a, _)| *a == w).map_or(w, |(_, b)| b))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Every concrete state with its image under each renaming: the images follow the same
+/// path with the indices renamed. The representative takes no part in it.
+fn images(inst: &Instance, renamings: &[&Names]) -> Vec<Vec<Box<[u8]>>> {
+    let init = inst.concrete_initial().unwrap();
+    let mut seen = HashSet::from([init.clone()]);
+    let mut out = vec![vec![init; renamings.len() + 1]];
+    let mut k = 0;
+    while k < out.len() {
+        let row = out[k].clone();
+        k += 1;
+        let next: Vec<Vec<Succ>> = row.iter().map(|s| inst.successors(s).unwrap()).collect();
+        for x in &next[0] {
+            let mut to = vec![x.next.clone()];
+            for (succs, names) in next[1..].iter().zip(renamings) {
+                let want = renamed(&x.label, names);
+                let y = succs.iter().find(|y| y.label == want);
+                to.push(y.unwrap_or_else(|| panic!("no '{want}'")).next.clone());
+            }
+            if seen.insert(to[0].clone()) {
+                out.push(to);
+            }
+        }
+    }
+    out
+}
+
+/// The representative is the least image, and `check` keeps one state per class.
+fn symmetry_is_exact_for(sk: &Sketch, cfg: &RunConfig, renamings: &[&Names]) {
+    for d in sk.designs() {
+        let inst = instance(sk, &d, cfg);
+        let rows = images(&inst, renamings);
+        let mut classes = HashSet::new();
+        for row in &rows {
+            let least = row.iter().min().unwrap();
+            for s in row {
+                assert_eq!(&inst.canonical(s), least, "{}", sk.code(&d));
+            }
+            classes.insert(least.clone());
+        }
+        let c = check(sk, &d, cfg, "on").unwrap();
+        assert_eq!(c.states, classes.len(), "{}", sk.code(&d));
+        assert!(classes.len() < rows.len(), "nothing was reduced");
+    }
+}
+
+const SWAP_X: &Names = &[("x1", "x2"), ("x2", "x1")];
+
+fn stop_cfg(sk: &Sketch, params: &[(&str, usize)]) -> RunConfig {
+    let params: Vec<(String, usize)> = params.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+    config(sk, &params, &["stop".into()], &[], &[], &[], None).unwrap()
+}
+
+#[test]
+fn symmetry_is_exact_at_two_and_three_indices() {
+    let sk = tiny(|v| v["params"][0]["max"] = json!(3));
+    // Below the maximum, the third position never moves: it would give a lesser state.
+    symmetry_is_exact_for(&sk, &stop_cfg(&sk, &[("n", 2)]), &[SWAP_X]);
+    symmetry_is_exact_for(
+        &sk,
+        &stop_cfg(&sk, &[("n", 3)]),
+        &[
+            SWAP_X,
+            &[("x1", "x3"), ("x3", "x1")],
+            &[("x2", "x3"), ("x3", "x2")],
+            &[("x1", "x2"), ("x2", "x3"), ("x3", "x1")],
+            &[("x1", "x3"), ("x3", "x2"), ("x2", "x1")],
+        ],
+    );
+}
+
+#[test]
+fn symmetry_moves_and_renames_stored_sets() {
+    // A set in a run's local, an array of sets and a shared set.
+    let sk = tiny(|v| {
+        v["runs"][0]["locals"] = json!([{"name": "seen", "type": "set i"}]);
+        v["state"].as_array_mut().unwrap().extend([
+            json!({"name": "last", "type": "i -> set i"}),
+            json!({"name": "marks", "type": "set i"}),
+        ]);
+        v["runs"][0]["steps"][0]["do"] = json!([
+            "s = on",
+            "seen = {c in i | p[c] == busy}",
+            "marks = marks + {self}"
+        ]);
+        v["runs"][0]["steps"][1]["do"] = json!(["s = off", "last[self] = seen"]);
+    });
+    symmetry_is_exact_for(&sk, &stop_cfg(&sk, &[("n", 2)]), &[SWAP_X]);
+}
+
+/// Tiny with a second symmetric index, `k`, over a second parameter.
+fn two_sets(max: usize) -> Sketch {
+    tiny(|v| {
+        v["params"][0]["max"] = json!(max);
+        v["params"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "m", "min": 1, "max": max, "default": 1}));
+        v["index"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "k", "size": "m", "symmetric": true, "show": "y{n}"}));
+        v["phases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "q", "over": "k", "values": ["up", "down"]}));
+        v["actions"].as_array_mut().unwrap().push(json!(
+            {"key": "env.flip", "text": "an index of the second set flips", "for": "y in k",
+             "actor": "env", "steady": false, "guard": "q[y] == up", "do": ["q[y] = down"],
+             "label": "{y} flips"}));
+    })
+}
+
+#[test]
+fn symmetry_of_two_sets_is_the_product_of_theirs() {
+    let sk = two_sets(2);
+    let swap_y: &Names = &[("y1", "y2"), ("y2", "y1")];
+    let both: &Names = &[("x1", "x2"), ("x2", "x1"), ("y1", "y2"), ("y2", "y1")];
+    let cfg = stop_cfg(&sk, &[("n", 2), ("m", 2)]);
+    symmetry_is_exact_for(&sk, &cfg, &[SWAP_X, swap_y, both]);
+}
+
+#[test]
+fn symmetry_with_too_many_permutations_is_an_input_error() {
+    let sk = two_sets(8);
+    let cfg = |n, m| {
+        let p = [("n".to_string(), n), ("m".to_string(), m)];
+        config(&sk, &p, &[], &[], &[], &[], None).map(|_| ())
+    };
+    assert_eq!(cfg(8, 1), Ok(()));
+    let e = cfg(8, 2).unwrap_err();
+    assert!(e.contains("80640 permutations"), "{e}");
+}
+
+#[test]
+fn a_non_symmetric_index_is_not_reduced() {
+    let sk = tiny(|v| v["index"][0]["symmetric"] = json!(false));
+    let cfg = stop_cfg(&sk, &[("n", 2)]);
+    let d = sk.designs()[1].clone();
+    let rows = images(&instance(&sk, &d, &cfg), &[]);
+    assert_eq!(check(&sk, &d, &cfg, "on").unwrap().states, rows.len());
+}
+
+#[test]
+fn symmetry_counts_presence_states_as_native_at_two_connections() {
+    let sk = presence();
+    let faults = [native::Fault::Lapse, native::Fault::Crash];
+    for code in [
+        "separate+loaded",
+        "separate+guarded+rec",
+        "atomic+versioned+hb",
+    ] {
+        let ncfg = native::Config {
+            connections: 2,
+            ..native_cfg(&faults, false, (false, false))
+        };
+        let nd = native::Design::parse(code).unwrap();
+        let n = native::check(&nd, &ncfg, native::Prop::Converge);
+        let cfg = RunConfig {
+            params: vec![2],
+            ..presence_cfg(&sk, &["lapse", "crash"], (false, false))
+        };
+        let f = check(&sk, &design(&sk, code), &cfg, "converge").unwrap();
+        assert_eq!(f.states, n.states, "{code}");
+        let (fv, nv) = (format!("{:?}", f.verdict), format!("{:?}", n.verdict));
+        assert_eq!(fv, nv, "{code}");
+    }
+}
+
+/// A run that ends as it starts would apply its `end` in the middle of `p[{set}] = v`, one
+/// index before the other: positions would not be interchangeable. This one has a first
+/// step at one index, the size `keel sketch check` looks at, and none at two.
+#[test]
+fn a_run_that_ends_as_it_starts_stops_the_check() {
+    let sk = tiny(|v| {
+        let steps = v["runs"][0]["steps"].as_array_mut().unwrap();
+        steps.insert(0, json!({"end_if": "{c in i | c != self} != {}"}));
+    });
+    let d = sk.designs()[0].clone();
+    assert!(check(&sk, &d, &tiny_cfg(&sk, 1), "on").is_ok());
+    let e = check(&sk, &d, &tiny_cfg(&sk, 2), "on").unwrap_err();
+    assert!(e.contains("run 'r' ends as it starts"), "{e}");
+}
+
+#[test]
+fn symmetry_limit_does_not_overflow() {
+    let sk = tiny(|v| {
+        v["params"][0]["max"] = json!(8);
+        for k in 0..9 {
+            let more = json!({"name": format!("k{k}"), "size": "n", "symmetric": true,
+                              "show": format!("k{k}_{{n}}")});
+            v["index"].as_array_mut().unwrap().push(more);
+        }
+    });
+    // 8! to the power 10 is a multiple of 2 to the power 64.
+    let e = config(&sk, &[("n".into(), 8)], &[], &[], &[], &[], None).unwrap_err();
+    assert!(e.contains("permutations"), "{e}");
 }
 
 // ---------------------------------------------------------------- check (Task 5)
@@ -526,4 +789,166 @@ fn budget_cut_is_inconclusive() {
     assert!(ok, "{out}");
     assert!(out.contains("inconclusive"), "{out}");
     assert!(!out.contains("holds"), "{out}");
+}
+
+// ---------------------------------------------------------------- the matrix
+
+/// The presence matrix of the file and the native one, for the same hypothesis values.
+fn matrices(
+    sk: &Sketch,
+    (before, write): (bool, bool),
+    max: usize,
+) -> (FileMatrix, native::Matrix) {
+    let base = RunConfig {
+        max_states: max,
+        ..presence_cfg(sk, &[], (before, write))
+    };
+    let values = native::Values {
+        heartbeat_write_before_close: write,
+        heartbeat_before_close: before,
+    };
+    (matrix(sk, &base).unwrap(), native::matrix(1, values, max))
+}
+
+#[test]
+fn matrix_is_native_at_one_connection() {
+    let sk = presence();
+    for (hname, before, write) in HYPS {
+        let (f, n) = matrices(&sk, (before, write), 4_000_000);
+        assert_eq!(f.checks.len(), 240, "{hname}");
+        assert_eq!(render_matrix(&sk, &f), native::render_matrix(&n), "{hname}");
+        let (f, n) = (serde_json::to_value(&f), serde_json::to_value(&n));
+        assert!(f.unwrap() == n.unwrap(), "{hname}: the JSON differs");
+    }
+}
+
+#[test]
+fn matrix_cut_by_the_budget_counts_no_inconclusive_cell() {
+    let sk = presence();
+    let (f, n) = matrices(&sk, (false, false), 300);
+    let text = render_matrix(&sk, &f);
+    assert_eq!(text, native::render_matrix(&n));
+    assert!(text.contains("inconclusive"), "{text}");
+    for (faults, codes) in &f.minimal {
+        for code in codes {
+            let c = f
+                .checks
+                .iter()
+                .find(|c| c.design == *code && c.faults == *faults && c.prop == "converge");
+            assert_eq!(format!("{:?}", c.unwrap().verdict), "Holds", "{code}");
+        }
+    }
+}
+
+/// With equal verdicts, this makes the minimal designs equal at any size.
+#[test]
+fn designs_are_within_as_native() {
+    let sk = presence();
+    let nd = |d: &Design| native::Design::parse(&sk.code(d)).unwrap();
+    for a in sk.designs() {
+        for b in sk.designs() {
+            let (x, y) = (sk.code(&a), sk.code(&b));
+            assert_eq!(sk.within(&a, &b), nd(&a).within(&nd(&b)), "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn matrix_without_scenarios_is_an_error() {
+    let sk = tiny(|v| v["scenarios"] = json!([]));
+    let e = matrix(&sk, &tiny_cfg(&sk, 1)).unwrap_err();
+    assert!(e.contains("no scenario"), "{e}");
+}
+
+#[test]
+fn matrix_names_the_scenarios_that_have_the_same_faults() {
+    let sk = tiny(|v| {
+        v["properties"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "off", "converge": "s == off"}));
+        v["scenarios"] = json!([
+            {"name": "on/none", "property": "on", "faults": []},
+            {"name": "off/none", "property": "off", "faults": []},
+            {"name": "off/stop", "property": "off", "faults": ["stop"]}
+        ]);
+    });
+    let text = render_matrix(&sk, &matrix(&sk, &tiny_cfg(&sk, 1)).unwrap());
+    assert!(text.contains("\n  none (on/none): "), "{text}");
+    assert!(text.contains("\n  none (off/none): "), "{text}");
+    assert!(text.contains("\n  stop: "), "{text}");
+}
+
+#[test]
+fn matrix_names_a_design_without_a_code() {
+    // Tiny's only hole is a flag: the design as built has an empty code.
+    let sk = tiny(|v| v["properties"][0]["converge"] = json!("true"));
+    let m = matrix(&sk, &tiny_cfg(&sk, 1)).unwrap();
+    assert_eq!(m.minimal[0].1, [""]);
+    let text = render_matrix(&sk, &m);
+    assert!(text.contains("\n(as built)  "), "{text}");
+    assert!(text.trim_end().contains(": (as built)\n"), "{text}");
+    let c = check(&sk, &sk.designs()[0], &tiny_cfg(&sk, 1), "on").unwrap();
+    assert!(
+        render_check(&sk, &c).starts_with("(as built) on with"),
+        "{text}"
+    );
+}
+
+/// The output from the matrix's title on, without the hypotheses above it.
+fn from_title(out: &str) -> &str {
+    &out[out
+        .find("Presence sketch,")
+        .unwrap_or_else(|| panic!("{out}"))..]
+}
+
+#[test]
+fn cli_runs_the_matrix() {
+    let (ok, f) = keel(&["sketch", PRESENCE, "--connections", "1"]);
+    assert!(ok, "{f}");
+    assert!(
+        f.starts_with("Hypotheses:\n  heartbeat_write_before_close withdrawn\n"),
+        "{f}"
+    );
+    let (ok, n) = keel(&[
+        "sketch",
+        "--presence",
+        "--connections",
+        "1",
+        "--withdraw",
+        "heartbeat_write_before_close",
+        "--withdraw",
+        "heartbeat_before_close",
+    ]);
+    assert!(ok, "{n}");
+    assert_eq!(from_title(&f), from_title(&n));
+}
+
+#[test]
+fn cli_matrix_json() {
+    let (ok, out) = keel(&["sketch", PRESENCE, "--connections", "1", "--json"]);
+    assert!(ok, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    assert_eq!(v[0]["checks"].as_array().unwrap().len(), 240);
+    assert_eq!(v[0]["minimal"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn cli_matrix_refuses_the_options_of_one_design() {
+    for (extra, want) in [
+        (
+            &["--faults", "lapse"][..],
+            "--faults runs one design: the matrix takes its faults from the file's scenarios",
+        ),
+        (
+            &["--manual"][..],
+            "--manual runs one design: the matrix takes its actors from the file's scenarios",
+        ),
+    ] {
+        let args: Vec<&str> = ["sketch", PRESENCE].iter().chain(extra).copied().collect();
+        let (ok, out) = keel(&args);
+        assert!(!ok, "{extra:?}: {out}");
+        assert!(out.contains(want), "{extra:?}: {out}");
+    }
 }

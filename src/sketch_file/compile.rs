@@ -1681,6 +1681,17 @@ impl<'a> Compiler<'a> {
                     );
                 }
             }
+            // Without them the property could hold for want of anything to check.
+            let property = self.prog.properties.iter().find(|x| x.name == s.property);
+            for k in property.map(|x| x.needs.clone()).unwrap_or_default() {
+                let name = &sk.actors[k].name;
+                if !s.actors.contains(name) {
+                    self.error(
+                        at(&p, "actors"),
+                        format!("the property '{}' needs the actor '{name}'", s.property),
+                    );
+                }
+            }
         }
     }
 

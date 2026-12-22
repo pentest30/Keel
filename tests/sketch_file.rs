@@ -227,6 +227,16 @@ fn each_bad_file_is_rejected_with_its_path() {
         ("start-phase-run", "actions[0].do[0]", "bound to a phase"),
         ("unbalanced-hole", "describe", "column 3"),
         ("empty-program", "runs[0]", "empty program"),
+        (
+            "run-ends-at-start",
+            "runs[0]",
+            "the run ends as it starts, with no step taken, in design f",
+        ),
+        (
+            "run-waits-on-local",
+            "runs[0]",
+            "the run ends as it starts, with no step taken, in the design as built",
+        ),
         ("implies-cycle", "hypotheses", "cycle"),
         (
             "hypothesis-name-clash",
@@ -235,6 +245,17 @@ fn each_bad_file_is_rejected_with_its_path() {
         ),
         ("action-no-key", "actions[0]", "an action with no key"),
         ("run-no-steady", "runs[0]", "missing field 'steady'"),
+        ("no-max-states", "", "missing field 'max_states'"),
+        (
+            "zero-max-states",
+            "max_states",
+            "expected a positive number",
+        ),
+        (
+            "scenario-needs-actor",
+            "scenarios[0].actors",
+            "the property 'on' needs the actor 'user'",
+        ),
         ("spawn-no-guard", "actions[1]", "missing field 'guard'"),
         (
             "fault-spawn",

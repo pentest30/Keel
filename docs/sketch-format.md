@@ -2,7 +2,9 @@
 
 **Status:** validated by the maintainer on 19/12/2026, with the hypothesis
 `fills_before_invalidation` kept in cache-aside. M1 is done: read by `keel sketch check` and
-`keel sketch FILE`; equal to the native sketch at 1 connection (720 checks). It covers the
+`keel sketch FILE`; equal to the native sketch at 1 connection (720 checks). M2 is done: the
+exact symmetry reduction and the matrix; equal to the native sketch at 2 connections
+(verdicts, minimal designs, state counts, lengths of the counterexamples). It covers the
 declarative sketches' format, and two cases written in it:
 
 - [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of
@@ -37,7 +39,7 @@ comments.
 | `format` | `1` |
 | `sketch` | the sketch's name. It is the `sketch` field of the export, and the name predictions refer to |
 | `params` | `{name, min, max, default}`. A size given on the command line must fall between `min` and `max` |
-| `max_states` | the default state budget. The command line can override it |
+| `max_states` | the default state budget, required. The command line can override it |
 | `index` | the sets of indices: `{name, size, symmetric, show}`. `size` names a parameter. `show` is the display name, with `{n}` counting from 1 (`c{n}` gives `c1`, `c2`) |
 | `enums` | `{name, values, show?}`. The first value is the initial one. `show` maps a value to another display text (`absent` → `-`) |
 | `phases` | per-index life cycles: `{name, over, values}`. This declares a variable `name: over -> phase`, whose initial value is the first value. A run can be bound to a phase (section 4) |
@@ -198,6 +200,10 @@ following step whose `if` holds.
 
 - **End marker.** An `{end_if: P}` element ends the run there when `P` holds.
 - **Last step.** When no step is left, the run ends.
+- **First step.** A run always has one on its initial locals, in every design. When a design
+  does without the run, the guard that starts it says so. Otherwise its `end` would apply in
+  the middle of the statement that starts it; with `p[{set}] = v`, one index would act before
+  the other, and the positions of a symmetric index would not be interchangeable.
 - **Scope of `if` and `end_if`.** Both read only holes, locals and `self`. A condition on
   shared state would be a hidden restriction on the order (section 6 of the spec).
   `keel sketch check` rejects it. The only ways to make a run wait are hypotheses
@@ -215,6 +221,8 @@ following step whose `if` holds.
      the client has gone, which starts the close handler in the same transition (`finish`).
 2. **By `start r(i)`** in an action. The run is placed at its first step. `client.heartbeat`
    does this and takes no step itself.
+   - Starting a run in progress restarts it. A step that restarts its own run, by `start` or
+     by its phase, leaves it at its first step.
 3. **By `spawn`** in the action list: `{spawn: r, guard}`. When `r` is not running and the
    guard holds, the run starts and takes its first step in the same transition. That
    transition has the key, label, actor and steadiness of that first step. The reconciler
@@ -313,8 +321,13 @@ For presence, this order gives the order of `successors`:
   - For presence, these are `row` and `expected`: the same JSON keys as `WrongEnd`.
 - **A scenario** is a column of the matrix. It names the faults allowed, the optional actors
   present, and the property checked.
+- **A command without `--design`** runs the matrix: every design against every scenario,
+  with the parameters, hypotheses and budget of the command line. `--faults` and the optional
+  actors' flags are refused, since the scenarios give them.
 - **The minimal designs** are computed for each `converge` scenario, as `matrix` does for
-  each fault set.
+  each fault set. In the JSON, `minimal` has one entry per `converge` scenario, in file
+  order. The text names an entry by its faults, and adds the scenario's name when two
+  entries have the same ones.
 - **A command with `--design`** builds its own scenario: the faults of `--faults`, the
   optional actors whose `flag` is given (`--manual`), the parameters given (`--connections`).
   Every property is checked whose `needs` are present, as the native command checks
@@ -370,10 +383,22 @@ Added by the interpreter (M1):
   a `spawn` with no `guard`;
 - a `spawn` among a fault's actions: a fault's action takes one step, counted in its budget.
 
+Added with the matrix (M2):
+
+- a file without `max_states`, or with 0;
+- a run that ends as it starts in some valid design, by an `end_if` or by conditions its
+  initial locals do not meet. The check looks at the default parameters; at other sizes, the
+  run stops with the same error when it happens;
+- a scenario whose property `needs` an optional actor the scenario does not list: the
+  property could hold for want of anything to check.
+
 At run time, the interpreter also stops with an error when two steps whose labels render
 the same text have different `steady` values, and when a `none` is read where a value is
 needed. The message names the step, action, hypothesis or property, and the field path with
 its column (`step r.set: runs[0].steps[0].do[0]: column 4: …`).
+
+A run is refused, as an input error, when its symmetric indices have more than 40,320
+permutations together at the sizes given: each state is compared with all of them.
 
 ## 10. Where the file differs from the native sketch on purpose
 
