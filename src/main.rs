@@ -29,12 +29,15 @@ USAGE:
                                     questions, and the ones not worth asking. Facts:
                                     design.dedup, design.acks_failures, failures.<name>, assumes.<name>,
                                     capability.<name>
-  keel sources check <sources.json> <repository> [--repo <name>=<path>]...
+  keel sources check <sources.json> <repository> [--repo <name>=<path>]... [--json]
                                     Reads each citation of a sketch's sources file at its
                                     revision (git show) and looks for its quote, whitespace
-                                    aside, within its lines. A path is read in <repository> at
-                                    the sources' commit; <name>@<revision>:<path> in the
-                                    repository --repo names. Exit 1 if a citation fails.
+                                    aside, within its lines, then elsewhere in the file. A
+                                    path is read in <repository> at the sources' commit;
+                                    <name>@<revision>:<path> in the repository --repo names.
+                                    --json writes a row per citation, its state found,
+                                    elsewhere, missing or unreadable (not checked). Exit 1
+                                    unless every citation is found in its lines.
   keel predictions freeze <file>
                                     Freezes predictions before a calculation: records the
                                     file's SHA-256 and the time (UTC) in <file>.sha256. A
@@ -1785,10 +1788,11 @@ fn m_values(m: &keel::sketch_presence::Matrix) -> keel::sketch_presence::Values 
 }
 
 fn sources(args: &[String]) -> ExitCode {
-    use keel::sourcing::{Sources, check_citations};
+    use keel::sourcing::{CitationState, ReadFailure, Sources, check_citations, git_show};
+    use std::path::Path;
     let usage = || {
         eprintln!(
-            "usage: keel sources check <sources.json> <repository> [--repo <name>=<path>]...\n\n{USAGE}"
+            "usage: keel sources check <sources.json> <repository> [--repo <name>=<path>]... [--json]\n\n{USAGE}"
         );
         ExitCode::from(1)
     };
@@ -1798,10 +1802,15 @@ fn sources(args: &[String]) -> ExitCode {
         return usage();
     };
     let mut named: Vec<(String, String)> = Vec::new();
+    let mut as_json = false;
     let mut it = args[3..].iter();
     while let Some(a) = it.next() {
-        match (a.as_str(), it.next().and_then(|v| v.split_once('='))) {
-            ("--repo", Some((name, path))) => named.push((name.to_string(), path.to_string())),
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--repo" => match it.next().and_then(|v| v.split_once('=')) {
+                Some((name, path)) => named.push((name.to_string(), path.to_string())),
+                None => return usage(),
+            },
             _ => return usage(),
         }
     }
@@ -1812,43 +1821,44 @@ fn sources(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut read = |name: Option<&str>, rev: &str, path: &str| -> Result<String, String> {
+    let mut read = |name: Option<&str>, rev: &str, path: &str| -> Result<String, ReadFailure> {
         let dir = match name {
             None => repo.as_str(),
             Some(n) => named
                 .iter()
                 .find(|(k, _)| k == n)
                 .map(|(_, p)| p.as_str())
-                .ok_or_else(|| format!("no repository given for {n} (--repo {n}=<path>)"))?,
+                .ok_or(ReadFailure::NoClone)?,
         };
-        let out = std::process::Command::new("git")
-            .args(["-C", dir, "show", &format!("{rev}:{path}")])
-            .output()
-            .map_err(|e| format!("git: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "git show {rev}:{path} in {dir}: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        let text = String::from_utf8_lossy(&out.stdout);
-        Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+        git_show(Path::new(dir), rev, path)
     };
     let rows = check_citations(&s, &mut read);
-    let failed = rows.iter().filter(|r| !r.ok).count();
-    for r in &rows {
-        if r.ok {
-            println!("ok    {}  {}", r.fact, r.citation);
-        } else {
-            println!("FAIL  {}  {}\n      {}", r.fact, r.citation, r.detail);
+    let count = |state: CitationState| rows.iter().filter(|r| r.state == state).count();
+    let found = count(CitationState::Found);
+    if as_json {
+        #[derive(serde::Serialize)]
+        struct Checked<'a> {
+            checks: &'a [keel::sourcing::CitationCheck],
         }
+        let out = Checked { checks: &rows };
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    } else {
+        for r in &rows {
+            if r.ok() {
+                println!("ok    {}  {}", r.fact, r.citation);
+            } else {
+                println!("FAIL  {}  {}\n      {}", r.fact, r.citation, r.detail);
+            }
+        }
+        println!(
+            "\n{} citation(s): {found} found in their lines, {} elsewhere in their file, {} missing, {} not checked.",
+            rows.len(),
+            count(CitationState::Elsewhere),
+            count(CitationState::Missing),
+            count(CitationState::Unreadable),
+        );
     }
-    println!(
-        "\n{} citation(s), {} found in their lines, {failed} not.",
-        rows.len(),
-        rows.len() - failed
-    );
-    if failed == 0 {
+    if found == rows.len() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

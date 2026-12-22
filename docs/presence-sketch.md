@@ -161,9 +161,21 @@ code each kind models, and what supports or contradicts each hypothesis:
 
 A source is a path of the code base, read at `commit`, or `<name>@<revision>:<path>` in
 another repository. `keel sources check <sources.json> <repository> [--repo
-<name>=<path>]...` reads each cited file at its revision (`git show`) and looks for the
-quote, whitespace aside, within the cited lines. It fails on a citation whose quote is
-not there, and says where in the file it is when it moved.
+<name>=<path>]... [--json]` reads each cited file at its revision (`git show`) and looks
+for the quote, whitespace aside, within the cited lines. Each citation is then in one of
+four states:
+
+- `found`: the quote is within the cited lines;
+- `elsewhere`: the file holds the quote, not within the cited lines. The check gives the
+  lines it starts at, three at most;
+- `missing`: the file does not hold the quote;
+- `unreadable`: the citation could not be checked. It names no line or no quote (a
+  document, a person), the sources name no commit, no clone of its repository is given,
+  or the revision or the path is not in the clone. The reason names no directory.
+
+It fails unless every citation is found in its lines. `--json` writes one row per
+citation (`id`, `fact`, `citation`, `state`, `lines`, `detail`): the rows the web
+interface's sources route gives.
 
 - `--sources <file>`: each step of a counterexample cites the code of its kind, and the
   run lists the kinds that no source cites. A kind that only a proposed design takes has

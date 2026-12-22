@@ -1,0 +1,140 @@
+{
+  "checks": [
+    {
+      "id": "assumes.heartbeat_write_before_close/0",
+      "fact": "assumes.heartbeat_write_before_close",
+      "citation": "demo-framework@v2:src/dispatch.ts:11-13",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.cache.expiry/0",
+      "fact": "step.cache.expiry",
+      "citation": "src/registry.ts:24",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.client.close/0",
+      "fact": "step.client.close",
+      "citation": "src/client.ts:13-14",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.client.heartbeat/0",
+      "fact": "step.client.heartbeat",
+      "citation": "src/client.ts:11",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.client.open/0",
+      "fact": "step.client.open",
+      "citation": "src/client.ts:10",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.close.entry/0",
+      "fact": "step.close.entry",
+      "citation": "src/hub.ts:20",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.close.load/0",
+      "fact": "step.close.load",
+      "citation": "src/hub.ts:23-24",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.close.purge/0",
+      "fact": "step.close.purge",
+      "citation": "src/hub.ts:22",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.close.read/0",
+      "fact": "step.close.read",
+      "citation": "src/hub.ts:21",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.close.read/1",
+      "fact": "step.close.read",
+      "citation": "src/registry.ts:21-26",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.close.save/0",
+      "fact": "step.close.save",
+      "citation": "src/hub.ts:25",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.heartbeat.entry/0",
+      "fact": "step.heartbeat.entry",
+      "citation": "src/hub.ts:29",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.open.entry/0",
+      "fact": "step.open.entry",
+      "citation": "src/hub.ts:14",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.open.load/0",
+      "fact": "step.open.load",
+      "citation": "src/hub.ts:15",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.open.save/0",
+      "fact": "step.open.save",
+      "citation": "src/hub.ts:16",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "step.open.save/1",
+      "fact": "step.open.save",
+      "citation": "src/status.ts:13-15",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    },
+    {
+      "id": "contradicted_by.heartbeat_before_close/0",
+      "fact": "contradicted_by.heartbeat_before_close",
+      "citation": "demo-framework@v2:src/dispatch.ts:16-19",
+      "state": "found",
+      "lines": [],
+      "detail": ""
+    }
+  ]
+}

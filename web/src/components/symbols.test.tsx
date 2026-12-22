@@ -32,7 +32,7 @@ describe("the symbols", () => {
     const cites = Object.values(CITATION_SYMBOLS).map((s) => s.char);
     expect(steps).toEqual(["●", "◆", "⚡", "↻", "!"]);
     expect(hyps).toEqual(["+", "−", "±"]);
-    expect(cites).toEqual(["=", "≈", "∅"]);
+    expect(cites).toEqual(["=", "≈", "∅", "◌"]);
     const verdicts: readonly string[] = Object.values(VERDICT_SYMBOLS).map((s) => s.char);
     expect(hyps.filter((c) => verdicts.includes(c))).toEqual([]);
   });
