@@ -12,6 +12,7 @@ public sealed record Inventory(
     IReadOnlyList<string> Entries,
     ReadScope Read,
     IReadOnlyList<Call> Calls,
+    IReadOnlyList<NotFollowed>? NotFollowed,
     IReadOnlyList<NotReached> NotReached)
 {
     private static readonly JsonSerializerOptions Options = new()
@@ -53,6 +54,9 @@ public sealed record Call(
     string Quote,
     bool Loop,
     string? Unresolved);
+
+/// <summary>A method that a call of the flow would run if a class existed for it, and why it is left out.</summary>
+public sealed record NotFollowed(string Member, string Source, int Line, string Why);
 
 /// <summary>A method no entry reaches, and what it calls outside.</summary>
 public sealed record NotReached(string Member, string Source, int Line, IReadOnlyList<string> Callees);

@@ -14,6 +14,7 @@ public sealed class Code
     private readonly Dictionary<string, List<IMethodSymbol>> _overrides = [];
     private readonly Dictionary<string, List<(INamedTypeSymbol As, IMethodSymbol Method)>> _implementations = [];
     private readonly HashSet<string> _assemblies = [];
+    private readonly HashSet<string> _instantiable = [];
 
     public Code(IReadOnlyList<CSharpCompilation> compilations)
     {
@@ -43,6 +44,11 @@ public sealed class Code
                 continue;
             }
 
+            for (var t = type.IsAbstract ? null : type; t is not null; t = t.BaseType)
+            {
+                _instantiable.Add(Key(t));
+            }
+
             foreach (var i in type.AllInterfaces.Where(IsFollowed))
             {
                 foreach (var member in i.GetMembers().OfType<IMethodSymbol>())
@@ -66,6 +72,13 @@ public sealed class Code
         return $"{m.ContainingAssembly?.Name}|{m.GetDocumentationCommentId()}";
     }
 
+    private static string Key(INamedTypeSymbol t) =>
+        $"{t.ContainingAssembly?.Name}|{t.OriginalDefinition.GetDocumentationCommentId()}";
+
+    // An object of this class, or of one that derives from it, must exist for the body to run.
+    private bool MayRun(IMethodSymbol m) =>
+        m.IsStatic || m.ContainingType.TypeKind == TypeKind.Interface || _instantiable.Contains(Key(m.ContainingType));
+
     public SemanticModel Model(SyntaxTree tree) => _owner[tree].GetSemanticModel(tree);
 
     public bool InCode(ISymbol s) => s.ContainingAssembly is { } a && _assemblies.Contains(a.Name);
@@ -87,9 +100,12 @@ public sealed class Code
     /// <summary>
     /// The methods of the code a call may run: the method itself, its overrides when the call
     /// is virtual, every implementation when it goes through an interface. A library's method
-    /// may run the code's too, except those every object has.
+    /// may run the code's too, except those every object has. When the object decides, a body
+    /// that no concrete class of the loaded projects can run is <c>Left</c> out: a class of
+    /// another project may run it.
     /// </summary>
-    public IReadOnlyList<IMethodSymbol> Targets(IMethodSymbol called, bool isVirtual)
+    public (IReadOnlyList<IMethodSymbol> Followed, IReadOnlyList<IMethodSymbol> Left) Targets(
+        IMethodSymbol called, bool isVirtual)
     {
         var key = Key(called);
         var found = new Dictionary<string, IMethodSymbol>();
@@ -120,7 +136,11 @@ public sealed class Code
             }
         }
 
-        return [.. found.Values];
+        // An abstract method has no body to follow or to leave out.
+        var bodies = found.Values.Where(m => !m.IsAbstract).ToList();
+        return isVirtual || called.ContainingType?.TypeKind == TypeKind.Interface
+            ? ([.. bodies.Where(MayRun)], [.. bodies.Where(m => !MayRun(m))])
+            : (bodies, []);
     }
 
     /// <summary>The method as declared: no type arguments, not reduced, with its body.</summary>

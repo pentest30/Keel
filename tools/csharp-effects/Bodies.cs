@@ -27,12 +27,18 @@ public sealed record Site(
     public bool FromLibraryBase { get; init; }
 }
 
-/// <summary>What one body holds: its sites in source order, and what is only counted.</summary>
-public sealed record Body(IReadOnlyList<Site> Sites, int Properties, int Operators);
+/// <summary>
+/// What one body holds: its sites in source order, the methods its calls would run if a class
+/// existed for them, and what is only counted.
+/// </summary>
+public sealed record Body(IReadOnlyList<Site> Sites, IReadOnlyList<IMethodSymbol> Left, int Properties, int Operators);
 
 /// <summary>Reads method bodies through the compiler's operations, implicit calls included.</summary>
 public sealed class Bodies(Code code)
 {
+    /// <summary>Why a body is not followed.</summary>
+    public const string NoClass = "abstract, and no concrete class of the loaded projects derives from it";
+
     private readonly Dictionary<string, Body> _read = [];
 
     public Body Of(IMethodSymbol method)
@@ -138,6 +144,7 @@ public sealed class Bodies(Code code)
 
         return new Body(
             [.. reader.Sites.OrderBy(s => s.Tree.FilePath.Replace('\\', '/'), StringComparer.Ordinal).ThenBy(s => s.At)],
+            reader.Left,
             reader.Properties,
             reader.Operators);
     }
@@ -147,6 +154,8 @@ public sealed class Bodies(Code code)
         private SyntaxNode _root = null!;
 
         public List<Site> Sites { get; } = [];
+
+        public List<IMethodSymbol> Left { get; } = [];
 
         public int Properties { get; private set; }
 
@@ -243,10 +252,16 @@ public sealed class Bodies(Code code)
                 Outside(method, syntax, null);
             }
 
-            var targets = code.Targets(method, isVirtual).Where(t => !t.IsAbstract).ToList();
+            var (targets, left) = code.Targets(method, isVirtual);
+            Left.AddRange(left);
             if (targets.Count == 0 && !library)
             {
-                if (!method.IsImplicitlyDeclared)
+                if (left.Count > 0)
+                {
+                    var types = left.Select(m => Names.Type(m.ContainingType));
+                    Outside(method, syntax, $"its body is in {string.Join(", ", types)}: {NoClass}");
+                }
+                else if (!method.IsImplicitlyDeclared)
                 {
                     Outside(method, syntax, "no implementation in the loaded projects");
                 }

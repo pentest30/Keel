@@ -46,7 +46,24 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
             bodies.Sum(b => b.Operators),
             errors,
             missing.Count > 0 ? [.. missing.Distinct().Order(StringComparer.Ordinal)] : null);
-        return new Inventory(1, program, repository.Commit, entries, scope, _calls, NotReached());
+        return new Inventory(1, program, repository.Commit, entries, scope, _calls, NotFollowed(bodies), NotReached());
+    }
+
+    private List<NotFollowed>? NotFollowed(IEnumerable<Body> bodies)
+    {
+        var left = bodies.SelectMany(b => b.Left).DistinctBy(Code.Key).Select(m =>
+        {
+            var node = m.DeclaringSyntaxReferences[0].GetSyntax();
+            var at = (node as MethodDeclarationSyntax)?.Identifier.SpanStart ?? node.SpanStart;
+            return new NotFollowed(
+                Names.Short(m),
+                repository.Relative(node.SyntaxTree.FilePath),
+                node.SyntaxTree.GetText().Lines.GetLineFromPosition(at).LineNumber + 1,
+                Bodies.NoClass);
+        });
+        List<NotFollowed> all =
+            [.. left.OrderBy(n => n.Source, StringComparer.Ordinal).ThenBy(n => n.Line).ThenBy(n => n.Member, StringComparer.Ordinal)];
+        return all.Count > 0 ? all : null;
     }
 
     private IMethodSymbol Find(string entry)
