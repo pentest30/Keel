@@ -46,7 +46,7 @@ public sealed record Site(
     public string? Request { get; init; }
 
     /// <summary>What a mediator is given to send.</summary>
-    public Event? Event { get; init; }
+    public Message? Message { get; init; }
 
     /// <summary>Why the path that goes through here may be wrong.</summary>
     public string? Approximate { get; init; }
@@ -62,8 +62,8 @@ public sealed record Site(
 /// parameter of a method of the code.</summary>
 public sealed record Use(SyntaxNode Call, string? Method, int Parameter);
 
-/// <summary>An event as the code that sends it knows it.</summary>
-public sealed record Event(ITypeSymbol Type, bool ByReflection);
+/// <summary>An event or a request, as the code that gives it to a mediator knows it.</summary>
+public sealed record Message(ITypeSymbol Type, bool ByReflection, Channel Channel);
 
 /// <summary>
 /// What one body holds: its sites in source order, the methods its calls would run if a class
@@ -74,8 +74,8 @@ public sealed record Body(IReadOnlyList<Site> Sites, IReadOnlyList<IMethodSymbol
     /// <summary>Where the function that a parameter receives is run or handed on.</summary>
     public required ILookup<int, Use> Parameters { get; init; }
 
-    /// <summary>The events for a mediator that the body creates.</summary>
-    public required IReadOnlyList<INamedTypeSymbol> Events { get; init; }
+    /// <summary>The events and the requests for a mediator that the body creates.</summary>
+    public required IReadOnlyList<INamedTypeSymbol> Messages { get; init; }
 }
 
 /// <summary>Reads method bodies through the compiler's operations, implicit calls included.</summary>
@@ -199,7 +199,7 @@ public sealed class Bodies(Code code)
             reader.Operators)
         {
             Parameters = reader.Parameters.ToLookup(p => p.Parameter, p => p.Use),
-            Events = reader.Events,
+            Messages = reader.Messages,
         };
     }
 
@@ -216,7 +216,7 @@ public sealed class Bodies(Code code)
 
         public List<(int Parameter, Use Use)> Parameters { get; } = [];
 
-        public List<INamedTypeSymbol> Events { get; } = [];
+        public List<INamedTypeSymbol> Messages { get; } = [];
 
         public int Properties { get; private set; }
 
@@ -243,9 +243,10 @@ public sealed class Bodies(Code code)
                     case IInvocationOperation i:
                         var first = Sites.Count;
                         Called(i.TargetMethod, i.IsVirtual, i.Syntax);
-                        if (Mediator.Sends(i.TargetMethod) && !code.InCode(i.TargetMethod))
+                        if (Mediator.Sends(i.TargetMethod) is { } channel && !code.InCode(i.TargetMethod))
                         {
-                            Sites[first] = Sites[first] with { Event = _functions.Sent(i.Arguments.First(a => a.Parameter?.Ordinal == 0).Value) };
+                            var sent = i.Arguments.First(a => a.Parameter?.Ordinal == 0).Value;
+                            Sites[first] = Sites[first] with { Message = _functions.Sent(sent, channel) };
                         }
 
                         break;
@@ -253,9 +254,9 @@ public sealed class Bodies(Code code)
                         Called(r.Method, r.IsVirtual, r.Syntax);
                         break;
                     case IObjectCreationOperation { Constructor: { } constructor } c:
-                        if (constructor.ContainingType is var made && Mediator.IsEvent(made))
+                        if (constructor.ContainingType is var made && Mediator.IsMessage(made))
                         {
-                            Events.Add(made);
+                            Messages.Add(made);
                         }
 
                         Called(constructor, isVirtual: false, c.Syntax);

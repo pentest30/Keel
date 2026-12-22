@@ -204,6 +204,20 @@ fn the_reader_and_the_report_follow_a_layered_program() {
     assert_eq!(r.to_decide.len(), at.len());
 }
 
+/// Requests, streams and events that a mediator takes to the classes that handle them, with what
+/// makes a path doubtful.
+#[test]
+fn the_reader_takes_a_request_to_its_handler() {
+    let v = parsed(&format!("{DIR}/books.effects.json"));
+    let mut got = listed(&v, &[]);
+    for (line, c) in got.iter_mut().zip(v["calls"].as_array().unwrap()) {
+        if let Some(why) = c.get("approximate") {
+            *line = format!("{line} {}", why.as_str().unwrap());
+        }
+    }
+    assert_eq!(got, expected_list("books"));
+}
+
 /// The texts of a list in an inventory, joined; empty when it is absent.
 fn joined(v: &Value) -> String {
     let texts = v.as_array().into_iter().flatten().filter_map(Value::as_str);

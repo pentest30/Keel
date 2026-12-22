@@ -163,7 +163,7 @@ public sealed class Declared
                 Unresolved = null,
                 Request = null,
                 Runs = null,
-                Event = null,
+                Message = null,
                 Approximate = null,
                 DeclaredAt = place,
             };
