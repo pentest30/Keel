@@ -235,6 +235,17 @@ fn each_bad_file_is_rejected_with_its_path() {
         ),
         ("action-no-key", "actions[0]", "an action with no key"),
         ("run-no-steady", "runs[0]", "missing field 'steady'"),
+        ("no-max-states", "", "missing field 'max_states'"),
+        (
+            "zero-max-states",
+            "max_states",
+            "expected a positive number",
+        ),
+        (
+            "scenario-needs-actor",
+            "scenarios[0].actors",
+            "the property 'on' needs the actor 'user'",
+        ),
         ("spawn-no-guard", "actions[1]", "missing field 'guard'"),
         (
             "fault-spawn",

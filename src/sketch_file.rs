@@ -445,10 +445,10 @@ impl Ctx {
         }
         let name = self.string(m, "", "sketch", true).unwrap_or_default();
         let params = self.params(m);
-        let max_states = match m.get("max_states") {
-            None => 0,
-            Some(_) => self.number(m, "", "max_states").unwrap_or(0),
-        };
+        let max_states = self.number(m, "", "max_states").unwrap_or(1);
+        if max_states == 0 {
+            self.error("max_states", "expected a positive number");
+        }
         let indexes = self.indexes(m, &params);
         let enums = self.enums(m);
         let mut types: Vec<&str> = indexes.iter().map(|i| i.name.as_str()).collect();

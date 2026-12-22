@@ -4,7 +4,8 @@
 use keel::explore::{System, explore_system};
 use keel::sketch_file::{Design, Sketch, compile, load};
 use keel::sketch_interp::{
-    Instance, RunConfig, Succ, check, config, describe, instance, render_check,
+    FileMatrix, Instance, RunConfig, Succ, check, config, describe, instance, matrix, render_check,
+    render_matrix,
 };
 use keel::sketch_presence as native;
 use serde_json::{Value, json};
@@ -758,4 +759,131 @@ fn budget_cut_is_inconclusive() {
     assert!(ok, "{out}");
     assert!(out.contains("inconclusive"), "{out}");
     assert!(!out.contains("holds"), "{out}");
+}
+
+// ---------------------------------------------------------------- the matrix
+
+/// The presence matrix of the file and the native one, for the same hypothesis values.
+fn matrices(
+    sk: &Sketch,
+    (before, write): (bool, bool),
+    max: usize,
+) -> (FileMatrix, native::Matrix) {
+    let base = RunConfig {
+        max_states: max,
+        ..presence_cfg(sk, &[], (before, write))
+    };
+    let values = native::Values {
+        heartbeat_write_before_close: write,
+        heartbeat_before_close: before,
+    };
+    (matrix(sk, &base).unwrap(), native::matrix(1, values, max))
+}
+
+#[test]
+fn matrix_is_native_at_one_connection() {
+    let sk = presence();
+    for (hname, before, write) in HYPS {
+        let (f, n) = matrices(&sk, (before, write), 4_000_000);
+        assert_eq!(f.checks.len(), 240, "{hname}");
+        assert_eq!(render_matrix(&sk, &f), native::render_matrix(&n), "{hname}");
+        let (f, n) = (serde_json::to_value(&f), serde_json::to_value(&n));
+        assert!(f.unwrap() == n.unwrap(), "{hname}: the JSON differs");
+    }
+}
+
+#[test]
+fn matrix_cut_by_the_budget_counts_no_inconclusive_cell() {
+    let sk = presence();
+    let (f, n) = matrices(&sk, (false, false), 300);
+    let text = render_matrix(&sk, &f);
+    assert_eq!(text, native::render_matrix(&n));
+    assert!(text.contains("inconclusive"), "{text}");
+    for (faults, codes) in &f.minimal {
+        for code in codes {
+            let c = f
+                .checks
+                .iter()
+                .find(|c| c.design == *code && c.faults == *faults && c.prop == "converge");
+            assert_eq!(format!("{:?}", c.unwrap().verdict), "Holds", "{code}");
+        }
+    }
+}
+
+/// With equal verdicts, this makes the minimal designs equal at any size.
+#[test]
+fn designs_are_within_as_native() {
+    let sk = presence();
+    let nd = |d: &Design| native::Design::parse(&sk.code(d)).unwrap();
+    for a in sk.designs() {
+        for b in sk.designs() {
+            let (x, y) = (sk.code(&a), sk.code(&b));
+            assert_eq!(sk.within(&a, &b), nd(&a).within(&nd(&b)), "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn matrix_without_scenarios_is_an_error() {
+    let sk = tiny(|v| v["scenarios"] = json!([]));
+    let e = matrix(&sk, &tiny_cfg(&sk, 1)).unwrap_err();
+    assert!(e.contains("no scenario"), "{e}");
+}
+
+/// The output from the matrix's title on, without the hypotheses above it.
+fn from_title(out: &str) -> &str {
+    &out[out
+        .find("Presence sketch,")
+        .unwrap_or_else(|| panic!("{out}"))..]
+}
+
+#[test]
+fn cli_runs_the_matrix() {
+    let (ok, f) = keel(&["sketch", PRESENCE, "--connections", "1"]);
+    assert!(ok, "{f}");
+    assert!(
+        f.starts_with("Hypotheses:\n  heartbeat_write_before_close withdrawn\n"),
+        "{f}"
+    );
+    let (ok, n) = keel(&[
+        "sketch",
+        "--presence",
+        "--connections",
+        "1",
+        "--withdraw",
+        "heartbeat_write_before_close",
+        "--withdraw",
+        "heartbeat_before_close",
+    ]);
+    assert!(ok, "{n}");
+    assert_eq!(from_title(&f), from_title(&n));
+}
+
+#[test]
+fn cli_matrix_json() {
+    let (ok, out) = keel(&["sketch", PRESENCE, "--connections", "1", "--json"]);
+    assert!(ok, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    assert_eq!(v[0]["checks"].as_array().unwrap().len(), 240);
+    assert_eq!(v[0]["minimal"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn cli_matrix_refuses_the_options_of_one_design() {
+    for (extra, want) in [
+        (
+            &["--faults", "lapse"][..],
+            "--faults runs one design: the matrix takes its faults from the file's scenarios",
+        ),
+        (
+            &["--manual"][..],
+            "--manual runs one design: the matrix takes its actors from the file's scenarios",
+        ),
+    ] {
+        let args: Vec<&str> = ["sketch", PRESENCE].iter().chain(extra).copied().collect();
+        let (ok, out) = keel(&args);
+        assert!(!ok, "{extra:?}: {out}");
+        assert!(out.contains(want), "{extra:?}: {out}");
+    }
 }

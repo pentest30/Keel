@@ -74,6 +74,11 @@ USAGE:
                                     the file's order. A hypothesis not assumed is withdrawn.
                                     --json: the checks as JSON, with the keys of the native
                                     sketch's checks.
+  keel sketch <file> [--<param> <n>]... [--assume <h>]... [--withdraw <h>]...
+                     [--max-states <n>] [--json]
+                                    Every design of a sketch file against every scenario it
+                                    declares, then the minimal designs per fault set and a
+                                    counterexample per failing design and property.
   keel sketch check <file>          Reads a sketch file (docs/sketch-format.md) and lists
                                     every error with the path of its field, or says how many
                                     designs, kinds of step and hypotheses it has.
@@ -1121,7 +1126,7 @@ fn sketch_check(args: &[String]) -> ExitCode {
 
 /// `keel sketch <file> --design <code> ...`: checks one design of a sketch file.
 fn sketch_file_run(args: &[String]) -> ExitCode {
-    use keel::sketch_interp::{check, config, properties_for, render_check};
+    use keel::sketch_interp::{check, config, matrix, properties_for, render_check, render_matrix};
     let fail = |msg: String| {
         eprintln!("{msg}\n\n{USAGE}");
         ExitCode::from(1)
@@ -1171,8 +1176,47 @@ fn sketch_file_run(args: &[String]) -> ExitCode {
             _ => return fail(format!("unknown option '{a}' for keel sketch {file}")),
         }
     }
+    if design.is_none() {
+        let only_one = |option: &str, what: &str| {
+            format!(
+                "{option} runs one design: the matrix takes its {what} from the file's scenarios"
+            )
+        };
+        if !faults.is_empty() {
+            return fail(only_one("--faults", "faults"));
+        }
+        if let Some(f) = flags.first() {
+            return fail(only_one(&format!("--{f}"), "actors"));
+        }
+    }
+    let cfg = match config(
+        &sk, &params, &faults, &flags, &assume, &withdraw, max_states,
+    ) {
+        Ok(c) => c,
+        Err(e) => return fail(e),
+    };
+    let print_hypotheses = || {
+        println!("Hypotheses:");
+        for (key, on) in sk.hypotheses().iter().zip(&cfg.hypotheses) {
+            println!("  {key} {}", if *on { "assumed" } else { "withdrawn" });
+        }
+    };
     let Some(code) = design else {
-        return fail(format!("keel sketch {file} needs --design <code>"));
+        let m = match matrix(&sk, &cfg) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("{file}: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if json {
+            println!("{}", serde_json::to_string_pretty(&[m]).unwrap());
+        } else {
+            print_hypotheses();
+            println!();
+            print!("{}", render_matrix(&sk, &m));
+        }
+        return ExitCode::SUCCESS;
     };
     let Some(d) = sk.parse_code(&code) else {
         let codes: Vec<String> = sk.designs().iter().map(|d| sk.code(d)).collect();
@@ -1185,12 +1229,6 @@ fn sketch_file_run(args: &[String]) -> ExitCode {
             "unknown design '{code}': {} designs, such as {shown}",
             codes.len()
         ));
-    };
-    let cfg = match config(
-        &sk, &params, &faults, &flags, &assume, &withdraw, max_states,
-    ) {
-        Ok(c) => c,
-        Err(e) => return fail(e),
     };
     let mut checks = Vec::new();
     for prop in properties_for(&sk, &cfg) {
@@ -1205,10 +1243,7 @@ fn sketch_file_run(args: &[String]) -> ExitCode {
     if json {
         println!("{}", serde_json::to_string_pretty(&checks).unwrap());
     } else {
-        println!("Hypotheses:");
-        for (key, on) in sk.hypotheses().iter().zip(&cfg.hypotheses) {
-            println!("  {key} {}", if *on { "assumed" } else { "withdrawn" });
-        }
+        print_hypotheses();
         for c in &checks {
             println!("{}", render_check(&sk, c));
         }

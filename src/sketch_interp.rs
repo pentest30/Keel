@@ -1378,6 +1378,35 @@ pub fn properties_for(sk: &Sketch, cfg: &RunConfig) -> Vec<String> {
         .collect()
 }
 
+/// The size of a run, from the report's `size`.
+fn size_text(sk: &Sketch, params: &BTreeMap<String, usize>) -> String {
+    let mut size = String::new();
+    for piece in &sk.program.report_size.0 {
+        match piece {
+            CPiece::Text(x) => size.push_str(x),
+            CPiece::Param(k) => {
+                let v = params.get(&sk.params[*k].name).copied();
+                size.push_str(&v.unwrap_or_default().to_string());
+            }
+            _ => {}
+        }
+    }
+    size
+}
+
+fn verdict_name(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Holds => "holds",
+        Verdict::Fails => "FAILS",
+        Verdict::Inconclusive => "inconclusive",
+    }
+}
+
+fn converges(sk: &Sketch, prop: &str) -> bool {
+    let mut properties = sk.program.properties.iter();
+    properties.any(|x| x.name == prop && matches!(x.kind, PropKind::Converge { .. }))
+}
+
 /// A check as text: the native `render_check`, with the case's words from `report` and
 /// the optional actors' `phrase`.
 pub fn render_check(sk: &Sketch, c: &FileCheck) -> String {
@@ -1419,34 +1448,13 @@ pub fn render_check(sk: &Sketch, c: &FileCheck) -> String {
         .filter(|&k| on(k) && !(0..p.hypotheses.len()).any(|b| b != k && on(b) && implied_by(k, b)))
         .map(|k| format!(", {}", p.hypotheses[k].key))
         .collect();
-    let mut size = String::new();
-    for piece in &p.report_size.0 {
-        match piece {
-            CPiece::Text(x) => size.push_str(x),
-            CPiece::Param(k) => {
-                let v = c
-                    .params
-                    .get(&sk.params[*k].name)
-                    .copied()
-                    .unwrap_or_default();
-                size.push_str(&v.to_string());
-            }
-            _ => {}
-        }
-    }
-    let verdict = match c.verdict {
-        Verdict::Holds => "holds",
-        Verdict::Fails => "FAILS",
-        Verdict::Inconclusive => "inconclusive",
-    };
+    let size = size_text(sk, &c.params);
+    let verdict = verdict_name(c.verdict);
     let mut out = format!(
         "{} {} with faults {faults}{phrases}{hyps} ({size}, {} states): {verdict}\n",
         c.design, c.prop, c.states
     );
-    let converge = p
-        .properties
-        .iter()
-        .any(|x| x.name == c.prop && matches!(x.kind, PropKind::Converge { .. }));
+    let converge = converges(sk, &c.prop);
     let stays = &sk.report.stays_wrong;
     if let Some(cx) = &c.counterexample {
         for s in &cx.prefix {
@@ -1472,4 +1480,137 @@ fn cited(out: &mut String, s: &Step) {
     if !s.sources.is_empty() {
         let _ = writeln!(out, "        source: {}", s.sources.join(", "));
     }
+}
+
+// ---------------------------------------------------------------- the matrix
+
+/// Every design against every scenario of the file. Its JSON has the keys of the native
+/// `Matrix` for presence.
+#[derive(Clone, Debug, Serialize)]
+pub struct FileMatrix {
+    #[serde(flatten)]
+    pub params: BTreeMap<String, usize>,
+    #[serde(flatten)]
+    pub hypotheses: BTreeMap<String, bool>,
+    /// For each scenario in file order, each design in order.
+    pub checks: Vec<FileCheck>,
+    /// Per `converge` scenario, its faults and the designs that hold with no smaller
+    /// design holding.
+    pub minimal: Vec<(Vec<String>, Vec<String>)>,
+}
+
+/// Runs the matrix with the parameters, hypotheses and budget of `base`; each scenario
+/// gives its faults and its optional actors.
+pub fn matrix(sk: &Sketch, base: &RunConfig) -> R<FileMatrix> {
+    if sk.scenarios.is_empty() {
+        return Err("the file has no scenario to run".into());
+    }
+    let designs = sk.designs();
+    let mut checks: Vec<FileCheck> = Vec::new();
+    let mut minimal = Vec::new();
+    for sc in &sk.scenarios {
+        let cfg = RunConfig {
+            faults: (0..sk.faults.len())
+                .filter(|&k| sc.faults.contains(&sk.faults[k].name))
+                .collect(),
+            actors: (0..sk.actors.len())
+                .filter(|&k| sc.actors.contains(&sk.actors[k].name))
+                .collect(),
+            ..base.clone()
+        };
+        let first = checks.len();
+        for d in &designs {
+            let c = check(sk, d, &cfg, &sc.property);
+            checks.push(c.map_err(|e| format!("{} {}: {e}", sk.code(d), sc.name))?);
+        }
+        if converges(sk, &sc.property) {
+            let holding: Vec<&Design> = designs
+                .iter()
+                .zip(&checks[first..])
+                .filter(|(_, c)| c.verdict == Verdict::Holds)
+                .map(|(d, _)| d)
+                .collect();
+            let least = holding
+                .iter()
+                .filter(|d| !holding.iter().any(|e| e != *d && sk.within(e, d)))
+                .map(|d| sk.code(d))
+                .collect();
+            minimal.push((checks[first].faults.clone(), least));
+        }
+    }
+    Ok(FileMatrix {
+        params: checks[0].params.clone(),
+        hypotheses: checks[0].hypotheses.clone(),
+        checks,
+        minimal,
+    })
+}
+
+/// The matrix as text: the native `render_matrix`, with the case's words from `report`.
+pub fn render_matrix(sk: &Sketch, m: &FileMatrix) -> String {
+    let hyps = |on: bool, word: &str| -> Vec<String> {
+        sk.hypotheses()
+            .into_iter()
+            .filter(|k| m.hypotheses.get(*k) == Some(&on))
+            .map(|k| format!("{k} {word}"))
+            .collect()
+    };
+    let hyps = [hyps(true, "assumed"), hyps(false, "withdrawn")].concat();
+    let mut head = vec![sk.report.title.clone(), size_text(sk, &m.params)];
+    if !hyps.is_empty() {
+        head.push(hyps.join(", "));
+    }
+    let mut out = format!("{}. {}\n\n", head.join(", "), sk.report.columns);
+
+    // The native widths, wider when a name does not fit.
+    let codes: Vec<String> = sk.designs().iter().map(|d| sk.code(d)).collect();
+    let width = |least: usize, names: &mut dyn Iterator<Item = &String>| {
+        names.map(|n| n.chars().count() + 2).fold(least, usize::max)
+    };
+    let left = width(30, &mut codes.iter());
+    let cell = width(18, &mut sk.scenarios.iter().map(|s| &s.name));
+    let mut row = |first: &str, cells: Vec<&str>| {
+        let _ = write!(out, "{first:<left$}");
+        for (k, c) in cells.iter().enumerate() {
+            if k + 1 < cells.len() {
+                let _ = write!(out, "{c:<cell$}");
+            } else {
+                let _ = writeln!(out, "{c}");
+            }
+        }
+    };
+    row(
+        "design",
+        sk.scenarios.iter().map(|s| s.name.as_str()).collect(),
+    );
+    for (k, code) in codes.iter().enumerate() {
+        let of_design = m.checks.iter().skip(k).step_by(codes.len());
+        row(code, of_design.map(|c| verdict_name(c.verdict)).collect());
+    }
+
+    out.push_str("\nMinimal designs that converge, per fault set:\n");
+    let or_none = |names: &[String], sep: &str| {
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(sep)
+        }
+    };
+    for (faults, least) in &m.minimal {
+        let _ = writeln!(out, "  {}: {}", or_none(faults, "+"), or_none(least, ", "));
+    }
+
+    out.push_str(
+        "\nCounterexamples (each failing design and property, at its first fault set):\n\n",
+    );
+    let mut shown: Vec<(&str, &str)> = Vec::new();
+    for c in &m.checks {
+        let what = (c.design.as_str(), c.prop.as_str());
+        if c.verdict == Verdict::Fails && !shown.contains(&what) {
+            shown.push(what);
+            out.push_str(&render_check(sk, c));
+            out.push('\n');
+        }
+    }
+    out
 }

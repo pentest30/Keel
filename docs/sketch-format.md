@@ -37,7 +37,7 @@ comments.
 | `format` | `1` |
 | `sketch` | the sketch's name. It is the `sketch` field of the export, and the name predictions refer to |
 | `params` | `{name, min, max, default}`. A size given on the command line must fall between `min` and `max` |
-| `max_states` | the default state budget. The command line can override it |
+| `max_states` | the default state budget, required. The command line can override it |
 | `index` | the sets of indices: `{name, size, symmetric, show}`. `size` names a parameter. `show` is the display name, with `{n}` counting from 1 (`c{n}` gives `c1`, `c2`) |
 | `enums` | `{name, values, show?}`. The first value is the initial one. `show` maps a value to another display text (`absent` → `-`) |
 | `phases` | per-index life cycles: `{name, over, values}`. This declares a variable `name: over -> phase`, whose initial value is the first value. A run can be bound to a phase (section 4) |
@@ -315,6 +315,9 @@ For presence, this order gives the order of `successors`:
   - For presence, these are `row` and `expected`: the same JSON keys as `WrongEnd`.
 - **A scenario** is a column of the matrix. It names the faults allowed, the optional actors
   present, and the property checked.
+- **A command without `--design`** runs the matrix: every design against every scenario,
+  with the parameters, hypotheses and budget of the command line. `--faults` and the optional
+  actors' flags are refused, since the scenarios give them.
 - **The minimal designs** are computed for each `converge` scenario, as `matrix` does for
   each fault set.
 - **A command with `--design`** builds its own scenario: the faults of `--faults`, the
@@ -371,6 +374,12 @@ Added by the interpreter (M1):
 - an action with no `key` (a fault's actions take the fault's key), a run with no `steady`,
   a `spawn` with no `guard`;
 - a `spawn` among a fault's actions: a fault's action takes one step, counted in its budget.
+
+Added with the matrix (M2):
+
+- a file without `max_states`, or with 0;
+- a scenario whose property `needs` an optional actor the scenario does not list: the
+  property could hold for want of anything to check.
 
 At run time, the interpreter also stops with an error when two steps whose labels render
 the same text have different `steady` values, and when a `none` is read where a value is
