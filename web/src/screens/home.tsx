@@ -1,10 +1,16 @@
-// The list of dossiers: the first screen, and the way to choose one.
+// The first screen: the dossiers and the runs. Without dossiers, the runs come first, and a
+// line says how to serve some.
 import { Folder } from "lucide-react";
 import type { ReactElement } from "react";
 import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type DossierItem, useDossiers } from "@/lib/api";
 import { en } from "@/messages/en";
+import { runsText } from "@/messages/runs";
+import { useRuns } from "@/runs/api";
+import { CLASSIC_NEW } from "@/runs/paths";
+import { RunTable } from "./run-table";
 import { Failed, Loading } from "./status";
 
 function DossierCard({ d }: { readonly d: DossierItem }): ReactElement {
@@ -47,26 +53,92 @@ function DossierCard({ d }: { readonly d: DossierItem }): ReactElement {
   );
 }
 
-export function HomeScreen(): ReactElement {
+function DossiersContent(): ReactElement {
   const q = useDossiers();
   if (q.isPending) return <Loading />;
-  if (q.error)
-    return <Failed what={en.dossiers.title} error={q.error} retry={() => void q.refetch()} />;
+  if (q.error) {
+    return (
+      <Failed
+        what={en.dossiers.title}
+        error={q.error}
+        retry={() => void q.refetch()}
+        heading="h3"
+      />
+    );
+  }
   const { configured, dossiers } = q.data;
+  if (!configured) return <p className="text-muted-foreground">{en.dossiers.notConfigured}</p>;
+  if (!dossiers.length) return <p className="text-muted-foreground">{en.dossiers.empty}</p>;
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      <h1 className="text-2xl font-semibold tracking-tight">{en.dossiers.title}</h1>
-      {!configured ? <p className="text-muted-foreground">{en.dossiers.notConfigured}</p> : null}
-      {configured && !dossiers.length ? (
-        <p className="text-muted-foreground">{en.dossiers.empty}</p>
-      ) : null}
-      <ul className="grid gap-4 sm:grid-cols-2">
-        {dossiers.map((d) => (
-          <li key={d.id} className="relative">
-            <DossierCard d={d} />
-          </li>
-        ))}
-      </ul>
+    <ul className="grid gap-4 sm:grid-cols-2">
+      {dossiers.map((d) => (
+        <li key={d.id} className="relative">
+          <DossierCard d={d} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RunsContent(): ReactElement {
+  const q = useRuns();
+  if (q.isPending) return <Loading />;
+  if (q.error) {
+    return (
+      <Failed what={runsText.title} error={q.error} retry={() => void q.refetch()} heading="h3" />
+    );
+  }
+  if (!q.data.length) return <p className="text-muted-foreground">{runsText.none}</p>;
+  return <RunTable runs={q.data} />;
+}
+
+function Dossiers(): ReactElement {
+  return (
+    <section aria-labelledby="dossiers-title" className="space-y-4">
+      <h2 id="dossiers-title" className="text-xl font-semibold tracking-tight">
+        {en.dossiers.title}
+      </h2>
+      <DossiersContent />
+    </section>
+  );
+}
+
+function Runs(): ReactElement {
+  return (
+    <section aria-labelledby="runs-title" className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 id="runs-title" className="text-xl font-semibold tracking-tight">
+            {runsText.title}
+          </h2>
+          <p className="text-sm text-muted-foreground">{runsText.intro}</p>
+        </div>
+        <Button asChild variant="outline" size="sm">
+          <a href={CLASSIC_NEW}>{runsText.new}</a>
+        </Button>
+      </div>
+      <RunsContent />
+    </section>
+  );
+}
+
+export function HomeScreen(): ReactElement {
+  const dossiers = useDossiers();
+  const runsFirst = dossiers.data?.configured === false;
+  return (
+    <div className="mx-auto max-w-6xl space-y-8">
+      <h1 className="text-2xl font-semibold tracking-tight">{en.app.name}</h1>
+      {runsFirst ? (
+        <>
+          <Runs />
+          <Dossiers />
+        </>
+      ) : (
+        <>
+          <Dossiers />
+          <Runs />
+        </>
+      )}
     </div>
   );
 }

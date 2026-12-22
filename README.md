@@ -39,9 +39,11 @@ cargo run --release -- serve            # http://127.0.0.1:8080, runs stored in 
 Options: `--addr host:port`, `--data <dir>`, and `--jobs <n>` for concurrent runs (each
 run already uses every core while verifying).
 
-Open `/classic/` at that URL: the decision workflow's interface. (`/` is the web interface of
-the dossiers, which reads the run reports of the sketches: see
-[docs/web-interface.md](docs/web-interface.md).) The four views follow FR-08:
+Open that URL: the first screen lists the runs, and the dossiers when Keel serves some (the run
+reports of the sketches: see [docs/web-interface.md](docs/web-interface.md)). A run opens on its
+candidates. Its other views, a new run and the import of a bundle are still in the previous
+interface, under `/classic/`, which the first screen and the sidebar link to. The four views
+follow FR-08:
 
 1. **Problem.** A structured form covers authorities, requirements, capabilities
    (yes/no/unknown), the finite domain, the failure model and search limits. Below it
@@ -67,8 +69,8 @@ the dossiers, which reads the run reports of the sketches: see
 
 A bar on every view shows the run id, status and progress, a *Cancel* button, the input
 hash (FNV-1a of the canonical request and the engine version), the engine version and
-whether the run reproduces an imported bundle. *Import bundle* in the sidebar re-runs a
-bundle and reports `identical` or `differs`.
+whether the run reproduces an imported bundle. *Import bundle*, in the previous interface's
+sidebar, re-runs a bundle and reports `identical` or `differs`.
 
 ### HTTP API (spec §6)
 
@@ -1248,8 +1250,9 @@ src/bundle.rs          Run request and input hash, execution, decisions, bundle,
 src/server.rs          HTTP API, job executor, file persistence (tiny_http)
 ui/                    index.html, app.js, style.css (embedded, served under /classic/; no build step)
 tests/server.rs        M5: API workflow, persistence, cancellation, decisions, exports, re-import
+tests/run_fixtures.rs  The API's answers for nine runs, recorded for the web interface's tests
 src/dossier.rs         Dossiers of `keel serve --dossiers`: reports, and code excerpts by citation id
-web/                   The web interface: matrix, counterexamples, hypotheses (docs/web-interface.md)
+web/                   The web interface: dossiers and runs (docs/web-interface.md)
 build.rs               Embeds web/dist (npm run build) in the binary; without it, a page says how to build it
 src/web.rs             The embedded interface's files, the classic one's, and each page's CSP nonce
 web/e2e/               Playwright against the real binary: keyboard journey, axe-core, CSP, network

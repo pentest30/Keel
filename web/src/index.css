@@ -49,6 +49,10 @@
   --v-inc-bg: #e5e7eb;
   --v-inc-fg: #374151;
   --v-inc-border: #9ca3af;
+  /* UNKNOWN: holds in a model that leaves traces out. */
+  --v-unk-bg: #ccfbf1;
+  --v-unk-fg: #115e59;
+  --v-unk-border: #14b8a6;
   --v-none-bg: #f3f4f6;
   --v-none-fg: #4b5563;
   --v-none-border: #d1d5db;
@@ -107,6 +111,9 @@
   --v-inc-bg: #374151;
   --v-inc-fg: #e5e7eb;
   --v-inc-border: #6b7280;
+  --v-unk-bg: #042f2e;
+  --v-unk-fg: #99f6e4;
+  --v-unk-border: #14b8a6;
   --v-none-bg: #1f2937;
   --v-none-fg: #9ca3af;
   --v-none-border: #4b5563;
@@ -195,6 +202,11 @@
     background-color: var(--v-inc-bg);
     color: var(--v-inc-fg);
     border-color: var(--v-inc-border);
+  }
+  .verdict-unknown {
+    background-color: var(--v-unk-bg);
+    color: var(--v-unk-fg);
+    border-color: var(--v-unk-border);
   }
   .verdict-none {
     background-color: var(--v-none-bg);
