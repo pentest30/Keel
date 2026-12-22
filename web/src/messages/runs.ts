@@ -88,7 +88,6 @@ export const runsText = {
     candidates: "Candidates",
     simulation: "Simulation",
     decision: "Decision",
-    previous: "previous interface",
   },
   candidates: {
     title: "Candidates",

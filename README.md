@@ -42,8 +42,7 @@ run already uses every core while verifying).
 Open that URL: the first screen lists the runs, and the dossiers when Keel serves some (the run
 reports of the sketches: see [docs/web-interface.md](docs/web-interface.md)). A run opens on its
 candidates. *New run* and *Import bundle* are on the first screen and in the sidebar's switcher.
-The simulation and the decision are still in the previous interface, under `/classic/`, which
-the sidebar links to. The four views follow FR-08:
+The previous interface stays under `/classic/` for now. The four views follow FR-08:
 
 1. **Problem.** A structured form covers authorities, requirements, capabilities
    (yes/no/unknown), the finite domain, the failure model and search limits. Below it
@@ -61,7 +60,8 @@ the sidebar links to. The four views follow FR-08:
    early-stopped screening) and shows every property's verdict and counterexample.
 3. **Simulation.** A metrics table gives mean ± standard deviation over repetitions,
    with the best value per objective in bold. Two time-series charts follow, with
-   outage windows, a hover crosshair and legend toggles. The view ends with the
+   outage windows, a crosshair moved by the pointer or the arrow keys, legend toggles,
+   and the values as a table. The view ends with the
    analytical check, the Pareto frontier with dominated designs still inspectable, the
    disclosed weighted ranking, and priority and workload sensitivity.
 4. **Decision.** Choose a verified design. Frontier designs are trade-offs; choosing a

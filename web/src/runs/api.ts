@@ -1,10 +1,12 @@
 // The runs of the decision workflow, through the API at the root (src/server.rs).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getJson, postJson, postText } from "@/lib/http";
+import { getJson, getText, postJson, postText } from "@/lib/http";
 import type {
   CandidateDetail,
   CandidatePage,
   CheckedProblem,
+  Decision,
+  DecisionInput,
   Meta,
   Problem,
   Run,
@@ -85,6 +87,32 @@ export function useCancelRun(id: string) {
   return useMutation({
     mutationFn: () => postText<RunSummary>(`/runs/${enc(id)}/cancel`),
     onSettled: async () => {
+      await client.invalidateQueries({ queryKey: runKey(id) });
+      await client.invalidateQueries({ queryKey: RUNS_KEY });
+    },
+  });
+}
+
+/** The files a finished run exports: the bundle, and the ADR of its latest decision. */
+export function exportUrl(run: string, format: "json" | "md"): string {
+  return `/runs/${enc(run)}/export?format=${format}`;
+}
+
+/** The ADR as Keel writes it now: each decision changes it. */
+export function useAdr({ id, decisions }: Run) {
+  return useQuery({
+    queryKey: ["adr", id, decisions.length],
+    queryFn: () => getText(exportUrl(id, "md")),
+  });
+}
+
+/** Records a decision: it is added to those of the run. */
+export function useDecide(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (decision: DecisionInput) =>
+      postJson<Decision>(`/runs/${enc(id)}/decisions`, decision),
+    onSuccess: async () => {
       await client.invalidateQueries({ queryKey: runKey(id) });
       await client.invalidateQueries({ queryKey: RUNS_KEY });
     },

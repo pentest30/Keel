@@ -319,9 +319,16 @@ export interface Run extends RunFacts {
   readonly request: RunRequest;
   readonly results: {
     readonly synthesis: Synthesis | null;
+    readonly comparison: Comparison | null;
     readonly comparison_errors: readonly string[];
     readonly partial: boolean;
   };
+  /** The designs a decision can choose. */
+  readonly choosable: readonly Choosable[];
+  /** Every decision, the latest last. */
+  readonly decisions: readonly Decision[];
+  /** What the results are limited to, in Keel's words. */
+  readonly limitations: readonly string[];
 }
 
 export interface CandidateRow {
@@ -337,4 +344,122 @@ export interface CandidateRow {
 export interface CandidatePage {
   readonly total: number;
   readonly items: readonly CandidateRow[];
+}
+
+/** A metric over the repetitions: infinite when a backlog never recovered. */
+export interface Stat {
+  readonly n: number;
+  readonly mean: number | null;
+  readonly std_dev: number | null;
+  readonly min: number | null;
+  readonly max: number | null;
+  readonly infinite_runs: number;
+  readonly missing_runs: number;
+  readonly missing_reason: string | null;
+}
+
+/** A sample of a repetition's time series. */
+export interface SeriesPoint {
+  readonly t_s: number;
+  readonly outstanding_gap: number;
+  readonly storage_bytes: number;
+}
+
+/** The formula's backlog and clearance time, beside the simulated ones. */
+export interface AnalyticCheck {
+  readonly resource: string;
+  readonly expected_backlog: number;
+  /** None when the arrivals take the whole capacity: the backlog cannot drain. */
+  readonly expected_clearance_s: number | null;
+  readonly simulated_backlog: number;
+  readonly simulated_recovery_s: number | null;
+  readonly assumptions: string;
+}
+
+/** A design the run simulated. */
+export interface ComparedDesign {
+  readonly id: string;
+  readonly role: string;
+  readonly label: string;
+  readonly simulation: {
+    readonly analytic: AnalyticCheck | null;
+    readonly runs: readonly { readonly series?: readonly SeriesPoint[] }[];
+    readonly summary: Readonly<Record<string, Stat>>;
+  };
+}
+
+export interface Objective {
+  readonly metric: string;
+  readonly direction: "minimize" | "maximize";
+}
+
+export interface Pareto {
+  /** The objectives compared: those that apply to the workload. */
+  readonly objectives: readonly Objective[];
+  readonly not_applicable: readonly (readonly [string, string])[];
+  /** The designs no other design dominates. */
+  readonly frontier: readonly string[];
+  readonly dominated: readonly {
+    readonly id: string;
+    readonly dominated_by: readonly string[];
+  }[];
+  readonly incomparable: readonly {
+    readonly a: string;
+    readonly b: string;
+    readonly metric: string;
+    readonly reason: string;
+  }[];
+}
+
+/** The frontier ranked by the weights the request gave. */
+export interface Ranking {
+  readonly weights: readonly (readonly [string, number])[];
+  readonly normalization: string;
+  readonly scores: readonly {
+    readonly id: string;
+    readonly score: number | null;
+    readonly excluded_reason: string | null;
+  }[];
+}
+
+/** The simulation of the verified designs, and how they compare (src/compare.rs). */
+export interface Comparison {
+  readonly request: {
+    readonly workload: Workload & { readonly warmup_s: number; readonly drain_s: number };
+  };
+  readonly designs: readonly ComparedDesign[];
+  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
+  readonly pareto: Pareto;
+  readonly ranking: Ranking | null;
+  readonly priority_sensitivity: readonly {
+    readonly emphasis: string;
+    readonly winners: readonly string[];
+  }[];
+  readonly workload_sensitivity: readonly {
+    readonly variant: string;
+    readonly frontier: readonly string[];
+    readonly frontier_changed: boolean;
+  }[];
+}
+
+/** A design a decision can choose. */
+export interface Choosable {
+  readonly id: string;
+  readonly label: string;
+  readonly frontier: boolean;
+}
+
+/** What a decision says: what the form sends. */
+export interface DecisionInput {
+  readonly chosen: string;
+  readonly rationale: string;
+  readonly rejected: readonly { readonly id: string; readonly rationale: string }[];
+  readonly unresolved: readonly string[];
+  readonly decided_by: string | null;
+}
+
+/** A recorded decision: a later one never replaces it. */
+export interface Decision extends DecisionInput {
+  readonly seq: number;
+  readonly recorded_at_unix_s: number;
 }

@@ -28,6 +28,12 @@ export async function getJson<T>(url: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+export async function getText(url: string): Promise<string> {
+  const r = await fetch(url);
+  if (!r.ok) throw await failure(r);
+  return r.text();
+}
+
 /** Sends a JSON text as it is, or no body. */
 export async function postText<T>(url: string, body?: string): Promise<T> {
   const r = await fetch(url, {

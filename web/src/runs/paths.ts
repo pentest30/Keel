@@ -1,5 +1,4 @@
-// The screens of a run and their paths. A view the interface does not have yet opens in the
-// previous one, at the same run.
+// The screens of a run and their paths.
 import { FileCog, Gavel, LineChart, ListChecks, type LucideIcon } from "lucide-react";
 import { runsText } from "@/messages/runs";
 
@@ -9,15 +8,13 @@ export interface RunNavEntry {
   readonly view: RunView;
   readonly label: string;
   readonly Icon: LucideIcon;
-  /** Whether this interface has the view: the others are the previous interface's. */
-  readonly here: boolean;
 }
 
 export const RUN_NAV: readonly RunNavEntry[] = [
-  { view: "problem", label: runsText.sections.problem, Icon: FileCog, here: true },
-  { view: "candidates", label: runsText.sections.candidates, Icon: ListChecks, here: true },
-  { view: "simulation", label: runsText.sections.simulation, Icon: LineChart, here: false },
-  { view: "decision", label: runsText.sections.decision, Icon: Gavel, here: false },
+  { view: "problem", label: runsText.sections.problem, Icon: FileCog },
+  { view: "candidates", label: runsText.sections.candidates, Icon: ListChecks },
+  { view: "simulation", label: runsText.sections.simulation, Icon: LineChart },
+  { view: "decision", label: runsText.sections.decision, Icon: Gavel },
 ];
 
 /** The route of a candidate, for the shell's breadcrumb. */
@@ -33,10 +30,6 @@ export const TEMPLATE_PARAM = "template";
 
 export function runViewPath(run: string, view: RunView): string {
   return `/r/${encodeURIComponent(run)}/${view}`;
-}
-
-export function classicPath(run: string, view: RunView): string {
-  return `/classic/#/${view}/${encodeURIComponent(run)}`;
 }
 
 /** The screen a run opens on. */

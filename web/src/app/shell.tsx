@@ -45,8 +45,9 @@ import { en } from "@/messages/en";
 import { problemText } from "@/messages/problem";
 import { runsText } from "@/messages/runs";
 import { useRun, useRuns } from "@/runs/api";
+import { DecisionDraftsProvider } from "@/runs/decision-drafts";
 import { DraftsProvider } from "@/runs/drafts";
-import { CANDIDATE_ROUTE, NEW_RUN, RUN_NAV, classicPath, runPath, runViewPath } from "@/runs/paths";
+import { CANDIDATE_ROUTE, NEW_RUN, RUN_NAV, runPath, runViewPath } from "@/runs/paths";
 import { CommandPalette } from "./command-palette";
 import { REPORT_PARAM, withReport } from "./current";
 import { CEX_ROUTE, NAV } from "./nav";
@@ -147,7 +148,7 @@ function Switcher(): ReactElement {
   );
 }
 
-/** The views of a run. Those of the previous interface are plain links to its pages. */
+/** The views of a run. */
 function RunSections({ run }: { readonly run: string }): ReactElement {
   const { pathname } = useLocation();
   return (
@@ -155,25 +156,16 @@ function RunSections({ run }: { readonly run: string }): ReactElement {
       <SidebarGroupLabel>{runsText.run}</SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu>
-          {RUN_NAV.map(({ view, label, Icon, here }) => {
+          {RUN_NAV.map(({ view, label, Icon }) => {
             const to = runViewPath(run, view);
-            const active = here && pathname.startsWith(to);
+            const active = pathname.startsWith(to);
             return (
               <SidebarMenuItem key={view}>
                 <SidebarMenuButton asChild isActive={active} tooltip={label}>
-                  {here ? (
-                    <Link to={to} aria-current={active ? "page" : undefined}>
-                      <Icon aria-hidden="true" />
-                      <span>{label}</span>
-                    </Link>
-                  ) : (
-                    <a href={classicPath(run, view)}>
-                      <Icon aria-hidden="true" />
-                      <span>{label}</span>
-                      <span className="sr-only"> ({runsText.sections.previous})</span>
-                      <History aria-hidden="true" className="ml-auto opacity-60" />
-                    </a>
-                  )}
+                  <Link to={to} aria-current={active ? "page" : undefined}>
+                    <Icon aria-hidden="true" />
+                    <span>{label}</span>
+                  </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             );
@@ -361,7 +353,9 @@ export function Shell(): ReactElement {
         </header>
         <main id="content" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6">
           <DraftsProvider>
-            <Outlet />
+            <DecisionDraftsProvider>
+              <Outlet />
+            </DecisionDraftsProvider>
           </DraftsProvider>
         </main>
       </SidebarInset>

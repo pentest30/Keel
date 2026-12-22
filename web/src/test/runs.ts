@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import type {
   CandidateDetail,
   CandidatePage,
+  Decision,
   Meta,
   Run,
   RunSummary,
@@ -80,7 +81,9 @@ export type PostCase =
   | "an invalid problem"
   | "not a problem"
   | "an invalid run"
-  | "an edited bundle";
+  | "an edited bundle"
+  | "a decision"
+  | "a refused decision";
 
 /** What Keel answered to a POST: its status and its body. */
 export function recordedPost(name: PostCase): Response {
@@ -92,6 +95,12 @@ export function recordedPost(name: PostCase): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+/** The decision Keel recorded for "a decision", as it answered it. */
+export function recordedDecision(): Decision {
+  const { body } = answersOf("posts.json")["a decision"] as { readonly body: Decision };
+  return body;
 }
 
 /** The errors of a refused POST. */

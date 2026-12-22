@@ -20,6 +20,10 @@ const NewRun = lazy(async () => ({ default: (await import("@/screens/runs")).New
 const RunProblem = lazy(async () => ({
   default: (await import("@/screens/runs")).RunProblemScreen,
 }));
+const Simulation = lazy(async () => ({
+  default: (await import("@/screens/runs")).SimulationScreen,
+}));
+const Decision = lazy(async () => ({ default: (await import("@/screens/runs")).DecisionScreen }));
 
 function ToMatrix(): ReactElement {
   const { dossier } = useParams();
@@ -56,6 +60,8 @@ export const routes: RouteObject[] = [
           { path: "problem", element: <RunProblem /> },
           { path: "candidates", element: <Candidates /> },
           { path: "candidates/:candidate", element: <Candidate /> },
+          { path: "simulation", element: <Simulation /> },
+          { path: "decision", element: <Decision /> },
           { path: "*", element: <NotFound /> },
         ],
       },

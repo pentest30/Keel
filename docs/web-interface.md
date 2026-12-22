@@ -19,14 +19,17 @@ The screens, each with a URL that can be copied and opened again:
 | The inputs of a run, to read or to run again | `/r/<run>/problem` |
 | The candidates of a run: the outcome, the minimal designs, what to relax, why the others were rejected, and the table of them all | `/r/<run>/candidates?verdict=<verdict>&q=<text>&page=<n>` |
 | A candidate: its design, the verdict of every property, the counterexamples, and what the verified properties depend on | `/r/<run>/candidates/<candidate>` |
+| The simulation of a run: the metrics of each design, their values over time, the Pareto frontier, and what the priorities and the workload change | `/r/<run>/simulation` |
+| The decision of a run: the design chosen and why, the decisions before it, the ADR and the bundle | `/r/<run>/decision` |
 
-The form edits the request it sends: a field of the problem it has no input for is sent as it
-came, and is listed under the inputs. What is typed is kept while another screen is open, until
-the run starts, the changes are undone or the page is closed. *Import bundle*, on the first
-screen and in the sidebar's switcher, sends a bundle's file as it is.
+The problem's form edits the request it sends: a field of the problem it has no input for is
+sent as it came, and is listed under the inputs. What is typed is kept while another screen is
+open, until the run starts, the changes are undone or the page is closed. *Import bundle*, on
+the first screen and in the sidebar's switcher, sends a bundle's file as it is.
 
-The simulation and decision views of a run are still in the previous interface, under
-`/classic/`; the new one links to them.
+The charts draw the first repetition of the simulation. A design keeps its colour when others
+are hidden. The pointer, or the arrow keys once the chart has the focus, read the values at a
+time; a table under each chart has them all.
 
 ## Dossiers
 
@@ -124,7 +127,7 @@ What `keel serve` serves:
 | `/assets/…` | The interface's scripts and styles |
 | `/api/dossiers…` | The dossiers' API (above) |
 | `/runs`, `/problems`, `/meta` | The runs' API (see the README) |
-| `/classic/` | The previous interface, the decision workflow's, until the new one covers its pages |
+| `/classic/` | The previous interface, which this one replaces |
 
 Each page has a strict Content-Security-Policy. The dialogs and sheets of the interface add a
 `<style>` element (their scroll lock): `keel serve` gives each page a fresh nonce, in the CSP
@@ -143,6 +146,8 @@ Chromium, or an installed browser named by `PLAYWRIGHT_CHANNEL` (`msedge`, `chro
 - the keyboard alone, from the runs to a candidate's counterexample; a run cancelled;
 - a run started from a template with the keyboard alone, the same inputs run again under the
   same input hash, and a bundle imported with identical results;
+- a problem taken to its end: a run with a simulation, a design hidden from the charts, a
+  decision recorded, its ADR and its bundle downloaded, and the bundle imported back;
 - for every template, the untouched form sends what the previous interface sends;
 - axe-core on every screen, in the light theme and the dark one;
 - the palette, popovers, hover cards, tooltips and the sheet, opened under the CSP;
