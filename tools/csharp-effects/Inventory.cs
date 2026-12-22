@@ -32,7 +32,7 @@ public sealed record ReadScope(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int Projects,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int MethodsReached,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int PropertyReads,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int Properties,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int Operators,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int CompileErrors,
     IReadOnlyList<string>? MissingReferences);

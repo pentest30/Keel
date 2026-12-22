@@ -193,5 +193,9 @@ Out of scope: extracting a model, Java, instrumenting a program, any change to e
   share them, which matters to a sketch.
 - **`--out`** writes the inventory to a file: a redirection in Windows PowerShell changes its encoding.
 - **Reading across two projects** needed nothing more than planned: one package, no build.
+- **The reader lists more implicit calls than planned**: `lock`, indexers, base constructors,
+  subscriptions to events, and the code's implementations of a library's virtual methods. A review
+  found the last ones missing.
 - **A second program**, `tests/fixtures/effects/constructs/`, holds what a reader can miss (a query
-  read by a `foreach`, a recursion, `dynamic`, `lock`...). It is not part of the frozen answers.
+  read by a `foreach`, a recursion, `dynamic`, `lock`...). It is not part of the frozen answers: its
+  list was written before each run, and the order of its `not reached` lines was corrected after.

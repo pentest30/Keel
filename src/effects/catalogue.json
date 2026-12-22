@@ -187,6 +187,8 @@
     "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.Include",
     "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ThenInclude",
     "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters",
-    "Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.AsSplitQuery"
+    "Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.AsSplitQuery",
+    "Microsoft.EntityFrameworkCore.Query.UpdateSettersBuilder.SetProperty",
+    "Microsoft.EntityFrameworkCore.Query.SetPropertyCalls.SetProperty"
   ]
 }

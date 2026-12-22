@@ -46,7 +46,8 @@ sed -i '/remote.AuditAsync/d' "$work/shorter/$handler"
 pids=()
 read_flow accounts accounts "$app" "$entry" & pids+=($!)
 read_flow constructs constructs Constructs.csproj \
-  Constructs.Flow.Run Constructs.Flow.Catches Constructs.Flow.Shares & pids+=($!)
+  Constructs.Flow.Run Constructs.Flow.Catches Constructs.Flow.Shares Constructs.Flow.Borrows \
+  & pids+=($!)
 read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
@@ -66,3 +67,23 @@ diff <(ids "$work/accounts.effects.json") <(ids "$work/moved.effects.json")
 echo "moved lines: the same ids"
 diff <(ids "$work/accounts.effects.json" | grep -v AuditAsync) <(ids "$work/shorter.effects.json")
 echo "a call removed: its ids gone, the others the same"
+
+# What the reader refuses, with exit code 1 and nothing written.
+refused() { # message, directory, options...
+  local want=$1 repo="$work/$2" said code=0
+  shift 2
+  said=$(dotnet tools/csharp-effects/bin/Release/net10.0/csharp-effects.dll "$repo/$app" "$@" \
+    --out "$work/refused.json" 2>&1) || code=$?
+  if [ "$code" != 1 ] || [[ "$said" != *"$want"* ]] || [ -e "$work/refused.json" ]; then
+    echo "expected a refusal: $want (exit $code)" >&2
+    echo "$said" >&2
+    return 1
+  fi
+  echo "refused: $want"
+}
+echo "// Not committed." >> "$work/shorter/$handler"
+pids=()
+refused "no method Accounts.Nothing" accounts --entry Accounts.Nothing & pids+=($!)
+refused "more than 5 calls and paths" moved --entry "$entry" --max-calls 5 & pids+=($!)
+refused "tracked files have changes" shorter --entry "$entry" & pids+=($!)
+for p in "${pids[@]}"; do wait "$p"; done

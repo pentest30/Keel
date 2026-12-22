@@ -42,7 +42,7 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
             compilations.Count,
             files,
             _reached.Count,
-            bodies.Sum(b => b.PropertyReads),
+            bodies.Sum(b => b.Properties),
             bodies.Sum(b => b.Operators),
             errors,
             missing.Count > 0 ? [.. missing.Distinct().Order(StringComparer.Ordinal)] : null);
@@ -210,7 +210,8 @@ public sealed class Walker(Code code, Repository repository, int maxCalls)
         var found = new List<NotReached>();
         void Take(string member, Body body)
         {
-            var outside = body.Sites.Where(s => s.Form == "call").ToList();
+            // Every class that derives from a library's would be here for that alone.
+            var outside = body.Sites.Where(s => s.Form == "call" && !s.FromLibraryBase).ToList();
             if (outside.Count == 0)
             {
                 return;

@@ -27,8 +27,9 @@ public static class Names
     private static string Member(IMethodSymbol m) => m.MethodKind switch
     {
         MethodKind.Constructor => "new",
-        MethodKind.PropertyGet => $"{Last(m.AssociatedSymbol!.Name)}.get",
-        MethodKind.PropertySet => $"{Last(m.AssociatedSymbol!.Name)}.set",
+        // An indexer's metadata name is Item, or the one its author gave.
+        MethodKind.PropertyGet => $"{Last(m.AssociatedSymbol!.MetadataName)}.get",
+        MethodKind.PropertySet => $"{Last(m.AssociatedSymbol!.MetadataName)}.set",
         // An explicit implementation carries its interface's name.
         _ => Last(m.Name),
     };

@@ -21,10 +21,14 @@ public sealed record Site(
     SyntaxTree Tree,
     int At,
     int Start,
-    int End);
+    int End)
+{
+    /// <summary>A library's constructor that runs because a class derives from its type.</summary>
+    public bool FromLibraryBase { get; init; }
+}
 
 /// <summary>What one body holds: its sites in source order, and what is only counted.</summary>
-public sealed record Body(IReadOnlyList<Site> Sites, int PropertyReads, int Operators);
+public sealed record Body(IReadOnlyList<Site> Sites, int Properties, int Operators);
 
 /// <summary>Reads method bodies through the compiler's operations, implicit calls included.</summary>
 public sealed class Bodies(Code code)
@@ -36,7 +40,7 @@ public sealed class Bodies(Code code)
         var key = Code.Key(method);
         if (!_read.TryGetValue(key, out var body))
         {
-            _read[key] = body = Read(Roots(method));
+            _read[key] = body = Read(Roots(method), ImplicitBase(method));
         }
 
         return body;
@@ -44,6 +48,29 @@ public sealed class Bodies(Code code)
 
     /// <summary>The initializers of a type's static members: no line of the code calls them.</summary>
     public Body Statics(INamedTypeSymbol type) => Read(Initializers(type, isStatic: true));
+
+    // The base constructor that runs when none is named, and where the type or the constructor
+    // that runs it is declared.
+    private static (IMethodSymbol Constructor, SyntaxToken At)? ImplicitBase(IMethodSymbol method)
+    {
+        if (method.MethodKind != MethodKind.Constructor
+            || method.ContainingType.BaseType is not { SpecialType: SpecialType.None } type
+            || method.ContainingType.TypeKind != TypeKind.Class
+            || type.InstanceConstructors.FirstOrDefault(c => c.Parameters.All(p => p.IsOptional || p.IsParams)) is not { } made)
+        {
+            return null;
+        }
+
+        var node = method.DeclaringSyntaxReferences.Concat(method.ContainingType.DeclaringSyntaxReferences)
+            .First().GetSyntax();
+        return node switch
+        {
+            ConstructorDeclarationSyntax { Initializer: null } c => (made, c.Identifier),
+            TypeDeclarationSyntax t when t.BaseList?.Types.Any(b => b is PrimaryConstructorBaseTypeSyntax) != true =>
+                (made, t.Identifier),
+            _ => null,
+        };
+    }
 
     private static IEnumerable<SyntaxNode> Roots(IMethodSymbol method)
     {
@@ -92,9 +119,14 @@ public sealed class Bodies(Code code)
             })
             .OfType<EqualsValueClauseSyntax>();
 
-    private Body Read(IEnumerable<SyntaxNode> roots)
+    private Body Read(IEnumerable<SyntaxNode> roots, (IMethodSymbol Constructor, SyntaxToken At)? before = null)
     {
         var reader = new Reader(code);
+        if (before is var (constructor, at))
+        {
+            reader.Constructed(constructor, at);
+        }
+
         foreach (var root in roots)
         {
             var model = code.Model(root.SyntaxTree);
@@ -106,7 +138,7 @@ public sealed class Bodies(Code code)
 
         return new Body(
             [.. reader.Sites.OrderBy(s => s.Tree.FilePath, StringComparer.Ordinal).ThenBy(s => s.At)],
-            reader.PropertyReads,
+            reader.Properties,
             reader.Operators);
     }
 
@@ -116,7 +148,7 @@ public sealed class Bodies(Code code)
 
         public List<Site> Sites { get; } = [];
 
-        public int PropertyReads { get; private set; }
+        public int Properties { get; private set; }
 
         public int Operators { get; private set; }
 
@@ -139,6 +171,16 @@ public sealed class Bodies(Code code)
                         break;
                     case IObjectCreationOperation { Constructor: { } constructor } c:
                         Called(constructor, isVirtual: false, c.Syntax);
+                        break;
+                    case ITypeParameterObjectCreationOperation:
+                        Unbound(o.Syntax, "the type is known when the program runs");
+                        break;
+                    case IEventAssignmentOperation { EventReference: IEventReferenceOperation e, Adds: true }
+                        when !code.InCode(e.Event):
+                        Add(
+                            $"{Names.Type(e.Event.ContainingType)}.{e.Event.Name}.add", "call",
+                            $"{Names.FullType(e.Event.ContainingType)}.{e.Event.Name}.add",
+                            null, null, null, e.Syntax);
                         break;
                     case IPropertyReferenceOperation p:
                         Property(p);
@@ -183,16 +225,26 @@ public sealed class Bodies(Code code)
             }
         }
 
+        public void Constructed(IMethodSymbol constructor, SyntaxToken at)
+        {
+            var inCode = code.InCode(constructor);
+            Sites.Add(new Site(
+                Names.Short(constructor), inCode ? "follow" : "call", Names.Full(constructor), null,
+                inCode ? Code.Key(constructor) : null, null, false,
+                at.SyntaxTree!, at.SpanStart, at.SpanStart, at.Span.End)
+            { FromLibraryBase = !inCode });
+        }
+
         private void Called(IMethodSymbol method, bool isVirtual, SyntaxNode syntax)
         {
-            if (!code.InCode(method))
+            var library = !code.InCode(method);
+            if (library)
             {
                 Outside(method, syntax, null);
-                return;
             }
 
             var targets = code.Targets(method, isVirtual).Where(t => !t.IsAbstract).ToList();
-            if (targets.Count == 0)
+            if (targets.Count == 0 && !library)
             {
                 if (!method.IsImplicitlyDeclared)
                 {
@@ -233,9 +285,10 @@ public sealed class Bodies(Code code)
 
         private void Property(IPropertyReferenceOperation p)
         {
-            if (!code.InCode(p.Property))
+            // An indexer takes a key and may do anything a call does.
+            if (!code.InCode(p.Property) && !p.Property.IsIndexer)
             {
-                PropertyReads++;
+                Properties++;
                 return;
             }
 
@@ -313,13 +366,14 @@ public sealed class Bodies(Code code)
                     continue;
                 }
 
-                if (code.InCode(type) && Declared(type, name) is { } own)
+                var method = Declared(type, name);
+                if (method is not null && code.InCode(type))
                 {
-                    Called(own, isVirtual: true, syntax);
+                    Called(method, isVirtual: true, syntax);
                 }
                 else
                 {
-                    Implicit(type, name, syntax);
+                    Implicit(type, name, syntax, method);
                 }
             }
         }
@@ -347,8 +401,20 @@ public sealed class Bodies(Code code)
             return null;
         }
 
-        private void Implicit(ITypeSymbol type, string name, SyntaxNode syntax) =>
-            Add($"{Names.Type(type)}.{name}", "call", $"{Names.FullType(type)}.{name}", null, null, null, syntax);
+        private void Implicit(ITypeSymbol type, string name, SyntaxNode syntax, IMethodSymbol? method = null)
+        {
+            var callee = $"{Names.FullType(type)}.{name}";
+            var overrides = new List<string>();
+            for (var o = method; o is not null; o = o.OverriddenMethod)
+            {
+                if (Names.Full(o) != callee)
+                {
+                    overrides.Add(Names.Full(o));
+                }
+            }
+
+            Add($"{Names.Type(type)}.{name}", "call", callee, overrides, null, null, syntax);
+        }
 
         private void Operator(IMethodSymbol method, SyntaxNode syntax)
         {

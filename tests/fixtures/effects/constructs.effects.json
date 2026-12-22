@@ -5,13 +5,14 @@
   "entries": [
     "Constructs.Flow.Run",
     "Constructs.Flow.Catches",
-    "Constructs.Flow.Shares"
+    "Constructs.Flow.Shares",
+    "Constructs.Flow.Borrows"
   ],
   "read": {
     "projects": 1,
     "files": 1,
-    "methods_reached": 12,
-    "property_reads": 0,
+    "methods_reached": 17,
+    "properties": 0,
     "operators": 0,
     "compile_errors": 1
   },
@@ -78,7 +79,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 99,
+      "line": 127,
       "quote": "File.Delete(\"number.txt\")"
     },
     {
@@ -95,7 +96,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 109,
+      "line": 137,
       "quote": "File.Delete(\"base.txt\")"
     },
     {
@@ -103,7 +104,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 109,
+      "line": 137,
       "quote": "File.Delete(\"base.txt\")"
     },
     {
@@ -111,7 +112,7 @@
       "form": "call",
       "callee": "System.IO.File.Delete",
       "source": "Flow.cs",
-      "line": 117,
+      "line": 145,
       "quote": "File.Delete(\"derived.txt\")"
     },
     {
@@ -203,7 +204,7 @@
       "form": "call",
       "callee": "System.IO.Stream.Dispose",
       "source": "Flow.cs",
-      "line": 125,
+      "line": 153,
       "quote": "_file.Dispose()"
     },
     {
@@ -211,7 +212,7 @@
       "form": "call",
       "callee": "System.IO.File.OpenRead",
       "source": "Flow.cs",
-      "line": 123,
+      "line": 151,
       "quote": "File.OpenRead(\"held.txt\")"
     },
     {
@@ -277,6 +278,104 @@
       "source": "Flow.cs",
       "line": 50,
       "quote": "File.Delete(path)"
+    },
+    {
+      "id": "Flow.Borrows",
+      "form": "entry",
+      "callee": "Constructs.Flow.Borrows",
+      "source": "Flow.cs",
+      "line": 86,
+      "end_line": 87,
+      "quote": "public void Borrows<T>(TextWriter trace, IProgress<int> progress, System.Timers.Timer timer) where T : new()"
+    },
+    {
+      "id": "Flow.Borrows > TextWriter.WriteLine#1",
+      "form": "call",
+      "callee": "System.IO.TextWriter.WriteLine",
+      "source": "Flow.cs",
+      "line": 89,
+      "quote": "trace.WriteLine(\"one\")"
+    },
+    {
+      "id": "Flow.Borrows > FileTrace.WriteLine#1 > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Flow.cs",
+      "line": 105,
+      "quote": "File.AppendAllText(\"trace.txt\", value)"
+    },
+    {
+      "id": "Flow.Borrows > IProgress.Report#1",
+      "form": "call",
+      "callee": "System.IProgress.Report",
+      "source": "Flow.cs",
+      "line": 90,
+      "quote": "progress.Report(1)"
+    },
+    {
+      "id": "Flow.Borrows > FileProgress.Report#1 > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Flow.cs",
+      "line": 112,
+      "quote": "File.WriteAllText(\"progress.txt\", \"\")"
+    },
+    {
+      "id": "Flow.Borrows > Timer.Elapsed.add#1",
+      "form": "call",
+      "callee": "System.Timers.Timer.Elapsed.add",
+      "source": "Flow.cs",
+      "line": 91,
+      "quote": "timer.Elapsed"
+    },
+    {
+      "id": "Flow.Borrows > Flow.OnTick#1 > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Flow.cs",
+      "line": 100,
+      "quote": "File.Delete(\"tick.txt\")"
+    },
+    {
+      "id": "Flow.Borrows > ConcurrentDictionary.Item.set#1",
+      "form": "call",
+      "callee": "System.Collections.Concurrent.ConcurrentDictionary.Item.set",
+      "source": "Flow.cs",
+      "line": 92,
+      "quote": "_shared[1]"
+    },
+    {
+      "id": "Flow.Borrows > ConcurrentDictionary.Item.get#1",
+      "form": "call",
+      "callee": "System.Collections.Concurrent.ConcurrentDictionary.Item.get",
+      "source": "Flow.cs",
+      "line": 92,
+      "quote": "_shared[0]"
+    },
+    {
+      "id": "Flow.Borrows > ?T.new#1",
+      "form": "call",
+      "callee": "?T.new",
+      "source": "Flow.cs",
+      "line": 93,
+      "quote": "new T()",
+      "unresolved": "the type is known when the program runs"
+    },
+    {
+      "id": "Flow.Borrows > Object.ToString#1",
+      "form": "call",
+      "callee": "System.Object.ToString",
+      "source": "Flow.cs",
+      "line": 94,
+      "quote": "trace.ToString()"
+    },
+    {
+      "id": "Flow.Borrows > FileTrace.new#1 > StringWriter.new#1",
+      "form": "call",
+      "callee": "System.IO.StringWriter.new",
+      "source": "Flow.cs",
+      "line": 103,
+      "quote": "FileTrace"
     }
   ],
   "not_reached": [
@@ -293,13 +392,22 @@
       "source": "Flow.cs",
       "line": 9,
       "callees": [
+        "System.Collections.Concurrent.ConcurrentDictionary.new",
         "System.IO.File.OpenRead"
+      ]
+    },
+    {
+      "member": "FileTrace.ToString",
+      "source": "Flow.cs",
+      "line": 107,
+      "callees": [
+        "System.IO.File.ReadAllText"
       ]
     },
     {
       "member": "TextStep.Do",
       "source": "Flow.cs",
-      "line": 104,
+      "line": 132,
       "callees": [
         "System.IO.File.Delete"
       ]

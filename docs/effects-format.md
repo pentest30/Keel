@@ -26,9 +26,12 @@ are read too. The handler's own project may only know interfaces.
 - **An effect is a call that leaves the code, with the path that leads to it.** Two uses of one
   wrapper are two effects: a forgotten request does not hide behind a wrapper already linked.
 - **A call through an interface or a virtual method** follows every implementation found. Without
-  one, the call is listed as not resolved.
+  one, the call is listed as not resolved. A library's own method is listed, and the implementations
+  the code gives it are followed too, except through what nearly every type has (`IDisposable`,
+  `IEquatable`, collections, the methods of `object`).
 - **Calls that no parenthesis shows** are read: `foreach` over a query, a query handed over as a plain
-  sequence, `using`, `lock`, property bodies, initializers.
+  sequence, `using`, `lock`, indexers, property bodies, subscriptions to a library's event, the
+  initializers and base constructors of what is created.
 - **A lambda or a local function** belongs to the method that holds it, whether it runs or not.
 - **A `catch`** is listed when it can end without throwing.
 - **A call back into a method of the same path** is listed once and not followed.
@@ -53,7 +56,7 @@ Written by the reader, never by hand.
   "program": "accounts",
   "commit": "v1",
   "entries": ["Accounts.AccountHandler.CreateAsync"],
-  "read": { "projects": 2, "files": 7, "methods_reached": 10, "property_reads": 15,
+  "read": { "projects": 2, "files": 7, "methods_reached": 10, "properties": 15,
             "operators": 0, "compile_errors": 0 },
   "calls": [
     { "id": "AccountHandler.CreateAsync > UdpCounters.Add#1 > UdpClient.Send#1",
@@ -103,8 +106,11 @@ Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
 - **What works on something already listed is `none`**: reading the body of a reply, the rows of a
   reader.
 - **The kind comes from the name.** `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
-  the quote. The rules for packages (EF Core, Dapper, brokers, Redis, Polly...) are not covered by
-  the tests on programs; a misspelt one gives `unknown`.
+  the quote.
+- **The rules for packages are not covered by the repository's tests.** They were tried once, on a
+  throwaway program, for EF Core, Dapper, Npgsql, Polly, StackExchange.Redis, Confluent.Kafka,
+  RabbitMQ.Client, MassTransit and SignalR. The others (SqlClient, Azure, AWS, Hangfire, Quartz,
+  NServiceBus, gRPC...) were not. A misspelt rule gives `unknown`, which shows.
 
 ## 4. The links
 
@@ -165,7 +171,9 @@ lines for a replay, and the report lists the events of the map that no effect gi
 - **Generated code**: source generators are not run. Their methods are listed as not resolved.
 - **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
   over, not where it is read.
-- **Property reads and operators of libraries**: counted, not listed.
+- **Properties and operators of libraries**: reads and writes are counted, not listed. Indexers are
+  listed.
+- **Static initializers**: no line calls them. They are in `not_reached`, as `Type.static`.
 - **Order, conditions and values.** The inventory says that a call exists, not when it runs. Trace
   replay looks at that.
 

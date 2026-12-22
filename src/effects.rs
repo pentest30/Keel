@@ -38,7 +38,7 @@ pub struct ReadScope {
     pub projects: usize,
     pub files: usize,
     pub methods_reached: usize,
-    pub property_reads: usize,
+    pub properties: usize,
     pub operators: usize,
     pub compile_errors: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -155,7 +155,8 @@ static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     let none = raw.none.into_iter().map(|p| (p, NONE.to_string()));
     let kinds = raw.kinds.into_iter();
     let kinds = kinds.flat_map(|(k, ps)| ps.into_iter().map(move |p| (p, k.clone())));
-    Catalogue(kinds.chain(none).collect())
+    // On a tie, the last one wins: a kind, which shows, rather than `none`, which hides.
+    Catalogue(none.chain(kinds).collect())
 });
 
 /// `*` stands for any text, dots included.
@@ -760,8 +761,8 @@ pub fn render(r: &Report) -> String {
         "  only counted: {} with no effect outside, {}, {}, {}",
         plural(r.no_effect.values().sum(), "call"),
         plural(r.recursive, "recursive call"),
-        plural(r.read.property_reads, "property read"),
-        plural(r.read.operators, "operator"),
+        plural(r.read.properties, "library property use"),
+        plural(r.read.operators, "library operator"),
     );
     let citations = match (r.citations_checked, r.misplaced()) {
         (false, _) => "not checked: give the repository to read each quote again".to_string(),

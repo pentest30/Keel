@@ -43,7 +43,7 @@ public sealed class Code
                 continue;
             }
 
-            foreach (var i in type.AllInterfaces.Where(InCode))
+            foreach (var i in type.AllInterfaces.Where(IsFollowed))
             {
                 foreach (var member in i.GetMembers().OfType<IMethodSymbol>())
                 {
@@ -70,9 +70,24 @@ public sealed class Code
 
     public bool InCode(ISymbol s) => s.ContainingAssembly is { } a && _assemblies.Contains(a.Name);
 
+    // What nearly every type has: a call through them says nothing of what runs, and following
+    // it would lead everywhere. `using` and `foreach` look at the type they are given.
+    private static readonly HashSet<string> Everywhere =
+    [
+        "System.IDisposable", "System.IAsyncDisposable", "System.IEquatable", "System.IComparable",
+        "System.IFormattable", "System.ISpanFormattable", "System.IParsable", "System.ISpanParsable",
+        "System.ICloneable", "System.IConvertible",
+    ];
+
+    private bool IsFollowed(INamedTypeSymbol i) =>
+        InCode(i)
+        || !(Everywhere.Contains(Names.FullType(i))
+            || Names.FullType(i).StartsWith("System.Collections.", StringComparison.Ordinal));
+
     /// <summary>
     /// The methods of the code a call may run: the method itself, its overrides when the call
-    /// is virtual, every implementation when it goes through an interface.
+    /// is virtual, every implementation when it goes through an interface. A library's method
+    /// may run the code's too, except those every object has.
     /// </summary>
     public IReadOnlyList<IMethodSymbol> Targets(IMethodSymbol called, bool isVirtual)
     {
@@ -86,7 +101,8 @@ public sealed class Code
                 found.TryAdd(k, own);
             }
 
-            foreach (var o in isVirtual ? _overrides.GetValueOrDefault(k) ?? [] : [])
+            var overridden = isVirtual && m.ContainingType.SpecialType != SpecialType.System_Object;
+            foreach (var o in overridden ? _overrides.GetValueOrDefault(k) ?? [] : [])
             {
                 found.TryAdd(Key(o), o);
             }
