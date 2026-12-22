@@ -3,3 +3,5 @@ tests/fixtures/** text eol=lf
 web/** text=auto eol=lf
 # Sketch files and maps: a replay reports their SHA-256.
 docs/sketches/** text eol=lf
+# A shell script runs on Linux in the CI.
+tools/**/*.sh text eol=lf

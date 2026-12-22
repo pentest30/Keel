@@ -64,6 +64,9 @@ An event is one of:
   takes the indices in order, so the trace must too.
 - **Start where the sketch starts.** A sketch has one initial state.
 
+For a C# program, `keel sketch effects --map` lists the lines where each event is to be recorded
+([effects-format.md](effects-format.md)).
+
 ## 2. The map
 
 An excerpt:

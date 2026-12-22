@@ -1,0 +1,227 @@
+# Inventory of effects: the inventory and the links
+
+A sketch cites the code it models, and `keel sources check` checks that the citations are there.
+Nothing in that says what the sketch forgot. The inventory goes the other way: it lists what the code
+does outside, and shows each effect the sketch does not account for.
+
+```
+dotnet run --project tools/csharp-effects -- <project.csproj> --entry <Namespace.Type.Method>...
+           [--out <file>] [--framework <tfm>] [--commit <revision>] [--program <name>] [--max-calls <n>]
+keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
+```
+
+- **The reader** (`tools/csharp-effects`, .NET 10 SDK) reads the C# and writes the inventory. Keel
+  never reads C#: the inventory file is the contract, and another reader could write it.
+- **Keel** says what each call does, and compares with the links.
+
+An example: the program in `tests/fixtures/effects/accounts/`, its inventory and its links beside it,
+and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, beside it, holds the
+shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
+
+## 1. Reading a flow
+
+A flow is one or more entry methods and what they call. Give the project that holds the
+implementations the flow uses, usually the one that starts the program: the projects it references
+are read too. The handler's own project may only know interfaces.
+
+- **An effect is a call that leaves the code, with the path that leads to it.** Two uses of one
+  wrapper are two effects: a forgotten request does not hide behind a wrapper already linked.
+- **A call through an interface or a virtual method** follows every implementation found. Without
+  one, the call is listed as not resolved. A body in an abstract class is left out when no concrete
+  class of the loaded projects derives from it: `not_followed` names it, since a class of another
+  project may run it. A library's own method is listed, and the implementations
+  the code gives it are followed too, except through what nearly every type has (`IDisposable`,
+  `IEquatable`, collections, the methods of `object`).
+- **Calls that no parenthesis shows** are read: `foreach` over a query, a query handed over as a plain
+  sequence, `using`, `lock`, indexers, property bodies, subscriptions to a library's event, the
+  initializers and base constructors of what is created.
+- **A lambda or a local function** belongs to the method that holds it, whether it runs or not. What
+  it calls says which library calls receive it (`given_to`), directly or through the methods it is
+  handed to: this is how a request is known to be retried.
+- **A function received as a parameter** runs code written where the caller hands it over, and listed
+  there. When the caller hands over something else (a field, its own caller's function), the call of
+  the parameter stays unknown.
+- **A `dynamic` argument** does not hide the call when one method fits: it is followed. When several
+  fit, or when the receiver is `dynamic`, the call is not resolved.
+- **An event sent through MediatR** (`IPublisher.Publish`) leads to its handlers, each one as its own
+  class: a base class shared by all does not lead to the others. If the event is known there only as an
+  interface, the handlers followed are those of the events that the flow builds with `new`. **This is
+  an approximation**, marked `approximate`: such an event may never be sent there, and one that comes
+  from elsewhere is missed. "The flow" is every entry of the run. When no project read handles these
+  events, the line says so. `Publish` itself is listed and stays to decide.
+- **A `catch`** is listed when it can end without throwing.
+- **A call back into a method of the same path** is listed once and not followed.
+
+The reader stops with an error, and writes nothing, when:
+
+- a tracked file has changes, or a compiled file is not in the commit: Keel reads the quotes again at
+  that commit;
+- there are more calls and paths than `--max-calls` (20,000): a cut list would hide effects.
+
+It restores the packages and runs the project's own MSBuild logic: **read only code you would build.**
+Projects in the SDK style only. A project with several target frameworks needs `--framework`. In
+Windows PowerShell, use `--out` rather than `>`, which changes the encoding.
+
+## 2. The inventory
+
+Written by the reader, never by hand.
+
+```json
+{
+  "format": 1,
+  "program": "accounts",
+  "commit": "v1",
+  "entries": ["Accounts.AccountHandler.CreateAsync"],
+  "read": { "projects": 2, "files": 7, "methods_reached": 10, "properties": 15,
+            "operators": 0, "compile_errors": 0 },
+  "calls": [
+    { "id": "AccountHandler.CreateAsync > UdpCounters.Add#1 > UdpClient.Send#1",
+      "place": "Accounts.App.UdpCounters.Add > UdpClient.Send#1",
+      "form": "call", "callee": "System.Net.Sockets.UdpClient.Send",
+      "source": "src/Accounts.App/UdpCounters.cs", "line": 12,
+      "quote": "udp.Send(line, line.Length)" }
+  ],
+  "not_reached": [
+    { "member": "TraceHandler.SendAsync", "source": "src/Accounts.App/TraceHandler.cs", "line": 9,
+      "callees": ["System.IO.File.AppendAllTextAsync", "System.Net.Http.DelegatingHandler.SendAsync"] }
+  ]
+}
+```
+
+| Field | Content |
+|---|---|
+| `calls[].id` | the path: the entry, then one hop per call. `Type.Method#n` is the `n`-th call to that method in the body of the hop before. No line number: moved lines keep their ids |
+| `place` | the call in the code, the same for every path: the full name of the method that holds it, then its hop. No line number here either |
+| `form` | `entry`, `call`, `catch` or `recursion` |
+| `callee` | the method's full name without type arguments, or the exception caught |
+| `overrides` | the methods of base types it overrides, if any |
+| `source`, `line`, `end_line`, `quote` | as in a citation |
+| `loop` | true when a loop repeats the path. A hand-written retry is not recognized as one |
+| `unresolved` | why the reader does not know what is called |
+| `given_to` | the places of the library calls that receive the function this call is written in |
+| `read_elsewhere` | true when what the call runs is a function that the caller hands over, listed there |
+| `approximate` | why the path may be wrong |
+| `not_followed` | the methods left out though a call of the flow may run them, and why. Absent when there are none |
+| `not_reached` | the methods that call outside and that no entry reaches |
+| `read` | what was read, and what was seen and only counted |
+
+## 3. What a call does
+
+Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
+
+| Kind | Examples |
+|---|---|
+| `http` | `HttpClient.SendAsync` |
+| `db.read`, `db.write`, `db.transaction` | a query that runs, `ExecuteNonQueryAsync`, `SaveChangesAsync`, `BeginTransaction` |
+| `message.publish`, `message.consume` | a broker's send, receive and acknowledgement |
+| `cache` | Redis, `IMemoryCache` |
+| `memory` | concurrent collections, channels, locks: what requests of one process share |
+| `file`, `timer`, `background`, `retry` | `File`, `Task.Delay`, `Task.Run`, a Polly pipeline |
+| `entry`, `swallow` | the entry itself; a `catch` that can end without throwing |
+| `none` | nothing outside: text, collections, building a query or a request |
+| `unknown` | all the rest |
+
+- **`unknown` must be decided like an effect.** Logging, mediators, delegates and client libraries are
+  unknown until you say otherwise.
+- **`none` is the one answer that can hide an effect.** It covers families of methods in the base
+  library only (`System.*`). Elsewhere it names one method at a time.
+- **What works on something already listed is `none`**: reading the body of a reply, the rows of a
+  reader, a call marked `read_elsewhere`.
+- **An effect is "retried by" a call** when `given_to` leads to one whose kind is `retry`.
+- **The kind comes from the name.** `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
+  the quote.
+- **Few rules for packages are covered by the repository's tests**: Polly's, and how MediatR's events
+  are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
+  StackExchange.Redis, Confluent.Kafka, RabbitMQ.Client, MassTransit and SignalR. Those left (SqlClient, Azure, AWS, Hangfire, Quartz,
+  NServiceBus, gRPC...) were not. A misspelt rule gives `unknown`, which shows.
+
+## 4. The links
+
+Written by a person or an assistant, and read against the sketch.
+
+```json
+{
+  "format": 1,
+  "sketch": "account",
+  "links": [
+    { "effect": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "steps": ["handler.save", "store.saved"] },
+    { "place": "Accounts.App.AccountStore.SaveAsync > catch DbException#1", "paths": 1,
+      "quote": "catch (DbException)", "steps": ["store.refused"] }
+  ],
+  "outside": [
+    { "effect": "AccountHandler.CreateAsync > UdpCounters.Add#1 > UdpClient.Send#1",
+      "quote": "udp.Send(line, line.Length)", "why": "counters, nobody reads them back" },
+    { "callee": "Microsoft.Extensions.Logging.*", "why": "logs" }
+  ]
+}
+```
+
+- **Each effect is in `links` or in `outside`, once.** In neither, it is undecided.
+- **`place` decides every path to one call at once**, and `paths` says how many there were. Use it for
+  what the code does there whoever calls: what each save publishes. Use `effect` when the caller
+  matters: two saves may be two steps, and a request may be retried on some paths only.
+- **With another number of paths, the decision is reported as changed.** Without this, a call nobody
+  thought of would hide behind a shared method. The number counts the paths that have an effect.
+- **`effect` comes before `place`, and `place` before `callee`.** A `place` whose paths are all decided
+  by `effect` is stale.
+- **One effect may have several steps**, a request and its replies. Several effects may share a step.
+- **`callee` sets aside unknown calls by name**, never an effect that has a kind.
+- **`quote` is copied from the inventory.** If the call reads otherwise later, the decision is
+  reported as changed. Two identical calls that swap places cannot be told apart.
+- Any object may carry a `note`, which is ignored.
+
+`--json` gives `to_decide`: what is undecided in this form, with the steps to fill in. It is a `place`
+when no path to it is decided, one `effect` each otherwise. Before you keep a `place`, read its paths.
+
+## 5. The report
+
+| Part | Meaning |
+|---|---|
+| UNDECIDED | neither linked nor set aside |
+| CHANGED | decided for a call that reads otherwise now |
+| STALE | a decision whose effect or place is gone, or a `callee` that matches nothing |
+| not followed | for information: a body left out because no class of the loaded projects can run it |
+| steps with no effect | for information: a crash or a lapse has no code |
+| not reached | for information: a method that calls outside and that no entry reaches. A framework may call it: if it is part of the flow, name it as an entry |
+| citations | with a repository, each quote is read again at the inventory's commit |
+
+**The paths to one place are told together when they have the same state and the same decision**, and
+only then: otherwise each group says how many paths it has, and what the others are. The paths that a
+retry may repeat are told apart from the others. Four paths are shown, `--json` has them all.
+
+Exit code: 0 when nothing is undecided, changed or stale and every quote read again is in its lines; 2
+otherwise; 1 on an input error.
+
+**With `--map`** ([trace-format.md](trace-format.md)), each effect names the events to record at its
+lines for a replay, and the report lists the events of the map that no effect gives.
+
+## 6. What it does not see
+
+- **Inside libraries and the database**: a driver's retries, the statements of one save, a stored
+  procedure, a trigger. The call is seen, not what it runs. The example holds such a write on purpose,
+  and the report does not show it.
+- **What the startup code configures**: a retry policy from a package, an interceptor. The handlers
+  written in the code base are in `not_reached`.
+- **Which implementation injection picks**: all those a class can run are followed, so there may be too
+  many effects. If the class is in a project that was not read, its base's body is in `not_followed`.
+- **Reflection, delegates, a `dynamic` receiver**: the call is listed as unknown, not what it runs.
+- **Some retried calls are not marked.** A function is followed from argument to argument and through a
+  local variable assigned once, not through a field, a return value, a condition or a second
+  assignment. A retry written by hand or set up at startup is not seen. No mark does not mean that the
+  call is made once.
+- **Mediators other than MediatR's events**: `ISender.Send`, its pipelines and other libraries stay
+  unknown; their handlers are in `not_reached`. An event built by reflection leads to no handler.
+- **Generated code**: source generators are not run. Their methods are listed as not resolved.
+- **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
+  over, not where it is read. A collection that the code writes itself and reads through
+  `IEnumerable`, `IList` or `IDictionary` is not followed: what it does shows only in `not_reached`.
+- **Properties and operators of libraries**: reads and writes are counted, not listed. Indexers are
+  listed.
+- **Static initializers**: no line calls them. They are in `not_reached`, as `Type.static`.
+- **Order, conditions and values.** The inventory says that a call exists, not when it runs. Trace
+  replay looks at that.
+
+**Nothing undecided does not prove that the model is complete.** A link is a claim: nothing checks
+that the step models the effect well.

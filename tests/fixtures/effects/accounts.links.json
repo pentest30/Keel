@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "sketch": "account",
+  "note": "Links the effects of the accounts program to the account sketch. The audit request and the UDP counter are left out on purpose: the inventory must show them.",
+  "links": [
+    { "effect": "AccountHandler.CreateAsync",
+      "quote": "public async Task<string> CreateAsync(string name, CancellationToken stop)",
+      "steps": ["handler.end"] },
+    { "effect": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "quote": "http.SendAsync(request, stop)",
+      "steps": ["handler.find", "remote.absent", "remote.found"] },
+    { "effect": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "quote": "http.SendAsync(request, stop)",
+      "steps": ["handler.create", "remote.created", "remote.conflict"] },
+    { "effect": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > catch TaskCanceledException#1",
+      "quote": "catch (TaskCanceledException)",
+      "steps": ["remote.timeout"] },
+    { "effect": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "quote": "http.SendAsync(request, stop)",
+      "steps": ["handler.find_again", "remote.absent_again", "remote.found"] },
+    { "effect": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "steps": ["handler.save", "store.saved"] },
+    { "effect": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > catch DbException#1",
+      "quote": "catch (DbException)",
+      "steps": ["store.refused"] }
+  ],
+  "outside": []
+}

@@ -1,0 +1,54 @@
+# What the reader must list for tests/fixtures/effects/constructs, written before it was run on it.
+# The lines of Flow.Shares and Flow.Borrows were added later, in the same way.
+# Corrected after a run: the order of the `not reached` lines, which come by line of the source; and
+# the base constructor of FileTrace, no longer listed as not reached but where FileTrace is created.
+# form | id | callee | flags. `loop`: on a path that a loop repeats. `unresolved`: see the inventory.
+entry | Flow.Run | Constructs.Flow.Run |
+call | Flow.Run > IQueryable.GetEnumerator#1 | System.Linq.IQueryable.GetEnumerator |
+call | Flow.Run > File.Delete#1 | System.IO.File.Delete | loop
+call | Flow.Run > IQueryable.GetEnumerator#2 | System.Linq.IQueryable.GetEnumerator |
+call | Flow.Run > Queryable.Where#1 | System.Linq.Queryable.Where |
+call | Flow.Run > IQueryable.GetEnumerator#3 | System.Linq.IQueryable.GetEnumerator |
+call | Flow.Run > Enumerable.ToList#1 | System.Linq.Enumerable.ToList |
+call | Flow.Run > NumberStep.Do#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Run > INobody.Knows#1 | Constructs.INobody.Knows | unresolved
+call | Flow.Run > Base.Work#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Run > Derived.Work#1 > Base.Work#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Run > Derived.Work#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Run > Flow.Latest.get#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Flow.Run > Flow.Again#1 > Flow.Once#1 > File.Delete#1 | System.IO.File.Delete | loop
+recursion | Flow.Run > Flow.Again#1 > Flow.Once#1 > Flow.Again#1 | Constructs.Flow.Again | loop
+call | Flow.Run > Func.Invoke#1 | System.Func.Invoke |
+call | Flow.Run > ?Send#1 | ?Send | unresolved
+call | Flow.Run > List.ForEach#1 | System.Collections.Generic.List.ForEach |
+call | Flow.Run > Flow.Remove#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Run > ?Missing#1 | ?Missing | unresolved
+call | Flow.Run > File.Delete#2 | System.IO.File.Delete |
+entry | Flow.Catches | Constructs.Flow.Catches |
+call | Flow.Catches > Held.Dispose#1 > Stream.Dispose#1 | System.IO.Stream.Dispose |
+call | Flow.Catches > Held.new#1 > File.OpenRead#1 | System.IO.File.OpenRead |
+call | Flow.Catches > InvalidOperationException.new#1 | System.InvalidOperationException.new |
+catch | Flow.Catches > catch TimeoutException#1 | System.TimeoutException |
+call | Flow.Catches > Queryable.Any#1 | System.Linq.Queryable.Any |
+catch | Flow.Catches > catch Exception#1 | System.Exception |
+call | Flow.Catches > Queryable.Any#2 | System.Linq.Queryable.Any |
+entry | Flow.Shares | Constructs.Flow.Shares |
+call | Flow.Shares > Monitor.Enter#1 | System.Threading.Monitor.Enter |
+call | Flow.Shares > Flow.Remove#1 > File.Delete#1 | System.IO.File.Delete |
+entry | Flow.Borrows | Constructs.Flow.Borrows |
+call | Flow.Borrows > TextWriter.WriteLine#1 | System.IO.TextWriter.WriteLine |
+call | Flow.Borrows > FileTrace.WriteLine#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+call | Flow.Borrows > IProgress.Report#1 | System.IProgress.Report |
+call | Flow.Borrows > FileProgress.Report#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Borrows > Timer.Elapsed.add#1 | System.Timers.Timer.Elapsed.add |
+call | Flow.Borrows > Flow.OnTick#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Borrows > ConcurrentDictionary.Item.set#1 | System.Collections.Concurrent.ConcurrentDictionary.Item.set |
+call | Flow.Borrows > ConcurrentDictionary.Item.get#1 | System.Collections.Concurrent.ConcurrentDictionary.Item.get |
+call | Flow.Borrows > ?T.new#1 | ?T.new | unresolved
+call | Flow.Borrows > Object.ToString#1 | System.Object.ToString |
+call | Flow.Borrows > FileTrace.new#1 > StringWriter.new#1 | System.IO.StringWriter.new |
+not reached | Flow.static | System.Threading.Timer.new |
+not reached | Flow.new | System.Collections.Concurrent.ConcurrentDictionary.new |
+not reached | Flow.new | System.IO.File.OpenRead |
+not reached | FileTrace.ToString | System.IO.File.ReadAllText |
+not reached | TextStep.Do | System.IO.File.Delete |

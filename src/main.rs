@@ -90,6 +90,16 @@ USAGE:
                                     explain, or inconclusive. Without --design, the design as
                                     built. Exit code: 0 if every trace is compatible, 2
                                     otherwise. --json adds a path of the model per trace.
+  keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
+                                    Ties what a code base does outside (docs/effects-format.md)
+                                    to the steps of a sketch. The effects file is written by a
+                                    reader of the code (tools/csharp-effects for C#); the links
+                                    file ties each effect to steps, or sets it aside with a
+                                    reason. An effect with neither is shown as undecided. With
+                                    a repository, reads each quote again at the inventory's
+                                    commit. --map adds the events to record at each effect, for
+                                    a replay. Exit code: 0 if every effect is decided, 2
+                                    otherwise. No verdict changes.
   keel sketch check <file>          Reads a sketch file (docs/sketch-format.md) and lists
                                     every error with the path of its field, or says how many
                                     designs, kinds of step and hypotheses it has.
@@ -199,6 +209,9 @@ fn main() -> ExitCode {
         }
         Some("sketch") if args.get(1).map(String::as_str) == Some("replay") => {
             sketch_replay(&args[2..])
+        }
+        Some("sketch") if args.get(1).map(String::as_str) == Some("effects") => {
+            sketch_effects(&args[2..])
         }
         Some("sketch") if args.get(1).is_some_and(|a| a.ends_with(".json")) => {
             sketch_file_run(&args[1..])
@@ -1305,6 +1318,107 @@ fn sketch_replay(args: &[String]) -> ExitCode {
         print!("{}", render(&r));
     }
     if r.incompatible + r.inconclusive == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
+/// `keel sketch effects <sketch> <links> <effects> [<repository>]`: ties the effects of a
+/// code base to the steps of a sketch. Exit code 0 when every one is decided, 2 otherwise,
+/// 1 on an input error.
+fn sketch_effects(args: &[String]) -> ExitCode {
+    use keel::effects::{Inventory, Links, render, report};
+    let fail = |msg: &str| {
+        eprintln!("{msg}\n\n{USAGE}");
+        ExitCode::from(1)
+    };
+    let mut files = Vec::new();
+    let mut map = None;
+    let mut as_json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--map" => match it.next() {
+                Some(m) => map = Some(m),
+                None => return fail("--map takes a file"),
+            },
+            _ if a.starts_with("--") => return fail(&format!("unknown option {a}")),
+            _ => files.push(a),
+        }
+    }
+    let (sketch, links, effects, repository) = match files[..] {
+        [s, l, e] => (s, l, e, None),
+        [s, l, e, r] => (s, l, e, Some(r)),
+        _ => {
+            return fail(
+                "keel sketch effects takes a sketch, a links file, an inventory and, to read the quotes again, a repository",
+            );
+        }
+    };
+    let input_error = |file: &str, e: &dyn std::fmt::Display| {
+        eprintln!("{file}: {e}");
+        ExitCode::from(1)
+    };
+    let read = |file: &String| {
+        std::fs::read_to_string(file).map_err(|e| eprintln!("cannot read {file}: {e}"))
+    };
+    let (Ok(sketch_text), Ok(links_text), Ok(effects_text)) =
+        (read(sketch), read(links), read(effects))
+    else {
+        return ExitCode::from(1);
+    };
+    let compiled = match keel::sketch_file::compile(&sketch_text) {
+        Ok(s) => s,
+        Err(errs) => {
+            errs.iter().for_each(|e| eprintln!("{sketch}: {e}"));
+            return ExitCode::from(1);
+        }
+    };
+    let inventory = match Inventory::parse(&effects_text) {
+        Ok(i) => i,
+        Err(e) => return input_error(effects, &e),
+    };
+    let links = match Links::parse(&links_text, &compiled) {
+        Ok(l) => l,
+        Err(errs) => {
+            errs.iter().for_each(|e| eprintln!("{links}: {e}"));
+            return ExitCode::from(1);
+        }
+    };
+    let model = match map {
+        None => None,
+        Some(file) => {
+            let Ok(text) = read(file) else {
+                return ExitCode::from(1);
+            };
+            match keel::sketch_replay::model(&sketch_text, &text) {
+                Ok(m) => Some(m),
+                Err(errs) => {
+                    errs.iter().for_each(|e| eprintln!("{file}: {e}"));
+                    return ExitCode::from(1);
+                }
+            }
+        }
+    };
+    let mut at = repository.map(|dir| {
+        move |rev: &str, path: &str| keel::sourcing::git_show(std::path::Path::new(dir), rev, path)
+    });
+    let r = report(
+        &sketch_text,
+        &compiled,
+        &links,
+        &inventory,
+        model.as_ref(),
+        at.as_mut().map(|f| f as keel::effects::Read),
+    );
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", render(&r));
+    }
+    if r.settled() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(2)

@@ -1,0 +1,383 @@
+{
+  "format": 1,
+  "program": "accounts",
+  "commit": "v1",
+  "entries": [
+    "Accounts.AccountHandler.CreateAsync"
+  ],
+  "read": {
+    "projects": 2,
+    "files": 7,
+    "methods_reached": 10,
+    "properties": 15,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "AccountHandler.CreateAsync",
+      "place": "Accounts.AccountHandler.CreateAsync",
+      "form": "entry",
+      "callee": "Accounts.AccountHandler.CreateAsync",
+      "source": "src/Accounts.Core/AccountHandler.cs",
+      "line": 6,
+      "quote": "public async Task<string> CreateAsync(string name, CancellationToken stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > Uri.EscapeDataString#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > Uri.EscapeDataString#1",
+      "form": "call",
+      "callee": "System.Uri.EscapeDataString",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 10,
+      "quote": "Uri.EscapeDataString(name)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpResponseMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpResponseMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 11,
+      "quote": "answer = await SendAsync(HttpMethod.Get, path, null, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "request = new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 43,
+      "quote": "new StringContent(body)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.SendAsync",
+      "overrides": [
+        "System.Net.Http.HttpMessageInvoker.SendAsync"
+      ],
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 46,
+      "quote": "http.SendAsync(request, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#1 > HttpContent.ReadAsStringAsync#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpContent.ReadAsStringAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpContent.ReadAsStringAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 14,
+      "quote": "answer.Content.ReadAsStringAsync(stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.CreateAsync > HttpResponseMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpResponseMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 21,
+      "quote": "answer = await SendAsync(HttpMethod.Post, \"accounts\", name, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "request = new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 43,
+      "quote": "new StringContent(body)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.SendAsync",
+      "overrides": [
+        "System.Net.Http.HttpMessageInvoker.SendAsync"
+      ],
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 46,
+      "quote": "http.SendAsync(request, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > HttpContent.ReadAsStringAsync#1",
+      "place": "Accounts.App.RemoteAccounts.CreateAsync > HttpContent.ReadAsStringAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpContent.ReadAsStringAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 24,
+      "quote": "answer.Content.ReadAsStringAsync(stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.CreateAsync#1 > catch TaskCanceledException#1",
+      "place": "Accounts.App.RemoteAccounts.CreateAsync > catch TaskCanceledException#1",
+      "form": "catch",
+      "callee": "System.Threading.Tasks.TaskCanceledException",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 26,
+      "quote": "catch (TaskCanceledException)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > Uri.EscapeDataString#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > Uri.EscapeDataString#1",
+      "form": "call",
+      "callee": "System.Uri.EscapeDataString",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 10,
+      "quote": "Uri.EscapeDataString(name)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpResponseMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpResponseMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 11,
+      "quote": "answer = await SendAsync(HttpMethod.Get, path, null, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "request = new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 43,
+      "quote": "new StringContent(body)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.SendAsync",
+      "overrides": [
+        "System.Net.Http.HttpMessageInvoker.SendAsync"
+      ],
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 46,
+      "quote": "http.SendAsync(request, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.FindAsync#2 > HttpContent.ReadAsStringAsync#1",
+      "place": "Accounts.App.RemoteAccounts.FindAsync > HttpContent.ReadAsStringAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpContent.ReadAsStringAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 14,
+      "quote": "answer.Content.ReadAsStringAsync(stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbConnection.DisposeAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbConnection.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.DisposeAsync",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 13,
+      "quote": "connection = await database.OpenConnectionAsync(stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbDataSource.OpenConnectionAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbDataSource.OpenConnectionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbDataSource.OpenConnectionAsync",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 13,
+      "quote": "database.OpenConnectionAsync(stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.DisposeAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbCommand.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.DisposeAsync",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 14,
+      "quote": "command = connection.CreateCommand()"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 14,
+      "quote": "connection.CreateCommand()"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.CreateParameter#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbCommand.CreateParameter#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.CreateParameter",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 17,
+      "quote": "command.CreateParameter()"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbParameterCollection.Add#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbParameterCollection.Add#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbParameterCollection.Add",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 20,
+      "quote": "command.Parameters.Add(parameter)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 21,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > AccountStore.SaveAsync#1 > catch DbException#1",
+      "place": "Accounts.App.AccountStore.SaveAsync > catch DbException#1",
+      "form": "catch",
+      "callee": "System.Data.Common.DbException",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "line": 24,
+      "quote": "catch (DbException)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > HttpResponseMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.AuditAsync > HttpResponseMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpResponseMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 34,
+      "quote": "answer = await SendAsync(HttpMethod.Post, \"audit\", id, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.Dispose#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.Dispose#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.Dispose",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "request = new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > HttpRequestMessage.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpRequestMessage.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpRequestMessage.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 40,
+      "quote": "new HttpRequestMessage(method, path)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > StringContent.new#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 43,
+      "quote": "new StringContent(body)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > RemoteAccounts.AuditAsync#1 > RemoteAccounts.SendAsync#1 > HttpClient.SendAsync#1",
+      "place": "Accounts.App.RemoteAccounts.SendAsync > HttpClient.SendAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.SendAsync",
+      "overrides": [
+        "System.Net.Http.HttpMessageInvoker.SendAsync"
+      ],
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "line": 46,
+      "quote": "http.SendAsync(request, stop)"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > UdpCounters.Add#1 > Encoding.GetBytes#1",
+      "place": "Accounts.App.UdpCounters.Add > Encoding.GetBytes#1",
+      "form": "call",
+      "callee": "System.Text.Encoding.GetBytes",
+      "source": "src/Accounts.App/UdpCounters.cs",
+      "line": 11,
+      "quote": "Encoding.UTF8.GetBytes(name + \":1|c\")"
+    },
+    {
+      "id": "AccountHandler.CreateAsync > UdpCounters.Add#1 > UdpClient.Send#1",
+      "place": "Accounts.App.UdpCounters.Add > UdpClient.Send#1",
+      "form": "call",
+      "callee": "System.Net.Sockets.UdpClient.Send",
+      "source": "src/Accounts.App/UdpCounters.cs",
+      "line": 12,
+      "quote": "udp.Send(line, line.Length)"
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "Startup.Build",
+      "source": "src/Accounts.App/Startup.cs",
+      "line": 10,
+      "callees": [
+        "System.Net.Http.HttpClient.new",
+        "System.Net.Http.HttpClientHandler.new"
+      ]
+    },
+    {
+      "member": "TraceHandler.SendAsync",
+      "source": "src/Accounts.App/TraceHandler.cs",
+      "line": 9,
+      "callees": [
+        "System.IO.File.AppendAllTextAsync",
+        "System.Net.Http.DelegatingHandler.SendAsync"
+      ]
+    }
+  ]
+}

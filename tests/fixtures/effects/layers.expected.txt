@@ -1,0 +1,125 @@
+# What the reader must list for tests/fixtures/effects/layers, written before the reader knew any of
+# these shapes, and before it was run on them.
+# Corrected after a run: `Object.new`, which a declared constructor runs. The reader listed it before.
+# Flow.Doubts was added later, with the reader's own changes, so its lines were not written blind: a
+# delegate declared in the code, a variable assigned twice, whose function is not followed, and an
+# event that no class handles.
+# form | id | callee | flags | the library calls it is handed to, by place
+# `read_elsewhere`: the function it runs is written where the caller hands it over.
+# `approximate`: on a path chosen by a rule that may be wrong. The others: see constructs.expected.txt.
+entry | Flow.Saves | Layers.Flow.Saves | |
+call | Flow.Saves > UnitOf.Save#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | |
+call | Flow.Saves > UnitOf.Save#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Saves > IAudit.Write#1 | Layers.IAudit.Write | unresolved |
+call | Flow.Saves > Gate.Open#1 | Layers.Gate.Open | unresolved |
+call | Flow.Saves > Gate.Close#1 > File.Create#1 | System.IO.File.Create | |
+call | Flow.Saves > TextWriter.WriteLine#1 | System.IO.TextWriter.WriteLine | |
+call | Flow.Saves > UnitOf.Save#2 > File.ReadAllText#1 | System.IO.File.ReadAllText | |
+call | Flow.Saves > UnitOf.Save#2 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+entry | Flow.Retries | Layers.Flow.Retries | |
+call | Flow.Retries > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > Steps.RunAsync#1 > Func.Invoke#1 | System.Func.Invoke | read_elsewhere | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Retries > HttpShop.OrderAsync#1 > HttpClient.PostAsync#1 | System.Net.Http.HttpClient.PostAsync | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#2 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > Steps.RunAsync#2 > Func.Invoke#1 | System.Func.Invoke | read_elsewhere | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#2 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Retries > HttpShop.BillAsync#1 > HttpClient.GetAsync#1 | System.Net.Http.HttpClient.GetAsync | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > Func.Invoke#1 | System.Func.Invoke | read_elsewhere | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.AgainAsync#1 > Steps.RunAsync#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Retries > HttpShop.BillAsync#2 > HttpClient.GetAsync#1 | System.Net.Http.HttpClient.GetAsync | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#3 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > Steps.RunAsync#3 > Func.Invoke#1 | System.Func.Invoke | read_elsewhere | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#3 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Retries > HttpShop.OrderAsync#2 > HttpClient.PostAsync#1 | System.Net.Http.HttpClient.PostAsync | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#4 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > Steps.RunAsync#4 > Func.Invoke#1 | System.Func.Invoke | read_elsewhere | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#4 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Retries > Steps.RunAsync#5 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > Steps.RunAsync#5 > Func.Invoke#1 | System.Func.Invoke | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > Steps.RunAsync#5 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Retries > Steps.OnceAsync#1 > Func.Invoke#1 | System.Func.Invoke | read_elsewhere |
+call | Flow.Retries > HttpShop.OrderAsync#3 > HttpClient.PostAsync#1 | System.Net.Http.HttpClient.PostAsync | |
+call | Flow.Retries > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Retries > HttpShop.BillAsync#3 > HttpClient.GetAsync#1 | System.Net.Http.HttpClient.GetAsync | | Layers.Flow.Retries > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Retries > HttpShop.OrderAsync#4 > HttpClient.PostAsync#1 | System.Net.Http.HttpClient.PostAsync | |
+call | Flow.Retries > HttpShop.BillAsync#4 > HttpClient.GetAsync#1 | System.Net.Http.HttpClient.GetAsync | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+entry | Flow.Relays | Layers.Flow.Relays | |
+call | Flow.Relays > Relay.Send#1 > Relay.Deliver#1 > FileBus.Publish#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | |
+call | Flow.Relays > Relay.Send#1 > ?Choose#1 | ?Choose | unresolved |
+call | Flow.Relays > Relay.Send#1 > Note.new#1 > Object.new#1 | System.Object.new | |
+call | Flow.Relays > Relay.Send#1 > Note.new#1 > File.Create#1 | System.IO.File.Create | |
+entry | Flow.Publishes | Layers.Flow.Publishes | |
+call | Flow.Publishes > IPublisher.Publish#1 | MediatR.IPublisher.Publish | |
+call | Flow.Publishes > EveryEventHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Publishes > OrderPlacedHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | |
+call | Flow.Publishes > OrderPlacedHandler.Handle#1 > OrderPlacedHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | |
+call | Flow.Publishes > OrderPlacedHandler.Handle#1 > EventHandlerOf.After#1 > File.Delete#1 | System.IO.File.Delete | |
+call | Flow.Publishes > Pending.Add#1 > List.Add#1 | System.Collections.Generic.List.Add | |
+call | Flow.Publishes > Pending.SendAsync#1 > List.GetEnumerator#1 | System.Collections.Generic.List.GetEnumerator | |
+call | Flow.Publishes > Pending.SendAsync#1 > IPublisher.Publish#1 | MediatR.IPublisher.Publish | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > EveryEventHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > OrderBilledHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > OrderBilledHandler.Handle#1 > OrderBilledHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > OrderBilledHandler.Handle#1 > OrderBilledHandler.After#1 > File.Create#1 | System.IO.File.Create | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > OrderPlacedHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > OrderPlacedHandler.Handle#1 > EventHandlerOf.After#1 > File.Delete#1 | System.IO.File.Delete | loop approximate |
+call | Flow.Publishes > Pending.SendAsync#1 > Activator.CreateInstance#1 | System.Activator.CreateInstance | |
+call | Flow.Publishes > Pending.SendAsync#1 > Type.MakeGenericType#1 | System.Type.MakeGenericType | |
+call | Flow.Publishes > Pending.SendAsync#1 > IPublisher.Publish#2 | MediatR.IPublisher.Publish | approximate |
+entry | Flow.Doubts | Layers.Flow.Doubts | |
+call | Flow.Doubts > Notify.Invoke#1 | Layers.Notify.Invoke | |
+call | Flow.Doubts > HttpShop.BillAsync#1 > HttpClient.GetAsync#1 | System.Net.Http.HttpClient.GetAsync | |
+call | Flow.Doubts > HttpShop.OrderAsync#1 > HttpClient.PostAsync#1 | System.Net.Http.HttpClient.PostAsync | |
+call | Flow.Doubts > Steps.RunAsync#1 > ResiliencePipeline.ExecuteAsync#1 | Polly.ResiliencePipeline.ExecuteAsync | |
+call | Flow.Doubts > Steps.RunAsync#1 > Func.Invoke#1 | System.Func.Invoke | | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+call | Flow.Doubts > Steps.RunAsync#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | |
+call | Flow.Doubts > Pending.Tell#1 > IPublisher.Publish#1 | MediatR.IPublisher.Publish | approximate |
+# A body left out because no concrete class of the loaded projects can run it.
+not followed | TenantUnit.Save
+not followed | FileAudit.Write
+not followed | Gate.Open
+not followed | Tee.WriteLine
+not reached | OrderDroppedHandler.Handle | System.IO.File.Delete |
+not reached | Relay.Choose | System.IO.File.Delete |
+not reached | Relay.Choose | System.IO.File.Delete |
+not reached | TenantUnit.Save | System.IO.File.WriteAllText |
+not reached | FileAudit.Write | System.IO.File.AppendAllText |
+not reached | Gate.Open | System.IO.File.Delete |
+not reached | Tee.WriteLine | System.IO.File.AppendAllText |
+# What is left to decide with no decision at all, one line per place in the code: kind | paths | place.
+place | entry | 1 | Layers.Flow.Saves
+place | file | 2 | Layers.UnitOf.Save > File.ReadAllText#1
+place | file | 2 | Layers.UnitOf.Save > File.WriteAllText#1
+place | unknown | 1 | Layers.Flow.Saves > IAudit.Write#1
+place | unknown | 1 | Layers.Flow.Saves > Gate.Open#1
+place | file | 1 | Layers.Gate.Close > File.Create#1
+place | unknown | 1 | Layers.Flow.Saves > TextWriter.WriteLine#1
+place | entry | 1 | Layers.Flow.Retries
+place | retry | 7 | Layers.Steps.RunAsync > ResiliencePipeline.ExecuteAsync#1
+place | file | 7 | Layers.Steps.RunAsync > File.WriteAllText#1
+place | http | 5 | Layers.HttpShop.OrderAsync > HttpClient.PostAsync#1
+place | http | 5 | Layers.HttpShop.BillAsync > HttpClient.GetAsync#1
+place | unknown | 2 | Layers.Steps.RunAsync > Func.Invoke#1
+place | retry | 1 | Layers.Flow.Retries > ResiliencePipeline.ExecuteAsync#1
+place | entry | 1 | Layers.Flow.Relays
+place | file | 1 | Layers.FileBus.Publish > File.AppendAllText#1
+place | unknown | 1 | Layers.Relay.Send > ?Choose#1
+place | file | 1 | Layers.Note.new > File.Create#1
+place | entry | 1 | Layers.Flow.Publishes
+place | unknown | 1 | Layers.Flow.Publishes > IPublisher.Publish#1
+place | file | 2 | Layers.EveryEventHandler.Handle > File.WriteAllText#1
+place | file | 3 | Layers.EventHandlerOf.Handle > File.AppendAllText#1
+place | file | 2 | Layers.OrderPlacedHandler.Map > File.ReadAllText#1
+place | file | 2 | Layers.EventHandlerOf.After > File.Delete#1
+place | unknown | 1 | Layers.Pending.SendAsync > IPublisher.Publish#1
+place | file | 1 | Layers.OrderBilledHandler.Map > File.ReadAllText#1
+place | file | 1 | Layers.OrderBilledHandler.After > File.Create#1
+place | unknown | 1 | Layers.Pending.SendAsync > Activator.CreateInstance#1
+place | unknown | 1 | Layers.Pending.SendAsync > Type.MakeGenericType#1
+place | unknown | 1 | Layers.Pending.SendAsync > IPublisher.Publish#2
+place | entry | 1 | Layers.Flow.Doubts
+place | unknown | 1 | Layers.Flow.Doubts > Notify.Invoke#1
+place | unknown | 1 | Layers.Pending.Tell > IPublisher.Publish#1

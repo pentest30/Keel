@@ -1,0 +1,345 @@
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Keel.CSharpEffects;
+
+/// <summary>
+/// Follows the calls from the entry methods. A call that leaves the code is listed once per
+/// path that leads to it, so that two uses of one wrapper stay apart.
+/// </summary>
+public sealed class Walker(Code code, Repository repository, int maxCalls)
+{
+    private const int LongestQuote = 160;
+
+    // A method as a path reaches it, on an object of the class As when it is known.
+    private sealed record Node(IMethodSymbol Method, INamedTypeSymbol? As)
+    {
+        public string Key { get; } = Bodies.Key(Method, As);
+    }
+
+    // What a path has gone through: a loop, the calls its functions are handed to, a guess; and
+    // the parameters that hold a function of the code.
+    private sealed record Way(bool Loop, IReadOnlyList<string> GivenTo, string? Approximate, IReadOnlyList<int> Functions);
+
+    private readonly Bodies _bodies = new(code);
+    private readonly Mediator _mediator = new(code);
+    private readonly List<Call> _calls = [];
+    private readonly Dictionary<string, INamedTypeSymbol> _events = [];
+    private readonly Dictionary<string, Node> _reached = [];
+    private readonly Dictionary<string, IReadOnlyList<(Site Site, string Hop)>> _sites = [];
+    private readonly Dictionary<(string Method, int Parameter), IReadOnlyList<string>> _handed = [];
+    private readonly HashSet<string> _leads = [];
+    private readonly HashSet<string> _onPath = [];
+
+    public Inventory Walk(string program, IReadOnlyList<string> entries, IReadOnlyList<CSharpCompilation> compilations, IReadOnlyList<string> missing)
+    {
+        var starts = entries.Select(Find).ToList();
+        Reach(starts);
+        foreach (var start in starts)
+        {
+            var id = Names.Short(start);
+            if (_calls.Any(c => c.Id == id))
+            {
+                throw new InputError($"two entries are named {id}: read them one at a time");
+            }
+
+            _calls.Add(Entry(start, id));
+            Follow(new Node(start, null), id, new Way(false, [], null, []));
+        }
+
+        var bodies = _reached.Values.DistinctBy(n => Code.Key(n.Method)).Select(BodyOf).ToList();
+        var files = compilations.SelectMany(c => c.SyntaxTrees).Count(t => !repository.IsGenerated(t.FilePath));
+        var errors = compilations.Sum(c => c.GetDiagnostics().Count(d => d.Severity == DiagnosticSeverity.Error));
+        var scope = new ReadScope(
+            compilations.Count,
+            files,
+            bodies.Count,
+            bodies.Sum(b => b.Properties),
+            bodies.Sum(b => b.Operators),
+            errors,
+            missing.Count > 0 ? [.. missing.Distinct().Order(StringComparer.Ordinal)] : null);
+        return new Inventory(1, program, repository.Commit, entries, scope, _calls, NotFollowed(_reached.Values.Select(BodyOf)), NotReached());
+    }
+
+    private List<NotFollowed>? NotFollowed(IEnumerable<Body> bodies)
+    {
+        var left = bodies.SelectMany(b => b.Left).DistinctBy(Code.Key).Select(m =>
+        {
+            var node = m.DeclaringSyntaxReferences[0].GetSyntax();
+            var at = (node as MethodDeclarationSyntax)?.Identifier.SpanStart ?? node.SpanStart;
+            return new NotFollowed(
+                Names.Short(m),
+                repository.Relative(node.SyntaxTree.FilePath),
+                node.SyntaxTree.GetText().Lines.GetLineFromPosition(at).LineNumber + 1,
+                Bodies.NoClass);
+        });
+        List<NotFollowed> all =
+            [.. left.OrderBy(n => n.Source, StringComparer.Ordinal).ThenBy(n => n.Line).ThenBy(n => n.Member, StringComparer.Ordinal)];
+        return all.Count > 0 ? all : null;
+    }
+
+    private IMethodSymbol Find(string entry)
+    {
+        var open = entry.IndexOf('(');
+        var name = open < 0 ? entry : entry[..open];
+        var found = code.Methods.Values.Where(m => Names.Full(m) == name && !m.IsAbstract).ToList();
+        if (open >= 0)
+        {
+            found = [.. found.Where(m => Names.Signature(m) == entry.Replace(" ", ""))];
+        }
+
+        return found switch
+        {
+            [var only] => only,
+            [] => throw new InputError($"no method {entry} with a body in the loaded projects"),
+            _ => throw new InputError(
+                $"several methods are named {entry}; give one of:\n  {string.Join("\n  ", found.Select(Names.Signature))}"),
+        };
+    }
+
+    private Body BodyOf(Node n) => _bodies.Of(n.Method, n.As);
+
+    private Node To(Site site) => new(code.Methods[site.Follow!], site.As);
+
+    // The sites of a body with their hop: each name numbered, the handlers of an event added.
+    private IReadOnlyList<(Site Site, string Hop)> Sites(Node node)
+    {
+        if (!_sites.TryGetValue(node.Key, out var sites))
+        {
+            var counts = new Dictionary<string, int>();
+            _sites[node.Key] = sites =
+            [
+                .. BodyOf(node).Sites.SelectMany(s => _mediator.Expand(s, _events.Values))
+                    .Select(s => (s, $" > {s.Name}#{counts[s.Name] = counts.GetValueOrDefault(s.Name) + 1}")),
+            ];
+        }
+
+        return sites;
+    }
+
+    // The methods the entries reach, and among them those that lead to a line of the inventory:
+    // the others are not walked again for each path. A handler may build an event that leads to
+    // another handler: again until no event is new.
+    private void Reach(IReadOnlyList<IMethodSymbol> starts)
+    {
+        var callers = new Dictionary<string, List<string>>();
+        int events;
+        do
+        {
+            events = _events.Count;
+            callers.Clear();
+            _reached.Clear();
+            _sites.Clear();
+            var next = new Stack<Node>(starts.Select(s => new Node(s, null)));
+            while (next.TryPop(out var node))
+            {
+                if (!_reached.TryAdd(node.Key, node))
+                {
+                    continue;
+                }
+
+                foreach (var e in BodyOf(node).Events)
+                {
+                    _events.TryAdd(e.ToDisplayString(), e);
+                }
+
+                foreach (var (site, _) in Sites(node).Where(s => s.Site.Follow is not null))
+                {
+                    var to = To(site);
+                    if (!callers.TryGetValue(to.Key, out var from))
+                    {
+                        callers[to.Key] = from = [];
+                    }
+
+                    from.Add(node.Key);
+                    next.Push(to);
+                }
+            }
+        }
+        while (_events.Count > events);
+
+        var up = new Stack<string>(_reached.Values.Where(n => Sites(n).Any(s => s.Site.Follow is null)).Select(n => n.Key));
+        _leads.UnionWith(up);
+        while (up.TryPop(out var key))
+        {
+            foreach (var c in callers.GetValueOrDefault(key) ?? [])
+            {
+                if (_leads.Add(c))
+                {
+                    up.Push(c);
+                }
+            }
+        }
+    }
+
+    private void Follow(Node node, string path, Way way)
+    {
+        _onPath.Add(node.Key);
+        var here = code.NameOf(node.Method);
+        foreach (var (site, hop) in Sites(node))
+        {
+            var id = path + hop;
+            var next = new Way(
+                way.Loop || site.Loop,
+                [.. way.GivenTo.Concat(site.HandedTo.SelectMany(u => Places(node, u))).Distinct()],
+                site.Approximate ?? way.Approximate,
+                [.. site.Functions.Where(f => f.From is not { } p || way.Functions.Contains(p)).Select(f => f.Parameter)]);
+            if (site.Follow is null)
+            {
+                List(site, id, here + hop, site.Form, next, site.Runs is { } p && way.Functions.Contains(p));
+            }
+            else if (To(site) is var to && _onPath.Contains(to.Key))
+            {
+                List(site, id, here + hop, "recursion", next, false);
+            }
+            else if (_leads.Contains(to.Key))
+            {
+                Follow(to, id, next);
+            }
+        }
+
+        _onPath.Remove(node.Key);
+    }
+
+    // The library calls that a function handed over ends in, by their places.
+    private IEnumerable<string> Places(Node node, Use use)
+    {
+        if (use.Method is null)
+        {
+            return Sites(node)
+                .Where(s => s.Site.Follow is null && s.Site.Node == use.Call)
+                .Select(s => code.NameOf(node.Method) + s.Hop)
+                .Take(1);
+        }
+
+        var start = (use.Method, use.Parameter);
+        if (_handed.TryGetValue(start, out var known))
+        {
+            return known;
+        }
+
+        // Two methods may hand a function to each other: every parameter it reaches is read once.
+        var places = new List<string>();
+        var seen = new HashSet<(string, int)> { start };
+        var next = new Queue<(string Method, int Parameter)>(seen);
+        while (next.TryDequeue(out var at))
+        {
+            var to = new Node(code.Methods[at.Method], null);
+            foreach (var u in BodyOf(to).Parameters[at.Parameter])
+            {
+                if (u.Method is null)
+                {
+                    places.AddRange(Places(to, u));
+                }
+                else if (seen.Add((u.Method, u.Parameter)))
+                {
+                    next.Enqueue((u.Method, u.Parameter));
+                }
+            }
+        }
+
+        return _handed[start] = [.. places.Distinct()];
+    }
+
+    private void List(Site site, string id, string place, string form, Way way, bool readElsewhere)
+    {
+        if (_calls.Count >= maxCalls)
+        {
+            throw new InputError(
+                $"more than {maxCalls} calls and paths: nothing is written, since a cut list would hide effects. Read fewer entries, or raise --max-calls.");
+        }
+
+        var (line, end, quote) = Excerpt(site.Tree, site.Start, site.End, site.At);
+        _calls.Add(new Call(
+            id, place, form, site.Callee, site.Overrides, repository.Relative(site.Tree.FilePath), line, end, quote,
+            way.Loop, site.Unresolved, way.GivenTo.Count > 0 ? way.GivenTo : null, readElsewhere, way.Approximate));
+    }
+
+    private Call Entry(IMethodSymbol method, string id)
+    {
+        var node = method.DeclaringSyntaxReferences[0].GetSyntax();
+        var (start, end) = node switch
+        {
+            BaseMethodDeclarationSyntax m => (
+                m.AttributeLists.LastOrDefault()?.Span.End ?? m.SpanStart,
+                m.Body?.SpanStart ?? m.ExpressionBody?.SpanStart ?? m.Span.End),
+            _ => (node.SpanStart, node.Span.End),
+        };
+        var (line, last, quote) = Excerpt(node.SyntaxTree, start, end, start);
+        return new Call(
+            id, code.NameOf(method), "entry", Names.Full(method), null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
+            false, null, null, false, null);
+    }
+
+    // The code at a span, on one line. A long call is quoted from its name.
+    private static (int Line, int? End, string Quote) Excerpt(SyntaxTree tree, int start, int end, int name)
+    {
+        var text = tree.GetText();
+        string Squeezed() => string.Join(' ', text.ToString(new(start, end - start))
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (Squeezed() is { Length: > LongestQuote })
+        {
+            start = name;
+        }
+
+        while (start < end && char.IsWhiteSpace(text[start]))
+        {
+            start++;
+        }
+
+        while (end > start && char.IsWhiteSpace(text[end - 1]))
+        {
+            end--;
+        }
+
+        var quote = Squeezed();
+        if (quote.Length > LongestQuote)
+        {
+            var cut = char.IsHighSurrogate(quote[LongestQuote - 1]) ? LongestQuote - 1 : LongestQuote;
+            quote = quote[..cut].TrimEnd();
+        }
+
+        var line = text.Lines.GetLineFromPosition(start).LineNumber + 1;
+        var last = text.Lines.GetLineFromPosition(Math.Max(start, end - 1)).LineNumber + 1;
+        return (line, last == line ? null : last, quote);
+    }
+
+    private List<NotReached> NotReached()
+    {
+        var found = new List<NotReached>();
+        void Take(string member, Body body)
+        {
+            // Every class that derives from a library's would be here for that alone.
+            var outside = body.Sites.Where(s => s.Form == "call" && !s.FromLibraryBase).ToList();
+            if (outside.Count == 0)
+            {
+                return;
+            }
+
+            var first = outside[0];
+            found.Add(new NotReached(
+                member,
+                repository.Relative(first.Tree.FilePath),
+                first.Tree.GetText().Lines.GetLineFromPosition(first.At).LineNumber + 1,
+                [.. outside.Select(s => s.Callee).Distinct().Order(StringComparer.Ordinal)]));
+        }
+
+        var reached = _reached.Values.Select(n => Code.Key(n.Method)).ToHashSet();
+        foreach (var (key, method) in code.Methods)
+        {
+            if (!reached.Contains(key) && method.DeclaringSyntaxReferences.All(r => !repository.IsGenerated(r.SyntaxTree.FilePath)))
+            {
+                Take(Names.Short(method), _bodies.Of(method));
+            }
+        }
+
+        foreach (var type in code.AllTypes)
+        {
+            Take($"{Names.Type(type)}.static", _bodies.Statics(type));
+        }
+
+        return [.. found.OrderBy(n => n.Source, StringComparer.Ordinal).ThenBy(n => n.Line).ThenBy(n => n.Member, StringComparer.Ordinal)];
+    }
+}
