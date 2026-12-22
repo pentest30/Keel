@@ -137,6 +137,7 @@ describe("the JSON of a problem or a workload", () => {
   });
 
   it.each([
+    ["schema", '{"version": "0.1"}'],
     ["allowed_authorities", "[{}]"],
     ["capabilities", '{"durable_staging": 1}'],
     ["requirements", '{"per_key_order": "yes"}'],

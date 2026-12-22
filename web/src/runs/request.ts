@@ -189,6 +189,7 @@ const windows = listOf(withParts(isNumber, "start_s", "end_s"));
 // A failure or a limit left out has a default of Keel's, which the form does not know: it
 // asks for those Keel always writes.
 const PROBLEM_NEEDS: Needs = {
+  schema: isText,
   name: isText,
   allowed_authorities: listOf(isText),
   capabilities: valuesOf(isTri),
