@@ -2,7 +2,9 @@
 
 **Status:** validated by the maintainer on 19/12/2026, with the hypothesis
 `fills_before_invalidation` kept in cache-aside. M1 is done: read by `keel sketch check` and
-`keel sketch FILE`; equal to the native sketch at 1 connection (720 checks). It covers the
+`keel sketch FILE`; equal to the native sketch at 1 connection (720 checks). M2 is done: the
+exact symmetry reduction and the matrix; equal to the native sketch at 2 connections
+(verdicts, minimal designs, state counts, lengths of the counterexamples). It covers the
 declarative sketches' format, and two cases written in it:
 
 - [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of

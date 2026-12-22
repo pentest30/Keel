@@ -1239,8 +1239,8 @@ schema/                report.schema.json, the run report's JSON schema (`keel s
 tests/sketch_presence.rs  The presence sketch's findings, one test each
 src/sketch_lang.rs     Sketch files: the expression, statement and template language (docs/sketch-format.md)
 src/sketch_file.rs     Sketch files: reading, typing and checking; `keel sketch check <file>` lists every error with its field path
-src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file> --design <code>` checks one design (a hypothesis not given is withdrawn until M4)
-tests/sketch_differential.rs  The presence file equals the native sketch at 1 connection (720 checks)
+src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file>` runs every design against the file's scenarios, `--design <code>` one design (a hypothesis not given is withdrawn until M4)
+tests/sketch_differential.rs  The presence file equals the native sketch at 1 and 2 connections (720 checks each; at 2, the CI runs 240)
 tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and counterexamples as the CLI,
                        text outputs unchanged
 tests/fixtures/report/ Run reports of the presence sketch, the CLI's tables for them, and the demo code
