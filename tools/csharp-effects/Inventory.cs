@@ -13,10 +13,11 @@ public sealed record Inventory(
     ReadScope Read,
     IReadOnlyList<DeclaredCall>? Declared,
     IReadOnlyList<Call> Calls,
+    IReadOnlyList<Flow> Flows,
     IReadOnlyList<NotFollowed>? NotFollowed,
     IReadOnlyList<NotReached> NotReached)
 {
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,

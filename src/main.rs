@@ -100,6 +100,13 @@ USAGE:
                                     commit. --map adds the events to record at each effect, for
                                     a replay. Exit code: 0 if every effect is decided, 2
                                     otherwise. No verdict changes.
+  keel sketch order <effects> [--pairs] [--json]
+                                    What runs before what among the lasting writes of an
+                                    inventory (docs/effects-format.md): per method, the writes
+                                    and their conditions, the windows between two writes with
+                                    what can stop the program there, and the orders the reader
+                                    does not know. --pairs: every two writes of each entry, by
+                                    their ids. No sketch is needed, and no verdict changes.
   keel sketch check <file>          Reads a sketch file (docs/sketch-format.md) and lists
                                     every error with the path of its field, or says how many
                                     designs, kinds of step and hypotheses it has.
@@ -212,6 +219,9 @@ fn main() -> ExitCode {
         }
         Some("sketch") if args.get(1).map(String::as_str) == Some("effects") => {
             sketch_effects(&args[2..])
+        }
+        Some("sketch") if args.get(1).map(String::as_str) == Some("order") => {
+            sketch_order(&args[2..])
         }
         Some("sketch") if args.get(1).is_some_and(|a| a.ends_with(".json")) => {
             sketch_file_run(&args[1..])
@@ -1322,6 +1332,69 @@ fn sketch_replay(args: &[String]) -> ExitCode {
     } else {
         ExitCode::from(2)
     }
+}
+
+/// `keel sketch order <effects> [--pairs] [--json]`: the order and the conditions of the
+/// lasting writes. Exit code 0, or 1 on an input error: a window is not a defect.
+fn sketch_order(args: &[String]) -> ExitCode {
+    use keel::effect_order::{Before, Orders, render};
+    let (options, files): (Vec<_>, Vec<_>) = args.iter().partition(|a| a.starts_with("--"));
+    let wrong = options
+        .iter()
+        .find(|o| !["--pairs", "--json"].contains(&o.as_str()));
+    let ([file], None) = (&files[..], wrong) else {
+        let wrong = wrong.map_or_else(
+            || "keel sketch order takes an inventory".to_string(),
+            |o| format!("unknown option {o}"),
+        );
+        eprintln!("{wrong}\n\n{USAGE}");
+        return ExitCode::from(1);
+    };
+    let has = |option: &str| options.iter().any(|o| *o == option);
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("cannot read {file}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let inventory = match keel::effects::Inventory::parse(&text) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let orders = match Orders::new(&inventory) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let pairs = has("--pairs").then(|| orders.all_pairs());
+    let report = orders.report();
+    if has("--json") {
+        let mut json = serde_json::json!(report);
+        if let Some(pairs) = pairs {
+            json["pairs"] = serde_json::json!(pairs);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json).expect("it serializes")
+        );
+        return ExitCode::SUCCESS;
+    }
+    print!("{}", render(&report));
+    for p in pairs.into_iter().flatten() {
+        let order = match &p.order {
+            Before::Always => "always before".to_string(),
+            Before::Maybe => "maybe before".to_string(),
+            Before::Unknown(why) => format!("order unknown ({why}) with"),
+        };
+        println!("\n{}\n  {order}\n{}", p.first, p.then);
+    }
+    ExitCode::SUCCESS
 }
 
 /// `keel sketch effects <sketch> <links> <effects> [<repository>]`: ties the effects of a

@@ -208,7 +208,8 @@ public sealed class Functions(Code code, IOperation root, string? method)
         }
     }
 
-    private bool Assigned(ISymbol s) => _all.Any(o => o switch
+    /// <summary>Whether a variable or a parameter is given another value than its first.</summary>
+    public bool Assigned(ISymbol s) => _all.Any(o => o switch
     {
         IAssignmentOperation a => Reads(a.Target, s),
         IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } a => Reads(a.Value, s),

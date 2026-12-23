@@ -5,6 +5,18 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Keel.CSharpEffects;
 
+/// <summary>What the operation behind a site does: several sites may share one piece of code.</summary>
+public enum Role
+{
+    Call, Get, Set, Operator, Event, Query, Enumerator, MoveNext, Current, Dispose, Lock, Catch, Base,
+}
+
+/// <summary>How the sites of one operation share it: it runs, one of several runs, or it may run.</summary>
+public enum How
+{
+    Itself, OneOf, Maybe,
+}
+
 /// <summary>
 /// One thing a body does: a call that leaves the code, a call to follow (<c>Follow</c> is
 /// the method's key), or a catch that can end without rethrowing. <c>Name</c> is its hop in
@@ -28,6 +40,16 @@ public sealed record Site(
 
     /// <summary>The call in the source.</summary>
     public SyntaxNode? Node { get; init; }
+
+    /// <summary>The operation that the site comes from.</summary>
+    public IOperation? Op { get; init; }
+
+    public Role Role { get; init; }
+
+    public How How { get; init; }
+
+    /// <summary>What a mediator runs for the message it is given.</summary>
+    public bool Handles { get; init; }
 
     /// <summary>The class of the object that the followed method runs on, when it is known.</summary>
     public INamedTypeSymbol? As { get; init; }
@@ -76,6 +98,11 @@ public sealed record Body(IReadOnlyList<Site> Sites, IReadOnlyList<IMethodSymbol
 
     /// <summary>The events and the requests for a mediator that the body creates.</summary>
     public required IReadOnlyList<INamedTypeSymbol> Messages { get; init; }
+
+    /// <summary>The pieces of code of the body, and the functions of each.</summary>
+    public required IReadOnlyList<IOperation> Roots { get; init; }
+
+    public required IReadOnlyList<Functions> Functions { get; init; }
 }
 
 /// <summary>Reads method bodies through the compiler's operations, implicit calls included.</summary>
@@ -107,7 +134,7 @@ public sealed class Bodies(Code code)
 
     // The base constructor that runs when none is named, and where the type or the constructor
     // that runs it is declared.
-    private static (IMethodSymbol Constructor, SyntaxToken At)? ImplicitBase(IMethodSymbol method)
+    internal static (IMethodSymbol Constructor, SyntaxToken At)? ImplicitBase(IMethodSymbol method)
     {
         if (method.MethodKind != MethodKind.Constructor
             || method.ContainingType.BaseType is not { SpecialType: SpecialType.None } type
@@ -128,7 +155,7 @@ public sealed class Bodies(Code code)
         };
     }
 
-    private static IEnumerable<SyntaxNode> Roots(IMethodSymbol method)
+    internal static IEnumerable<SyntaxNode> Roots(IMethodSymbol method)
     {
         var constructor = method.MethodKind == MethodKind.Constructor;
         var chained = false;
@@ -200,6 +227,8 @@ public sealed class Bodies(Code code)
         {
             Parameters = reader.Parameters.ToLookup(p => p.Parameter, p => p.Use),
             Messages = reader.Messages,
+            Roots = reader.Roots,
+            Functions = reader.All,
         };
     }
 
@@ -209,6 +238,7 @@ public sealed class Bodies(Code code)
         private SyntaxNode _root = null!;
         private Functions _functions = null!;
         private IOperation _now = null!;
+        private Role _role;
 
         public List<Site> Sites { get; } = [];
 
@@ -218,6 +248,10 @@ public sealed class Bodies(Code code)
 
         public List<INamedTypeSymbol> Messages { get; } = [];
 
+        public List<IOperation> Roots { get; } = [];
+
+        public List<Functions> All { get; } = [];
+
         public int Properties { get; private set; }
 
         public int Operators { get; private set; }
@@ -226,10 +260,13 @@ public sealed class Bodies(Code code)
         {
             _root = root;
             _functions = new Functions(code, operation, _method);
+            Roots.Add(operation);
+            All.Add(_functions);
             Parameters.AddRange(_functions.Parameters());
             foreach (var o in operation.DescendantsAndSelf())
             {
                 _now = o;
+                _role = Role.Call;
                 switch (o)
                 {
                     // A local function's body is part of the method that holds it.
@@ -266,6 +303,7 @@ public sealed class Bodies(Code code)
                         break;
                     case IEventAssignmentOperation { EventReference: IEventReferenceOperation e, Adds: true }
                         when !code.InCode(e.Event):
+                        _role = Role.Event;
                         Add(
                             $"{Names.Type(e.Event.ContainingType)}.{e.Event.Name}.add", "call",
                             $"{Names.FullType(e.Event.ContainingType)}.{e.Event.Name}.add",
@@ -321,7 +359,7 @@ public sealed class Bodies(Code code)
                 Names.Short(constructor), inCode ? "follow" : "call", Names.Full(constructor), null,
                 inCode ? Code.Key(constructor) : null, null, false,
                 at.SyntaxTree!, at.SpanStart, at.SpanStart, at.Span.End)
-            { FromLibraryBase = !inCode });
+            { FromLibraryBase = !inCode, Role = Role.Base });
         }
 
         private void Called(IMethodSymbol method, bool isVirtual, SyntaxNode syntax)
@@ -355,9 +393,16 @@ public sealed class Bodies(Code code)
                 return;
             }
 
+            var first = Sites.Count;
             foreach (var t in targets)
             {
                 Follow(t, itself, syntax);
+            }
+
+            // A class of another project may run instead.
+            for (var i = left.Count > 0 ? first : Sites.Count; i < Sites.Count; i++)
+            {
+                Sites[i] = Sites[i] with { How = How.Maybe };
             }
         }
 
@@ -443,11 +488,13 @@ public sealed class Bodies(Code code)
                 or IIncrementOrDecrementOperation;
             if (p.Property.GetMethod is { } get && (!written || alsoRead))
             {
+                _role = Role.Get;
                 Called(get, isVirtual, p.Syntax);
             }
 
             if (p.Property.SetMethod is { } set && (written || alsoRead))
             {
+                _role = Role.Set;
                 Called(set, isVirtual, p.Syntax);
             }
         }
@@ -464,6 +511,7 @@ public sealed class Bodies(Code code)
                 return;
             }
 
+            _role = Role.Enumerator;
             if (IsQuery(type))
             {
                 Query(each.Expression);
@@ -493,18 +541,19 @@ public sealed class Bodies(Code code)
             }
 
             var turn = Sites.Count;
-            Step(info.MoveNextMethod);
-            Step(info.CurrentProperty?.GetMethod);
+            Step(info.MoveNextMethod, Role.MoveNext);
+            Step(info.CurrentProperty?.GetMethod, Role.Current);
             for (var i = turn; i < Sites.Count; i++)
             {
                 Sites[i] = Sites[i] with { Loop = true };
             }
 
-            Step(info.DisposeMethod);
+            Step(info.DisposeMethod, Role.Dispose);
 
             // A library's enumerator adds nothing to the line that says where it comes from.
-            void Step(IMethodSymbol? m)
+            void Step(IMethodSymbol? m, Role role)
             {
+                _role = role;
                 if (m is not null && code.InCode(m))
                 {
                     Called(m, isVirtual: true, each.Expression);
@@ -528,6 +577,7 @@ public sealed class Bodies(Code code)
                 && c.Type is INamedTypeSymbol { TypeKind: TypeKind.Interface } to && !IsQuery(to)
                 && to.Name is "IEnumerable" or "IAsyncEnumerable")
             {
+                _role = Role.Query;
                 Query(c.Operand.Syntax);
             }
         }
@@ -537,6 +587,7 @@ public sealed class Bodies(Code code)
 
         private void Disposed(IOperation resources, bool isAsynchronous)
         {
+            _role = Role.Dispose;
             var name = isAsynchronous ? "DisposeAsync" : "Dispose";
             var disposable = isAsynchronous ? "System.IAsyncDisposable" : "System.IDisposable";
             var held = resources is IVariableDeclarationGroupOperation group
@@ -572,6 +623,7 @@ public sealed class Bodies(Code code)
         // A lock on an object enters its monitor; System.Threading.Lock has its own scope.
         private void Locked(ILockOperation l)
         {
+            _role = Role.Lock;
             var own = Names.FullType(l.LockedValue.Type) == "System.Threading.Lock";
             Add(
                 own ? "Lock.EnterScope" : "Monitor.Enter", "call",
@@ -609,6 +661,7 @@ public sealed class Bodies(Code code)
 
         private void Operator(IMethodSymbol method, SyntaxNode syntax)
         {
+            _role = Role.Operator;
             if (code.InCode(method))
             {
                 Called(method, isVirtual: false, syntax);
@@ -639,7 +692,7 @@ public sealed class Bodies(Code code)
                     clause.SpanStart,
                     clause.SpanStart,
                     clause.Block.SpanStart)
-                { HandedTo = _functions.Around(_now) });
+                { Node = clause, Op = _now, Role = Role.Catch, HandedTo = _functions.Around(_now) });
             }
         }
 
@@ -675,6 +728,8 @@ public sealed class Bodies(Code code)
                 InLoop(syntax), syntax.SyntaxTree, at, syntax.SpanStart, syntax.Span.End)
             {
                 Node = syntax,
+                Op = _now,
+                Role = _role,
                 HandedTo = _functions.Around(_now),
             });
         }

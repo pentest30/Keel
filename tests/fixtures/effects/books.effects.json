@@ -415,6 +415,265 @@
       "quote": "File.AppendAllText(\"moved.txt\", notification.Id)"
     }
   ],
+  "flows": [
+    {
+      "of": "Books.CountShelvesHandler.Handle as Books.CountShelvesHandler",
+      "place": "Books.CountShelvesHandler.Handle",
+      "source": "Shelves.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":41,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.Desk.AskAsync",
+      "source": "Flow.cs",
+      "leads": {
+        " > GiveBackHandler.Handle#1": "Books.GiveBackHandler.Handle as Books.GiveBackHandler",
+        " > RenewAtDesk.Handle#1": "Books.RenewAtDesk.Handle as Books.RenewAtDesk",
+        " > RenewByPost.Handle#1": "Books.RenewByPost.Handle as Books.RenewByPost",
+        " > StampHandler.Handle#1": "Books.Recorded.Handle as Books.StampHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":32,"calls":[" > ISender.Send#1"],"maybe":[" > GiveBackHandler.Handle#1"," > RenewAtDesk.Handle#1"," > RenewByPost.Handle#1"," > StampHandler.Handle#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.FindHandler.Handle as Books.FindHandler<T>",
+      "place": "Books.FindHandler.Handle",
+      "source": "Handlers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":105,"waits":"await Task.CompletedTask","next":[4],"throws":[2]},
+        {"line":106,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.Flow.Asks",
+      "source": "Flow.cs",
+      "leads": {
+        " > FindHandler.Handle#1": "Books.FindHandler.Handle as Books.FindHandler<T>",
+        " > GiveBackHandler.Handle#1": "Books.GiveBackHandler.Handle as Books.GiveBackHandler",
+        " > GiveBackHandler.Handle#2": "Books.GiveBackHandler.Handle as Books.GiveBackHandler",
+        " > LendHandler.Handle#1": "Books.LendHandler.Handle as Books.LendHandler",
+        " > LendHandler.Handle#2": "Books.LendHandler.Handle as Books.LendHandler",
+        " > ListTitlesHandler.Handle#1": "Books.ListTitlesHandler.Handle as Books.ListTitlesHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":11,"calls":[" > Lend.new#1"],"next":[4],"throws":[2]},
+        {"line":11,"calls":[" > ISender.Send#1"," > LendHandler.Handle#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":12,"calls":[" > GiveBack.new#1"],"next":[6],"throws":[2]},
+        {"line":13,"calls":[" > ISender.Send#2"," > GiveBackHandler.Handle#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":14,"calls":[" > GiveBack.new#2"],"next":[8],"throws":[2]},
+        {"line":14,"calls":[" > Mediator.Send#1"," > GiveBackHandler.Handle#2"],"cancel":true,"next":[9],"throws":[2]},
+        {"line":15,"calls":[" > Lend.new#2"],"next":[10],"throws":[2]},
+        {"line":15,"calls":[" > ISender.Send#3"," > LendHandler.Handle#2"],"cancel":true,"next":[11],"throws":[2]},
+        {"line":16,"calls":[" > ListTitles.new#1"],"next":[12],"throws":[2]},
+        {"line":16,"calls":[" > ISender.CreateStream#1"," > ListTitlesHandler.Handle#1"],"later":"it runs while the sequence is read","cancel":true,"next":[13],"throws":[2]},
+        {"line":17,"calls":[" > Find.new#1"],"next":[14],"throws":[2]},
+        {"line":17,"calls":[" > ISender.Send#4"," > FindHandler.Handle#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.Flow.Doubts",
+      "source": "Flow.cs",
+      "leads": {
+        " > Desk.AskAsync#1": "Books.Desk.AskAsync",
+        " > RenewAtDesk.Handle#1": "Books.RenewAtDesk.Handle as Books.RenewAtDesk",
+        " > RenewByPost.Handle#1": "Books.RenewByPost.Handle as Books.RenewByPost"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":23,"calls":[" > Renew.new#1"],"next":[4],"throws":[2]},
+        {"line":23,"calls":[" > Desk.AskAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":24,"calls":[" > Renew.new#2"],"next":[6],"throws":[2]},
+        {"line":24,"calls":[" > ISender.Send#1"],"one_of":[" > RenewAtDesk.Handle#1"," > RenewByPost.Handle#1"],"quote":"sender.Send(new Renew(\"2\"), stop)","cancel":true,"next":[7],"throws":[2]},
+        {"line":25,"calls":[" > Lose.new#1"],"next":[8],"throws":[2]},
+        {"line":25,"calls":[" > ISender.Send#2"],"cancel":true,"next":[9],"throws":[2]},
+        {"line":26,"calls":[" > Activator.CreateInstance#1"],"next":[10],"throws":[2]},
+        {"line":26,"calls":[" > ISender.Send#3"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.GiveBackHandler.Handle as Books.GiveBackHandler",
+      "place": "Books.GiveBackHandler.Handle",
+      "source": "Handlers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":60,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.LendHandler.Handle as Books.LendHandler",
+      "place": "Books.LendHandler.Handle",
+      "source": "Handlers.cs",
+      "leads": {
+        " > StampHandler.Handle#1": "Books.Recorded.Handle as Books.StampHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":32,"calls":[" > Lend.Id.get#1"],"next":[4]},
+        {"line":32,"calls":[" > File.WriteAllText#1"],"next":[5],"throws":[2]},
+        {"line":33,"calls":[" > Lend.Id.get#2"],"next":[6]},
+        {"line":33,"calls":[" > Stamp.new#1"],"next":[7],"throws":[2]},
+        {"line":33,"calls":[" > ISender.Send#1"," > StampHandler.Handle#1"],"cancel":true,"next":[8],"throws":[2]},
+        {"line":34,"calls":[" > Lend.Id.get#3"],"next":[1]}
+      ]
+    },
+    {
+      "of": "Books.ListTitlesHandler.Handle as Books.ListTitlesHandler",
+      "place": "Books.ListTitlesHandler.Handle",
+      "source": "Handlers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":96,"waits":"await Task.CompletedTask","next":[4],"throws":[2]},
+        {"line":97,"calls":[" > File.ReadAllText#1"],"next":[5],"throws":[2]},
+        {"line":97,"yields":"yield return File.ReadAllText(\"titles.txt\");","next":[1]}
+      ]
+    },
+    {
+      "of": "Books.MoveShelfHandler.Handle as Books.MoveShelfHandler",
+      "place": "Books.MoveShelfHandler.Handle",
+      "source": "Shelves.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":32,"calls":[" > File.Move#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.PaintShelfHandler.Handle as Books.PaintShelfHandler",
+      "place": "Books.PaintShelfHandler.Handle",
+      "source": "Shelves.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":50,"calls":[" > PaintShelf.Id.get#1"],"next":[4]},
+        {"line":50,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.Recorded.Handle as Books.StampHandler",
+      "place": "Books.Recorded.Handle",
+      "source": "Handlers.cs",
+      "leads": {
+        " > StampHandler.Map#1": "Books.StampHandler.Map as Books.StampHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":49,"calls":[" > StampHandler.Map#1"],"next":[4],"throws":[2]},
+        {"line":49,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.RenewAtDesk.Handle as Books.RenewAtDesk",
+      "place": "Books.RenewAtDesk.Handle",
+      "source": "Handlers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":69,"calls":[" > Renew.Id.get#1"],"next":[4]},
+        {"line":69,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.RenewByPost.Handle as Books.RenewByPost",
+      "place": "Books.RenewByPost.Handle",
+      "source": "Handlers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":78,"calls":[" > Renew.Id.get#1"],"next":[4]},
+        {"line":78,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.ShelfMovedHandler.Handle as Books.ShelfMovedHandler",
+      "place": "Books.ShelfMovedHandler.Handle",
+      "source": "Shelves.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":68,"calls":[" > ShelfMoved.Id.get#1"],"next":[4]},
+        {"line":68,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.Shelves.Moves",
+      "source": "Shelves.cs",
+      "leads": {
+        " > CountShelvesHandler.Handle#1": "Books.CountShelvesHandler.Handle as Books.CountShelvesHandler",
+        " > MoveShelfHandler.Handle#1": "Books.MoveShelfHandler.Handle as Books.MoveShelfHandler",
+        " > PaintShelfHandler.Handle#1": "Books.PaintShelfHandler.Handle as Books.PaintShelfHandler",
+        " > ShelfMovedHandler.Handle#1": "Books.ShelfMovedHandler.Handle as Books.ShelfMovedHandler",
+        " > WatchShelvesHandler.Handle#1": "Books.WatchShelvesHandler.Handle as Books.WatchShelvesHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":10,"calls":[" > MoveShelf.new#1"],"next":[4],"throws":[2]},
+        {"line":10,"calls":[" > ISender.Send#1"," > MoveShelfHandler.Handle#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":11,"calls":[" > CountShelves.new#1"],"next":[6],"throws":[2]},
+        {"line":11,"calls":[" > ISender.Send#2"," > CountShelvesHandler.Handle#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":12,"calls":[" > PaintShelf.new#1"],"next":[8],"throws":[2]},
+        {"line":12,"calls":[" > ISender.Send#3"," > PaintShelfHandler.Handle#1"],"cancel":true,"next":[9],"throws":[2]},
+        {"line":13,"calls":[" > WatchShelves.new#1"],"next":[10],"throws":[2]},
+        {"line":13,"calls":[" > ISender.CreateStream#1"," > WatchShelvesHandler.Handle#1"],"later":"it runs while the sequence is read","cancel":true,"next":[11],"throws":[2]},
+        {"line":14,"calls":[" > ShelfMoved.new#1"],"next":[12],"throws":[2]},
+        {"line":14,"calls":[" > IPublisher.Publish#1"," > ShelfMovedHandler.Handle#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.StampHandler.Map as Books.StampHandler",
+      "place": "Books.StampHandler.Map",
+      "source": "Handlers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":41,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Books.WatchShelvesHandler.Handle as Books.WatchShelvesHandler",
+      "place": "Books.WatchShelvesHandler.Handle",
+      "source": "Shelves.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":59,"waits":"await Task.CompletedTask","next":[4],"throws":[2]},
+        {"line":60,"calls":[" > File.ReadAllText#1"],"next":[5],"throws":[2]},
+        {"line":60,"yields":"yield return File.ReadAllText(\"shelves.txt\");","next":[1]}
+      ]
+    }
+  ],
   "not_reached": [
     {
       "member": "ReserveHandler.Handle",

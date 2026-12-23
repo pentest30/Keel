@@ -9,6 +9,7 @@ dotnet run --project tools/csharp-effects -- <project.csproj> --entry <Namespace
            [--declared <file>] [--out <file>] [--framework <tfm>] [--commit <revision>]
            [--program <name>] [--max-calls <n>]
 keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
+keel sketch order <effects> [--pairs] [--json]
 ```
 
 - **The reader** (`tools/csharp-effects`, .NET 10 SDK) reads the C# and writes the inventory. Keel
@@ -19,7 +20,8 @@ An example: the program in `tests/fixtures/effects/accounts/`, its inventory and
 and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, beside it, holds the
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
 `parcels/` holds calls whose code the reader cannot find, and `parcels.declared.json` where they lead.
-`books/` holds requests that a mediator takes to their handlers.
+`books/` holds requests that a mediator takes to their handlers. `trips/` and `detours/` hold writes
+whose order is to be told (section 7).
 
 ## 1. Reading a flow
 
@@ -169,6 +171,7 @@ Written by the reader, never by hand.
 | `declared` | the declarations themselves, with `stale` when one matches no call. Absent without a file |
 | `not_followed` | the methods left out though a call of the flow may run them, and why. Absent when there are none |
 | `not_reached` | the methods that call outside and that no entry reaches |
+| `flows` | the ways through each method that leads to a call listed, for section 7. Absent in an inventory written before, which stays valid; nothing in sections 3 to 5 reads it |
 | `read` | what was read, and what was seen and only counted |
 
 ## 3. What a call does
@@ -296,8 +299,87 @@ lines for a replay, and the report lists the events of the map that no effect gi
 - **Properties and operators of libraries**: reads and writes are counted, not listed. Indexers are
   listed.
 - **Static initializers**: no line calls them. They are in `not_reached`, as `Type.static`.
-- **Order, conditions and values.** The inventory says that a call exists, not when it runs. Trace
-  replay looks at that.
+- **Values.** The inventory says that a call exists, not with what. The lines in `calls` do not say
+  when it runs either: section 7 says what the code shows of it, and trace replay looks at what a run did.
 
 **Nothing undecided does not prove that the model is complete.** A link is a claim: nothing checks
 that the step models the effect well.
+
+## 7. Order, conditions and windows
+
+```
+keel sketch order <effects> [--pairs] [--json]
+```
+
+Needs only the inventory. It looks at the **lasting writes**: what stays when the program stops. These
+are the kinds `http`, `db.write`, `message.publish`, `message.consume` and `file`, less the calls that
+only read by their name or their verb, and the jobs that Hangfire and Quartz keep.
+
+```
+Trips.Desk.Books  (Desk.cs)
+  if      seat.Length == 0: false (line 12)
+  A  line 17   Store.HoldAsync#1
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Writers.cs:13
+  B  line 24   Bank.ChargeAsync#1
+       writes  System.Net.Http.HttpClient.PostAsync [http] Writers.cs:28
+       if      fare <= 0: false (line 18)
+  C  line 25   Printer.Print#1
+       writes  System.IO.File.WriteAllText [file] Writers.cs:33
+       if      fare <= 0: false (line 18)
+  A then B, always
+       stops if fare <= 0: true
+       stops if one throws: Rules.Check#1
+  B then C, always
+```
+
+- **Per method.** A letter is a call of the method that writes, itself or further down. Two writes
+  are told in the method where their paths part, once, whatever the number of paths to it.
+- **Order.** `always`: no way reaches the second without the first being over. `maybe`: some way has
+  the first, then the second. `order unknown`, with the reason: the second may start while the first
+  runs (`Task.WhenAll`, a call not awaited), or the reader does not know when one runs (a function given
+  to a library, a sequence read later, a declared call, a method it refuses to follow).
+- **Conditions.** The tests with a side that leads to the write and another that may not: `if`,
+  `switch`, `??`, `?.`, loops, early returns, `catch`. Those of all the writes of a method are said
+  once, above them. Each is taken alone: **two tests on the same value are not tied**, so some ways
+  shown cannot happen.
+- **Windows.** Two writes with none in between, and what the code shows that can stop the program
+  there: a side that leaves, a call that may throw or be cancelled (reading or setting a plain
+  `{ get; set; }` property is neither). **The process can stop in every window**, and the second write
+  can fail: neither is repeated on each line. A window is not a defect: whether what is left half done
+  is repaired later is for the reader of the report to say.
+- **Marks on a window**: `after an exception`, `from one turn to the next`, `in the transaction opened
+  line n, if both writes use it`. The method opens that transaction before the first write and commits
+  it after the second, on every way between the two: when a retry gives another way, the mark is not
+  there. **Whether both writes use it is not checked**: another module may commit on its own.
+
+`--pairs` gives every two writes of each entry by their ids. Exit code: 0, or 1 on an input error.
+
+A method in `flows` has `of` (its name, and what it runs for when that changes what it calls), `place`
+(its name alone, when that differs), `source`, `leads` (the flow that each hop leads to), `points`,
+`unplaced` (the hops that no point holds: their order is unknown) and `unknown` (why there are no points).
+Point 0 is the start, 1 the end, 2 the end by an exception. The fields of a point, all optional:
+
+| Field | Content |
+|---|---|
+| `calls`, `one_of`, `maybe` | the hops that run here: all, one of them, perhaps. `quote` is the call, for `one_of` |
+| `later` | why these calls may still run when the point is left; without it, they are over |
+| `over` | the hops of earlier calls that are over once this point is passed: it awaits them |
+| `waits` | the text of an `await` that is not on the call itself: a variable, `Task.WhenAll`, something not listed |
+| `cancel` | the call is given a cancellation token |
+| `test`, `is` | the test, and one answer for each point of `next`. `loop`: the test of a loop |
+| `reads` | the calls that give the sequence this point moves on |
+| `catch`, `yields` | the `catch` entered, the item given |
+| `forks` | the points where other code starts that nobody is known to wait for, and `why` |
+| `again` | a turn ends here: `next` says where the following one starts. Without `next`, the function may be run again |
+| `next`, `throws` | the points that follow, and those that follow an exception |
+
+What it refuses or does not see, besides section 6:
+
+- **`goto`, a local function that calls itself, a method of more than 20,000 points**: the method's
+  `unknown` says it, and every order that goes through the method is unknown.
+- **Every call may throw; other expressions are not told as stops**: an index out of range, a null
+  receiver, a division, a cast.
+- **What runs a function it is given** is known for `Task.Run`, the execution strategies of Entity
+  Framework and Polly. For any other library the order is unknown.
+- **A transaction opened elsewhere**, a `TransactionScope` or a mediator's behavior around the handler, is
+  not seen.

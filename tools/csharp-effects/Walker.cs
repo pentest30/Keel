@@ -62,8 +62,45 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
             bodies.Sum(b => b.Operators),
             errors,
             missing.Count > 0 ? [.. missing.Distinct().Order(StringComparer.Ordinal)] : null);
-        return new Inventory(1, program, repository.Commit, entries, scope, declared.Calls(), _calls, NotFollowed(_reached.Values.Select(BodyOf)), NotReached());
+        return new Inventory(1, program, repository.Commit, entries, scope, declared.Calls(), _calls, Flows(), NotFollowed(_reached.Values.Select(BodyOf)), NotReached());
     }
+
+    // The flow of each method that leads to a line of the inventory.
+    private List<Flow> Flows() =>
+    [
+        .. _reached.Values.Where(n => _leads.Contains(n.Key)).Select(FlowOf).OrderBy(f => f.Of, StringComparer.Ordinal),
+    ];
+
+    private Flow FlowOf(Node node)
+    {
+        var place = code.NameOf(node.Method);
+        var of = OfFlow(node);
+        // A constructor that nobody wrote is where its class is.
+        var source = repository.Relative(
+            node.Method.DeclaringSyntaxReferences.Concat(node.Method.ContainingType.DeclaringSyntaxReferences)
+                .First().SyntaxTree.FilePath);
+        var sites = Sites(node);
+        var leads = sites.Where(s => s.Site.Follow is not null)
+            .Select(s => (s.Hop, To: To(node, s.Site))).Where(s => _leads.Contains(s.To.Key))
+            .ToDictionary(s => s.Hop, s => OfFlow(s.To));
+        var flow = new Flow(
+            of, place == of ? null : place, source,
+            leads.Count > 0 ? new(leads, StringComparer.Ordinal) : null, null, null, null);
+        try
+        {
+            var (points, unplaced) = FlowBuilder.Build(code, node.Method, BodyOf(node), sites);
+            return flow with { Points = points, Unplaced = unplaced.Count > 0 ? unplaced : null };
+        }
+        catch (RefusedFlow e)
+        {
+            return flow with { Unknown = e.Message };
+        }
+    }
+
+    // The method as a path reaches it: on an object of a class, after the callers that count.
+    private string OfFlow(Node node) =>
+        string.Join(" after ", node.Callers.Select(c => code.NameOf(code.Methods[c]))
+            .Prepend(code.NameOf(node.Method) + (node.As is null ? "" : $" as {node.As.ToDisplayString()}")));
 
     private List<NotFollowed>? NotFollowed(IEnumerable<Body> bodies)
     {
@@ -272,7 +309,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
     private static string QuoteOf(Site site) => Excerpt(site.Tree, site.Start, site.End, site.At).Quote;
 
     // The code at a span, on one line. A long call is quoted from its name.
-    private static (int Line, int? End, string Quote) Excerpt(SyntaxTree tree, int start, int end, int name)
+    internal static (int Line, int? End, string Quote) Excerpt(SyntaxTree tree, int start, int end, int name)
     {
         var text = tree.GetText();
         string Squeezed() => string.Join(' ', text.ToString(new(start, end - start))

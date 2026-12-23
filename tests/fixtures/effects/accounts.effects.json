@@ -360,6 +360,143 @@
       "quote": "udp.Send(line, line.Length)"
     }
   ],
+  "flows": [
+    {
+      "of": "Accounts.AccountHandler.CreateAsync",
+      "source": "src/Accounts.Core/AccountHandler.cs",
+      "leads": {
+        " > AccountStore.SaveAsync#1": "Accounts.App.AccountStore.SaveAsync",
+        " > RemoteAccounts.AuditAsync#1": "Accounts.App.RemoteAccounts.AuditAsync",
+        " > RemoteAccounts.CreateAsync#1": "Accounts.App.RemoteAccounts.CreateAsync",
+        " > RemoteAccounts.FindAsync#1": "Accounts.App.RemoteAccounts.FindAsync",
+        " > RemoteAccounts.FindAsync#2": "Accounts.App.RemoteAccounts.FindAsync",
+        " > UdpCounters.Add#1": "Accounts.App.UdpCounters.Add"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":8,"calls":[" > RemoteAccounts.FindAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":9,"test":"id is null","is":["true","false"],"next":[5,11]},
+        {"line":11,"calls":[" > RemoteAccounts.CreateAsync#1"],"cancel":true,"next":[6],"throws":[2]},
+        {"line":12,"calls":[" > Creation.Conflict.get#1"],"next":[7]},
+        {"line":12,"test":"answer.Conflict","is":["true","false"],"next":[1,8]},
+        {"line":18,"calls":[" > Creation.Id.get#1"],"next":[9]},
+        {"line":18,"test":"answer.Id ??","is":["not null","null"],"next":[10,15]},
+        {"line":19,"test":"id is null","is":["true","false"],"next":[1,11]},
+        {"line":25,"calls":[" > AccountStore.SaveAsync#1"],"cancel":true,"next":[12],"throws":[2]},
+        {"line":25,"test":"!await store.SaveAsync(id, stop)","is":["true","false"],"next":[1,13]},
+        {"line":30,"calls":[" > RemoteAccounts.AuditAsync#1"],"cancel":true,"next":[14],"throws":[2]},
+        {"line":31,"calls":[" > UdpCounters.Add#1"],"next":[1],"throws":[2]},
+        {"line":18,"calls":[" > RemoteAccounts.FindAsync#2"],"cancel":true,"next":[10],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Accounts.App.AccountStore.SaveAsync",
+      "source": "src/Accounts.App/AccountStore.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":13,"calls":[" > DbDataSource.OpenConnectionAsync#1"],"cancel":true,"next":[4],"throws":[10,2]},
+        {"line":14,"calls":[" > DbConnection.CreateCommand#1"],"next":[5],"throws":[12]},
+        {"line":17,"calls":[" > DbCommand.CreateParameter#1"],"next":[6],"throws":[14]},
+        {"line":20,"calls":[" > DbParameterCollection.Add#1"],"next":[7],"throws":[14]},
+        {"line":21,"calls":[" > DbCommand.ExecuteNonQueryAsync#1"],"cancel":true,"next":[8],"throws":[14]},
+        {"line":14,"calls":[" > DbCommand.DisposeAsync#1"],"next":[9],"throws":[12]},
+        {"line":13,"calls":[" > DbConnection.DisposeAsync#1"],"next":[1],"throws":[10,2]},
+        {"line":24,"catch":"catch (DbException)","next":[11]},
+        {"line":24,"calls":[" > catch DbException#1"],"next":[1]},
+        {"line":13,"calls":[" > DbConnection.DisposeAsync#1"],"next":[13],"throws":[10,2]},
+        {"throws":[10,2]},
+        {"line":14,"calls":[" > DbCommand.DisposeAsync#1"],"next":[15],"throws":[12]},
+        {"throws":[12]}
+      ]
+    },
+    {
+      "of": "Accounts.App.RemoteAccounts.AuditAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "leads": {
+        " > RemoteAccounts.SendAsync#1": "Accounts.App.RemoteAccounts.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":34,"calls":[" > RemoteAccounts.SendAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":34,"calls":[" > HttpResponseMessage.Dispose#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Accounts.App.RemoteAccounts.CreateAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "leads": {
+        " > RemoteAccounts.SendAsync#1": "Accounts.App.RemoteAccounts.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":21,"calls":[" > RemoteAccounts.SendAsync#1"],"cancel":true,"next":[4],"throws":[7,2]},
+        {"line":22,"test":"answer.StatusCode == HttpStatusCode.Conflict","is":["true","false"],"next":[5,12]},
+        {"line":23,"calls":[" > Creation.new#1"],"next":[6],"throws":[10]},
+        {"line":21,"calls":[" > HttpResponseMessage.Dispose#1"],"next":[1],"throws":[7,2]},
+        {"line":26,"catch":"catch (TaskCanceledException)","next":[8]},
+        {"line":26,"calls":[" > catch TaskCanceledException#1"],"next":[9]},
+        {"line":28,"calls":[" > Creation.new#3"],"next":[1],"throws":[2]},
+        {"line":21,"calls":[" > HttpResponseMessage.Dispose#1"],"next":[11],"throws":[7,2]},
+        {"throws":[7,2]},
+        {"line":24,"calls":[" > HttpContent.ReadAsStringAsync#1"],"cancel":true,"next":[13],"throws":[10]},
+        {"line":24,"calls":[" > Creation.new#2"],"next":[6],"throws":[10]}
+      ]
+    },
+    {
+      "of": "Accounts.App.RemoteAccounts.FindAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "leads": {
+        " > RemoteAccounts.SendAsync#1": "Accounts.App.RemoteAccounts.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":10,"calls":[" > Uri.EscapeDataString#1"],"next":[4],"throws":[2]},
+        {"line":11,"calls":[" > RemoteAccounts.SendAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":12,"test":"answer.StatusCode == HttpStatusCode.NotFound","is":["true","false"],"next":[6,7]},
+        {"line":11,"calls":[" > HttpResponseMessage.Dispose#1"],"next":[1],"throws":[2]},
+        {"line":14,"calls":[" > HttpContent.ReadAsStringAsync#1"],"cancel":true,"next":[6],"throws":[8]},
+        {"line":11,"calls":[" > HttpResponseMessage.Dispose#1"],"next":[9],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Accounts.App.RemoteAccounts.SendAsync",
+      "source": "src/Accounts.App/RemoteAccounts.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":40,"calls":[" > HttpRequestMessage.new#1"],"next":[4],"throws":[2]},
+        {"line":41,"test":"body is not null","is":["true","false"],"next":[5,6]},
+        {"line":43,"calls":[" > StringContent.new#1"],"next":[6],"throws":[8]},
+        {"line":46,"calls":[" > HttpClient.SendAsync#1"],"cancel":true,"next":[7],"throws":[8]},
+        {"line":40,"calls":[" > HttpRequestMessage.Dispose#1"],"next":[1],"throws":[2]},
+        {"line":40,"calls":[" > HttpRequestMessage.Dispose#1"],"next":[9],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Accounts.App.UdpCounters.Add",
+      "source": "src/Accounts.App/UdpCounters.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":11,"calls":[" > Encoding.GetBytes#1"],"next":[4],"throws":[2]},
+        {"line":12,"calls":[" > UdpClient.Send#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
   "not_reached": [
     {
       "member": "Startup.Build",

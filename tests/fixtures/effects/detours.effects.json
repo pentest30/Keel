@@ -1,0 +1,838 @@
+{
+  "format": 1,
+  "program": "detours",
+  "commit": "v1",
+  "entries": [
+    "Detours.Desk.Breaks",
+    "Detours.Desk.Closes",
+    "Detours.Desk.Returns",
+    "Detours.Desk.Jumps",
+    "Detours.Desk.Falls",
+    "Detours.Desk.Rings",
+    "Detours.Desk.Gathers",
+    "Detours.Desk.Peeks",
+    "Detours.Desk.Picks",
+    "Detours.Desk.Retries",
+    "Detours.Desk.Nests",
+    "Detours.Desk.Names"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 2,
+    "methods_reached": 25,
+    "properties": 1,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Desk.Breaks",
+      "place": "Detours.Desk.Breaks",
+      "form": "entry",
+      "callee": "Detours.Desk.Breaks",
+      "source": "Desk.cs",
+      "line": 7,
+      "quote": "public void Breaks(int n)"
+    },
+    {
+      "id": "Desk.Breaks > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")",
+      "loop": true
+    },
+    {
+      "id": "Desk.Breaks > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")",
+      "loop": true
+    },
+    {
+      "id": "Desk.Breaks > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")",
+      "loop": true
+    },
+    {
+      "id": "Desk.Breaks > Ink.D#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.D > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 12,
+      "quote": "File.WriteAllText(\"d.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Closes",
+      "place": "Detours.Desk.Closes",
+      "form": "entry",
+      "callee": "Detours.Desk.Closes",
+      "source": "Desk.cs",
+      "line": 30,
+      "quote": "public void Closes(bool early)"
+    },
+    {
+      "id": "Desk.Closes > Note.Dispose#1 > File.WriteAllText#1",
+      "place": "Detours.Note.Dispose > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 29,
+      "quote": "File.WriteAllText(\"note.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Closes > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Closes > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Returns",
+      "place": "Detours.Desk.Returns",
+      "form": "entry",
+      "callee": "Detours.Desk.Returns",
+      "source": "Desk.cs",
+      "line": 42,
+      "quote": "public Task Returns()"
+    },
+    {
+      "id": "Desk.Returns > Ink.AAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Detours.Ink.AAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Ink.cs",
+      "line": 14,
+      "quote": "File.WriteAllTextAsync(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Returns > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Jumps",
+      "place": "Detours.Desk.Jumps",
+      "form": "entry",
+      "callee": "Detours.Desk.Jumps",
+      "source": "Desk.cs",
+      "line": 55,
+      "quote": "public void Jumps(int n)"
+    },
+    {
+      "id": "Desk.Jumps > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Jumps > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Falls",
+      "place": "Detours.Desk.Falls",
+      "form": "entry",
+      "callee": "Detours.Desk.Falls",
+      "source": "Desk.cs",
+      "line": 68,
+      "quote": "public void Falls(int n)"
+    },
+    {
+      "id": "Desk.Falls > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Falls > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Rings",
+      "place": "Detours.Desk.Rings",
+      "form": "entry",
+      "callee": "Detours.Desk.Rings",
+      "source": "Desk.cs",
+      "line": 84,
+      "quote": "public void Rings()"
+    },
+    {
+      "id": "Desk.Rings > Desk.Ring#1 > Ink.AAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Detours.Ink.AAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Ink.cs",
+      "line": 14,
+      "quote": "File.WriteAllTextAsync(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Rings > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Gathers",
+      "place": "Detours.Desk.Gathers",
+      "form": "entry",
+      "callee": "Detours.Desk.Gathers",
+      "source": "Desk.cs",
+      "line": 92,
+      "quote": "public async Task Gathers()"
+    },
+    {
+      "id": "Desk.Gathers > Ink.AAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Detours.Ink.AAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Ink.cs",
+      "line": 14,
+      "quote": "File.WriteAllTextAsync(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Gathers > Ink.BAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Detours.Ink.BAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Ink.cs",
+      "line": 16,
+      "quote": "File.WriteAllTextAsync(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Gathers > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Gathers > Task.WhenAll#1",
+      "place": "Detours.Desk.Gathers > Task.WhenAll#1",
+      "form": "call",
+      "callee": "System.Threading.Tasks.Task.WhenAll",
+      "source": "Desk.cs",
+      "line": 97,
+      "quote": "Task.WhenAll(first, second)"
+    },
+    {
+      "id": "Desk.Gathers > Ink.D#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.D > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 12,
+      "quote": "File.WriteAllText(\"d.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Peeks",
+      "place": "Detours.Desk.Peeks",
+      "form": "entry",
+      "callee": "Detours.Desk.Peeks",
+      "source": "Desk.cs",
+      "line": 102,
+      "quote": "public void Peeks()"
+    },
+    {
+      "id": "Desk.Peeks > IEnumerable.GetEnumerator#1",
+      "place": "Detours.Desk.Peeks > IEnumerable.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.IEnumerable.GetEnumerator",
+      "source": "Desk.cs",
+      "line": 104,
+      "quote": "Numbers()"
+    },
+    {
+      "id": "Desk.Peeks > Desk.Numbers#1 > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Peeks > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")",
+      "loop": true
+    },
+    {
+      "id": "Desk.Peeks > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Picks",
+      "place": "Detours.Desk.Picks",
+      "form": "entry",
+      "callee": "Detours.Desk.Picks",
+      "source": "Desk.cs",
+      "line": 124,
+      "quote": "public async Task Picks(string kind)"
+    },
+    {
+      "id": "Desk.Picks > Ink.AAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Detours.Ink.AAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Ink.cs",
+      "line": 14,
+      "quote": "File.WriteAllTextAsync(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Picks > Ink.BAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Detours.Ink.BAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Ink.cs",
+      "line": 16,
+      "quote": "File.WriteAllTextAsync(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Picks > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Retries",
+      "place": "Detours.Desk.Retries",
+      "form": "entry",
+      "callee": "Detours.Desk.Retries",
+      "source": "Desk.cs",
+      "line": 130,
+      "quote": "public void Retries(int left)"
+    },
+    {
+      "id": "Desk.Retries > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")",
+      "loop": true
+    },
+    {
+      "id": "Desk.Retries > catch IOException#1",
+      "place": "Detours.Desk.Retries > catch IOException#1",
+      "form": "catch",
+      "callee": "System.IO.IOException",
+      "source": "Desk.cs",
+      "line": 139,
+      "quote": "catch (IOException) when (left > 0)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Retries > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")",
+      "loop": true
+    },
+    {
+      "id": "Desk.Retries > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Nests",
+      "place": "Detours.Desk.Nests",
+      "form": "entry",
+      "callee": "Detours.Desk.Nests",
+      "source": "Desk.cs",
+      "line": 149,
+      "quote": "public void Nests()"
+    },
+    {
+      "id": "Desk.Nests > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Nests > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Nests > catch Exception#1",
+      "place": "Detours.Desk.Nests > catch Exception#1",
+      "form": "catch",
+      "callee": "System.Exception",
+      "source": "Desk.cs",
+      "line": 162,
+      "quote": "catch (Exception)"
+    },
+    {
+      "id": "Desk.Nests > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Nests > Ink.D#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.D > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 12,
+      "quote": "File.WriteAllText(\"d.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Names",
+      "place": "Detours.Desk.Names",
+      "form": "entry",
+      "callee": "Detours.Desk.Names",
+      "source": "Desk.cs",
+      "line": 170,
+      "quote": "public void Names(Slip slip)"
+    },
+    {
+      "id": "Desk.Names > Ink.A#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.A > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 6,
+      "quote": "File.WriteAllText(\"a.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Names > Ink.B#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.B > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 8,
+      "quote": "File.WriteAllText(\"b.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Names > Slip.Size.get#1 > Int32.Parse#1",
+      "place": "Detours.Slip.Size.get > Int32.Parse#1",
+      "form": "call",
+      "callee": "System.Int32.Parse",
+      "source": "Ink.cs",
+      "line": 24,
+      "quote": "int.Parse(Title)"
+    },
+    {
+      "id": "Desk.Names > Ink.C#1 > File.WriteAllText#1",
+      "place": "Detours.Ink.C > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Ink.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"c.txt\", \"\")"
+    }
+  ],
+  "flows": [
+    {
+      "of": "Detours.Desk.Breaks",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B",
+        " > Ink.C#1": "Detours.Ink.C",
+        " > Ink.D#1": "Detours.Ink.D"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":13,"calls":[" > Ink.A#1"],"next":[4],"throws":[10]},
+        {"line":14,"test":"n > 3","is":["true","false"],"next":[5,7]},
+        {"line":23,"calls":[" > Ink.C#1"],"next":[6],"throws":[2]},
+        {"line":27,"calls":[" > Ink.D#1"],"next":[1],"throws":[2]},
+        {"line":19,"calls":[" > Ink.B#1"],"next":[8],"throws":[10]},
+        {"line":23,"calls":[" > Ink.C#1"],"next":[9],"throws":[2]},
+        {"again":true,"next":[3]},
+        {"line":23,"calls":[" > Ink.C#1"],"next":[11],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Closes",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B",
+        " > Note.Dispose#1": "Detours.Note.Dispose"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":32,"calls":[" > Note.new#1"],"next":[4],"throws":[2]},
+        {"line":33,"calls":[" > Ink.A#1"],"next":[5],"throws":[8]},
+        {"line":34,"test":"early","is":["true","false"],"next":[6,7]},
+        {"line":32,"calls":[" > Note.Dispose#1"],"next":[1],"throws":[2]},
+        {"line":39,"calls":[" > Ink.B#1"],"next":[6],"throws":[8]},
+        {"line":32,"calls":[" > Note.Dispose#1"],"next":[9],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Falls",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B"
+      },
+      "unknown": "Down, a local function, calls itself"
+    },
+    {
+      "of": "Detours.Desk.Gathers",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.AAsync#1": "Detours.Ink.AAsync",
+        " > Ink.BAsync#1": "Detours.Ink.BAsync",
+        " > Ink.C#1": "Detours.Ink.C",
+        " > Ink.D#1": "Detours.Ink.D"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":94,"calls":[" > Ink.AAsync#1"],"later":"given to Task.WhenAll","next":[4],"throws":[2]},
+        {"line":95,"calls":[" > Ink.BAsync#1"],"later":"given to Task.WhenAll","next":[5],"throws":[2]},
+        {"line":96,"calls":[" > Ink.C#1"],"next":[6],"throws":[2]},
+        {"line":97,"calls":[" > Task.WhenAll#1"],"over":[" > Ink.AAsync#1"," > Ink.BAsync#1"],"next":[7],"throws":[2]},
+        {"line":98,"calls":[" > Ink.D#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Jumps",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B"
+      },
+      "unknown": "goto"
+    },
+    {
+      "of": "Detours.Desk.Names",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B",
+        " > Ink.C#1": "Detours.Ink.C",
+        " > Slip.Size.get#1": "Detours.Slip.Size.get"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":172,"calls":[" > Ink.A#1"],"next":[4],"throws":[2]},
+        {"line":173,"calls":[" > Slip.Title.get#1"],"next":[5]},
+        {"line":173,"calls":[" > Slip.Owner.get#1"],"next":[6]},
+        {"line":174,"calls":[" > Ink.B#1"],"next":[7],"throws":[2]},
+        {"line":175,"calls":[" > Slip.Size.get#1"],"next":[8],"throws":[2]},
+        {"line":176,"calls":[" > Ink.C#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Nests",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B",
+        " > Ink.C#1": "Detours.Ink.C",
+        " > Ink.D#1": "Detours.Ink.D"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":155,"calls":[" > Ink.A#1"],"next":[4],"throws":[9]},
+        {"line":159,"calls":[" > Ink.B#1"],"next":[5],"throws":[6]},
+        {"line":167,"calls":[" > Ink.D#1"],"next":[1],"throws":[2]},
+        {"line":162,"catch":"catch (Exception)","next":[7]},
+        {"line":162,"calls":[" > catch Exception#1"],"next":[8]},
+        {"line":164,"calls":[" > Ink.C#1"],"next":[5],"throws":[2]},
+        {"line":159,"calls":[" > Ink.B#1"],"next":[10],"throws":[6]},
+        {"throws":[6]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Numbers",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":119,"calls":[" > Ink.A#1"],"next":[4],"throws":[2]},
+        {"line":120,"yields":"yield return 1;","next":[5]},
+        {"line":121,"yields":"yield return 2;","next":[1]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Peeks",
+      "source": "Desk.cs",
+      "leads": {
+        " > Desk.Numbers#1": "Detours.Desk.Numbers",
+        " > Ink.B#1": "Detours.Ink.B",
+        " > Ink.C#1": "Detours.Ink.C"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":104,"calls":[" > Desk.Numbers#1"],"later":"it runs while the sequence is read","next":[4],"throws":[2]},
+        {"line":104,"calls":[" > IEnumerable.GetEnumerator#1"],"next":[5],"throws":[2]},
+        {"line":104,"reads":[" > Desk.Numbers#1"],"test":"foreach (var n in Numbers())","is":["an item","no more"],"loop":true,"next":[6,10],"throws":[2]},
+        {"line":106,"test":"n > 1","is":["true","false"],"next":[7,8]},
+        {"line":114,"calls":[" > Ink.C#1"],"next":[1],"throws":[2]},
+        {"line":111,"calls":[" > Ink.B#1"],"next":[9],"throws":[2]},
+        {"again":true,"next":[5]},
+        {"over":[" > Desk.Numbers#1"],"next":[7]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Picks",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.AAsync#1": "Detours.Ink.AAsync",
+        " > Ink.BAsync#1": "Detours.Ink.BAsync",
+        " > Ink.C#1": "Detours.Ink.C"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":126,"test":"kind switch","is":["\"a\"","\"b\"","_"],"next":[4,7,5]},
+        {"line":126,"calls":[" > Ink.AAsync#1"],"later":"awaited later","next":[5],"throws":[2]},
+        {"line":126,"over":[" > Ink.AAsync#1"," > Ink.BAsync#1"],"waits":"await (kind switch { \"a\" => Ink.AAsync(), \"b\" => Ink.BAsync(), _ => Task.CompletedTask })","next":[6],"throws":[2]},
+        {"line":127,"calls":[" > Ink.C#1"],"next":[1],"throws":[2]},
+        {"line":126,"calls":[" > Ink.BAsync#1"],"later":"awaited later","next":[5],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Retries",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.A#1": "Detours.Ink.A",
+        " > Ink.B#1": "Detours.Ink.B",
+        " > Ink.C#1": "Detours.Ink.C"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":136,"calls":[" > Ink.A#1"],"next":[1],"throws":[4,2]},
+        {"line":139,"catch":"catch (IOException) when (left > 0)","next":[5]},
+        {"line":139,"calls":[" > catch IOException#1"],"next":[6]},
+        {"line":141,"calls":[" > Ink.B#1"],"next":[7],"throws":[2]},
+        {"line":144,"test":"left-- > 0","is":["true","false"],"loop":true,"next":[8,9]},
+        {"again":true,"next":[3]},
+        {"line":146,"calls":[" > Ink.C#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Returns",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.AAsync#1": "Detours.Ink.AAsync",
+        " > Ink.B#1": "Detours.Ink.B"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":46,"calls":[" > Ink.AAsync#1"],"later":"over when the method ends: its task is returned","next":[4],"throws":[6]},
+        {"line":50,"calls":[" > Ink.B#1"],"next":[5],"throws":[2]},
+        {"over":[" > Ink.AAsync#1"],"next":[1]},
+        {"line":50,"calls":[" > Ink.B#1"],"next":[7],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Ring",
+      "source": "Desk.cs",
+      "leads": {
+        " > Ink.AAsync#1": "Detours.Ink.AAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":90,"calls":[" > Ink.AAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Desk.Rings",
+      "source": "Desk.cs",
+      "leads": {
+        " > Desk.Ring#1": "Detours.Desk.Ring",
+        " > Ink.B#1": "Detours.Ink.B"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":86,"calls":[" > Desk.Ring#1"],"later":"async void: nobody can await it","next":[4],"throws":[2]},
+        {"line":87,"calls":[" > Ink.B#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Ink.A",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":6,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Ink.AAsync",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":14,"calls":[" > File.WriteAllTextAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Ink.B",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":8,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Ink.BAsync",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":16,"calls":[" > File.WriteAllTextAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Ink.C",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":10,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Ink.D",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":12,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Note.Dispose",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":29,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Detours.Slip.Size.get",
+      "source": "Ink.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":24,"calls":[" > Slip.Title.get#1"],"next":[4]},
+        {"line":24,"calls":[" > Int32.Parse#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": []
+}
