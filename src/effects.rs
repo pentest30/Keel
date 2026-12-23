@@ -8,6 +8,7 @@
 //!
 //! Keel never reads C#: the inventory file is the contract. Nothing here changes a verdict.
 
+use crate::effect_order::Flow;
 use crate::evidence::Evidence;
 use crate::predictions::{hex, sha256};
 use crate::sketch_file::{CheckError, Sketch};
@@ -52,7 +53,7 @@ pub struct ReadScope {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Form {
+pub(crate) enum Form {
     Entry,
     Call,
     Catch,
@@ -61,19 +62,19 @@ enum Form {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Call {
-    id: String,
+pub(crate) struct Call {
+    pub(crate) id: String,
     /// The call in the code, whatever path leads to it. Its id when the reader gives none.
     #[serde(default)]
-    place: String,
-    form: Form,
-    callee: String,
+    pub(crate) place: String,
+    pub(crate) form: Form,
+    pub(crate) callee: String,
     #[serde(default)]
     overrides: Vec<String>,
     /// The HTTP request that the method called is declared to be: its verb and its route.
-    request: Option<String>,
-    source: String,
-    line: u32,
+    pub(crate) request: Option<String>,
+    pub(crate) source: String,
+    pub(crate) line: u32,
     end_line: Option<u32>,
     quote: String,
     #[serde(default, rename = "loop")]
@@ -141,6 +142,8 @@ struct RawInventory {
     declared: Vec<Declared>,
     calls: Vec<Call>,
     #[serde(default)]
+    flows: Vec<Flow>,
+    #[serde(default)]
     not_followed: Vec<NotFollowed>,
     #[serde(default)]
     not_reached: Vec<RawNotReached>,
@@ -154,7 +157,9 @@ pub struct Inventory {
     pub entries: Vec<String>,
     pub read: ReadScope,
     declared: Vec<Declared>,
-    calls: Vec<Call>,
+    pub(crate) calls: Vec<Call>,
+    /// The ways through each method, when the reader gives them.
+    pub(crate) flows: Vec<Flow>,
     not_followed: Vec<NotFollowed>,
     not_reached: Vec<RawNotReached>,
     pub sha256: String,
@@ -206,6 +211,7 @@ impl Inventory {
                 return Err(format!("declared[{i}]: no call has the place '{p}'"));
             }
         }
+        crate::effect_order::check(&raw.flows)?;
         Ok(Inventory {
             program: raw.program,
             commit: raw.commit,
@@ -213,6 +219,7 @@ impl Inventory {
             read: raw.read,
             declared: raw.declared,
             calls: raw.calls,
+            flows: raw.flows,
             not_followed: raw.not_followed,
             not_reached: raw.not_reached,
             sha256: hex(&sha256(json.as_bytes())),
@@ -301,6 +308,11 @@ impl Catalogue {
         let known = c.overrides.iter().find_map(|o| self.find(o));
         known.filter(|k| *k != NONE).unwrap_or(UNKNOWN)
     }
+}
+
+/// What a call does outside, for the order of the effects.
+pub(crate) fn kind_of(c: &Call) -> &str {
+    CATALOGUE.kind(c)
 }
 
 /// The kind the catalogue gives a method, `None` when it does not know it.

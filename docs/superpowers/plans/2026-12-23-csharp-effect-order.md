@@ -24,14 +24,18 @@ stops in between is a defect of order, and nothing in the inventory shows it.
 The graph is per method and linear in its calls. Order between two paths is composed through the ids,
 never listed by the reader.
 
-## Roslyn's `ControlFlowGraph`: used as the source, not as the graph
+## Roslyn's `ControlFlowGraph`: tried, not used
 
-Tried on small methods. It unfolds `foreach`, `using`, `lock`, `??`, `?.`, `||`, `switch`. Three things
-are missing and are added here:
+It unfolds `foreach`, `using`, `lock`, `??`, `?.`, `||`, `switch`. What matters here is missing or
+gets in the way:
 
-- a `finally` is on no edge: it is copied on each way that crosses it, and once for exceptions;
-- a throw has no edge: every call gets one to the catches that surround it, then out;
-- a lambda or a local function is a graph of its own: placed where it runs, when that is known.
+- a `finally` is on no edge: it must be copied on each way that crosses it, and once for exceptions;
+- a throw has no edge: every call needs one to the catches that surround it, then out;
+- a lambda or a local function is a graph of its own, to be placed where it runs;
+- its operations are copies: a call no longer matches the one the inventory lists.
+
+So the reader follows the operations it already reads for the inventory, from the end to the start
+(`Flows.cs`). The definitions and the frozen answers below did not change with this choice.
 
 ## Definitions
 
@@ -62,12 +66,20 @@ are missing and are added here:
 10. **A stop** is a way out between the two that no longer leads to B: a test that leaves, a call that
     throws and is not caught on the way. The process may stop anywhere: said once.
 
+Made precise while building, the frozen answers unchanged: a test that is only read after the effect, in
+the next turn of a loop, is no condition of it (7); reading or setting a plain `{ get; set; }` property
+cannot throw (10).
+
 ## Known answers
 
 `tests/fixtures/effects/trips/`, a program on the base library alone, one entry per construct. Expected
 answers written by hand and frozen with SHA-256 before the code, with those of five changes: two writes
 swapped, an early return added, an `await` removed, two calls put in a `WhenAll`, a write moved to a
 `finally`. If a result differs, the difference is explained; the expected answer stays.
+
+`detours/` came later, for the ways that are less straight: `break` through a `finally`, `goto`, a nested
+`try`, a loop that leaves a sequence before its end. Its answers were written by hand before the reader
+ran on it, and are not frozen: two windows that the hand had forgotten were added, as the file says.
 
 ## Steps
 

@@ -1,0 +1,1165 @@
+{
+  "format": 1,
+  "program": "trips",
+  "commit": "v1",
+  "entries": [
+    "Trips.Desk.Books",
+    "Trips.Desk.Chooses",
+    "Trips.Desk.Cleans",
+    "Trips.Desk.Repeats",
+    "Trips.Desk.Together",
+    "Trips.Desk.Forgets",
+    "Trips.Desk.Waits",
+    "Trips.Desk.Hands",
+    "Trips.Desk.Reads",
+    "Trips.Desk.Commits",
+    "Trips.Desk.Sends",
+    "Trips.Desk.Twice"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 2,
+    "methods_reached": 22,
+    "properties": 4,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "declared": [
+    {
+      "place": "Trips.Desk.Sends > IHook.FireAsync#1",
+      "to": [
+        "Trips.Archive.KeepAsync"
+      ],
+      "why": "the hook that the program is started with"
+    }
+  ],
+  "calls": [
+    {
+      "id": "Desk.Books",
+      "place": "Trips.Desk.Books",
+      "form": "entry",
+      "callee": "Trips.Desk.Books",
+      "source": "Desk.cs",
+      "line": 10,
+      "quote": "public async Task<string> Books(string seat, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Books > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Books > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Books > Rules.Check#1 > InvalidOperationException.new#1",
+      "place": "Trips.Rules.Check > InvalidOperationException.new#1",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Writers.cs",
+      "line": 73,
+      "quote": "new InvalidOperationException(\"too dear\")"
+    },
+    {
+      "id": "Desk.Books > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Trips.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)"
+    },
+    {
+      "id": "Desk.Books > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Trips.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "new StringContent(fare.ToString())"
+    },
+    {
+      "id": "Desk.Books > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Trips.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "fare.ToString()"
+    },
+    {
+      "id": "Desk.Books > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Chooses",
+      "place": "Trips.Desk.Chooses",
+      "form": "entry",
+      "callee": "Trips.Desk.Chooses",
+      "source": "Desk.cs",
+      "line": 30,
+      "quote": "public async Task Chooses(string kind, string? seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Chooses > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Chooses > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Chooses > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Chooses > ArgumentNullException.new#1",
+      "place": "Trips.Desk.Chooses > ArgumentNullException.new#1",
+      "form": "call",
+      "callee": "System.ArgumentNullException.new",
+      "source": "Desk.cs",
+      "line": 42,
+      "quote": "new ArgumentNullException(nameof(seat))"
+    },
+    {
+      "id": "Desk.Chooses > Journal.Note#1 > File.AppendAllText#1",
+      "place": "Trips.Journal.Note > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Writers.cs",
+      "line": 38,
+      "quote": "File.AppendAllText(\"journal.txt\", line)"
+    },
+    {
+      "id": "Desk.Cleans",
+      "place": "Trips.Desk.Cleans",
+      "form": "entry",
+      "callee": "Trips.Desk.Cleans",
+      "source": "Desk.cs",
+      "line": 50,
+      "quote": "public async Task Cleans(string seat, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Cleans > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Cleans > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Cleans > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Trips.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)"
+    },
+    {
+      "id": "Desk.Cleans > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Trips.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "new StringContent(fare.ToString())"
+    },
+    {
+      "id": "Desk.Cleans > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Trips.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "fare.ToString()"
+    },
+    {
+      "id": "Desk.Cleans > catch HttpRequestException#1",
+      "place": "Trips.Desk.Cleans > catch HttpRequestException#1",
+      "form": "catch",
+      "callee": "System.Net.Http.HttpRequestException",
+      "source": "Desk.cs",
+      "line": 57,
+      "quote": "catch (HttpRequestException)"
+    },
+    {
+      "id": "Desk.Cleans > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 18,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Cleans > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 20,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Cleans > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Cleans > Journal.Note#1 > File.AppendAllText#1",
+      "place": "Trips.Journal.Note > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Writers.cs",
+      "line": 38,
+      "quote": "File.AppendAllText(\"journal.txt\", line)"
+    },
+    {
+      "id": "Desk.Repeats",
+      "place": "Trips.Desk.Repeats",
+      "form": "entry",
+      "callee": "Trips.Desk.Repeats",
+      "source": "Desk.cs",
+      "line": 69,
+      "quote": "public async Task Repeats(IReadOnlyList<string> seats, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Repeats > IReadOnlyList.GetEnumerator#1",
+      "place": "Trips.Desk.Repeats > IReadOnlyList.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.IReadOnlyList.GetEnumerator",
+      "source": "Desk.cs",
+      "line": 71,
+      "quote": "seats"
+    },
+    {
+      "id": "Desk.Repeats > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()",
+      "loop": true
+    },
+    {
+      "id": "Desk.Repeats > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Repeats > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Repeats > Journal.Note#1 > File.AppendAllText#1",
+      "place": "Trips.Journal.Note > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Writers.cs",
+      "line": 38,
+      "quote": "File.AppendAllText(\"journal.txt\", line)"
+    },
+    {
+      "id": "Desk.Together",
+      "place": "Trips.Desk.Together",
+      "form": "entry",
+      "callee": "Trips.Desk.Together",
+      "source": "Desk.cs",
+      "line": 80,
+      "quote": "public async Task Together(string seat, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Together > Task.WhenAll#1",
+      "place": "Trips.Desk.Together > Task.WhenAll#1",
+      "form": "call",
+      "callee": "System.Threading.Tasks.Task.WhenAll",
+      "source": "Desk.cs",
+      "line": 82,
+      "quote": "Task.WhenAll(store.HoldAsync(seat, stop), bank.ChargeAsync(fare, stop))"
+    },
+    {
+      "id": "Desk.Together > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Together > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Together > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Trips.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)"
+    },
+    {
+      "id": "Desk.Together > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Trips.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "new StringContent(fare.ToString())"
+    },
+    {
+      "id": "Desk.Together > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Trips.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "fare.ToString()"
+    },
+    {
+      "id": "Desk.Together > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Forgets",
+      "place": "Trips.Desk.Forgets",
+      "form": "entry",
+      "callee": "Trips.Desk.Forgets",
+      "source": "Desk.cs",
+      "line": 86,
+      "quote": "public void Forgets(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Forgets > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Forgets > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Forgets > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Waits",
+      "place": "Trips.Desk.Waits",
+      "form": "entry",
+      "callee": "Trips.Desk.Waits",
+      "source": "Desk.cs",
+      "line": 92,
+      "quote": "public async Task Waits(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Waits > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Waits > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Waits > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Waits > Task.ConfigureAwait#1",
+      "place": "Trips.Desk.Waits > Task.ConfigureAwait#1",
+      "form": "call",
+      "callee": "System.Threading.Tasks.Task.ConfigureAwait",
+      "source": "Desk.cs",
+      "line": 96,
+      "quote": "hold.ConfigureAwait(false)"
+    },
+    {
+      "id": "Desk.Waits > Journal.Note#1 > File.AppendAllText#1",
+      "place": "Trips.Journal.Note > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Writers.cs",
+      "line": 38,
+      "quote": "File.AppendAllText(\"journal.txt\", line)"
+    },
+    {
+      "id": "Desk.Hands",
+      "place": "Trips.Desk.Hands",
+      "form": "entry",
+      "callee": "Trips.Desk.Hands",
+      "source": "Desk.cs",
+      "line": 101,
+      "quote": "public async Task Hands(List<string> seats, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Hands > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Hands > Task.Run#1",
+      "place": "Trips.Desk.Hands > Task.Run#1",
+      "form": "call",
+      "callee": "System.Threading.Tasks.Task.Run",
+      "source": "Desk.cs",
+      "line": 104,
+      "quote": "Task.Run(() => bank.ChargeAsync(fare, stop), stop)"
+    },
+    {
+      "id": "Desk.Hands > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Trips.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)",
+      "given_to": [
+        "Trips.Desk.Hands > Task.Run#1"
+      ]
+    },
+    {
+      "id": "Desk.Hands > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Trips.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "new StringContent(fare.ToString())",
+      "given_to": [
+        "Trips.Desk.Hands > Task.Run#1"
+      ]
+    },
+    {
+      "id": "Desk.Hands > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Trips.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Writers.cs",
+      "line": 28,
+      "quote": "fare.ToString()",
+      "given_to": [
+        "Trips.Desk.Hands > Task.Run#1"
+      ]
+    },
+    {
+      "id": "Desk.Hands > List.ForEach#1",
+      "place": "Trips.Desk.Hands > List.ForEach#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.List.ForEach",
+      "source": "Desk.cs",
+      "line": 105,
+      "quote": "seats.ForEach(seat => journal.Note(seat))"
+    },
+    {
+      "id": "Desk.Hands > Journal.Note#1 > File.AppendAllText#1",
+      "place": "Trips.Journal.Note > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Writers.cs",
+      "line": 38,
+      "quote": "File.AppendAllText(\"journal.txt\", line)",
+      "given_to": [
+        "Trips.Desk.Hands > List.ForEach#1"
+      ]
+    },
+    {
+      "id": "Desk.Hands > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Hands > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Reads",
+      "place": "Trips.Desk.Reads",
+      "form": "entry",
+      "callee": "Trips.Desk.Reads",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "public void Reads()"
+    },
+    {
+      "id": "Desk.Reads > IEnumerable.GetEnumerator#1",
+      "place": "Trips.Desk.Reads > IEnumerable.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.IEnumerable.GetEnumerator",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "Held()"
+    },
+    {
+      "id": "Desk.Reads > Desk.Held#1 > File.WriteAllText#1",
+      "place": "Trips.Desk.Held > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Desk.cs",
+      "line": 122,
+      "quote": "File.WriteAllText(\"held.txt\", \"\")"
+    },
+    {
+      "id": "Desk.Reads > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Reads > Journal.Note#1 > File.AppendAllText#1",
+      "place": "Trips.Journal.Note > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Writers.cs",
+      "line": 38,
+      "quote": "File.AppendAllText(\"journal.txt\", line)"
+    },
+    {
+      "id": "Desk.Commits",
+      "place": "Trips.Desk.Commits",
+      "form": "entry",
+      "callee": "Trips.Desk.Commits",
+      "source": "Desk.cs",
+      "line": 127,
+      "quote": "public async Task Commits(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Commits > DbConnection.BeginTransactionAsync#1",
+      "place": "Trips.Desk.Commits > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 129,
+      "quote": "db.BeginTransactionAsync(stop)"
+    },
+    {
+      "id": "Desk.Commits > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Commits > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Commits > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 18,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Commits > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 20,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Commits > DbTransaction.CommitAsync#1",
+      "place": "Trips.Desk.Commits > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 132,
+      "quote": "scope.CommitAsync(stop)"
+    },
+    {
+      "id": "Desk.Commits > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Sends",
+      "place": "Trips.Desk.Sends",
+      "form": "entry",
+      "callee": "Trips.Desk.Sends",
+      "source": "Desk.cs",
+      "line": 137,
+      "quote": "public async Task Sends(string seat)"
+    },
+    {
+      "id": "Desk.Sends > Postcard.Send#1 > File.WriteAllText#1",
+      "place": "Trips.Postcard.Send > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 48,
+      "quote": "File.WriteAllText(\"postcard.txt\", seat)"
+    },
+    {
+      "id": "Desk.Sends > Courier.Send#1 > File.WriteAllText#1",
+      "place": "Trips.Courier.Send > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 53,
+      "quote": "File.WriteAllText(\"courier.txt\", seat)"
+    },
+    {
+      "id": "Desk.Sends > IHook.FireAsync#1",
+      "place": "Trips.Desk.Sends > IHook.FireAsync#1",
+      "form": "call",
+      "callee": "Trips.IHook.FireAsync",
+      "source": "Desk.cs",
+      "line": 140,
+      "quote": "hook.FireAsync(seat)",
+      "unresolved": "no implementation in the loaded projects",
+      "leads_to": [
+        "Trips.Archive.KeepAsync"
+      ]
+    },
+    {
+      "id": "Desk.Sends > IHook.FireAsync#1 > Archive.KeepAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Trips.Archive.KeepAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Writers.cs",
+      "line": 64,
+      "quote": "File.AppendAllTextAsync(\"archive.txt\", seat)",
+      "through": [
+        "Trips.Desk.Sends > IHook.FireAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Sends > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Twice",
+      "place": "Trips.Desk.Twice",
+      "form": "entry",
+      "callee": "Trips.Desk.Twice",
+      "source": "Desk.cs",
+      "line": 145,
+      "quote": "public async Task Twice(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Twice > Printer.Print#1 > File.WriteAllText#1",
+      "place": "Trips.Printer.Print > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Writers.cs",
+      "line": 33,
+      "quote": "File.WriteAllText($\"{seat}.txt\", seat)"
+    },
+    {
+      "id": "Desk.Twice > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Trips.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Writers.cs",
+      "line": 11,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Twice > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Trips.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Writers.cs",
+      "line": 13,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    }
+  ],
+  "flows": [
+    {
+      "of": "Trips.Archive.KeepAsync",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":64,"calls":[" > File.AppendAllTextAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Bank.ChargeAsync",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":28,"calls":[" > Decimal.ToString#1"],"next":[4],"throws":[2]},
+        {"line":28,"calls":[" > StringContent.new#1"],"next":[5],"throws":[2]},
+        {"line":28,"calls":[" > HttpClient.PostAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Courier.Send",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":53,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Books",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Trips.Bank.ChargeAsync",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Rules.Check#1": "Trips.Rules.Check",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":12,"test":"seat.Length == 0","is":["true","false"],"next":[1,4]},
+        {"line":17,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":18,"test":"fare <= 0","is":["true","false"],"next":[1,6]},
+        {"line":23,"calls":[" > Rules.Check#1"],"next":[7],"throws":[2]},
+        {"line":24,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[8],"throws":[2]},
+        {"line":25,"calls":[" > Printer.Print#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Chooses",
+      "source": "Desk.cs",
+      "leads": {
+        " > Journal.Note#1": "Trips.Journal.Note",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":32,"test":"switch (kind)","is":["case \"hold\"","case \"print\"","no case"],"next":[4,10,5]},
+        {"line":35,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":42,"test":"seat ??","is":["not null","null"],"next":[6,8]},
+        {"line":43,"test":"kind == \"note\" || name.Length > 3","is":["true","false"],"next":[7,1]},
+        {"line":45,"calls":[" > Journal.Note#1"],"next":[1],"throws":[2]},
+        {"line":42,"calls":[" > ArgumentNullException.new#1"],"next":[9],"throws":[2]},
+        {"throws":[2]},
+        {"line":38,"calls":[" > Printer.Print#1"],"next":[5],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Cleans",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Trips.Bank.ChargeAsync",
+        " > Journal.Note#1": "Trips.Journal.Note",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync",
+        " > Store.SellAsync#1": "Trips.Store.SellAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":54,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[4],"throws":[7,10]},
+        {"line":55,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[5],"throws":[7,10]},
+        {"line":63,"calls":[" > Printer.Print#1"],"next":[6],"throws":[2]},
+        {"line":66,"calls":[" > Journal.Note#1"],"next":[1],"throws":[2]},
+        {"line":57,"catch":"catch (HttpRequestException)","next":[8]},
+        {"line":57,"calls":[" > catch HttpRequestException#1"],"next":[9]},
+        {"line":59,"calls":[" > Store.SellAsync#1"],"cancel":true,"next":[5],"throws":[10]},
+        {"line":63,"calls":[" > Printer.Print#1"],"next":[11],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Commits",
+      "source": "Desk.cs",
+      "leads": {
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync",
+        " > Store.SellAsync#1": "Trips.Store.SellAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":129,"calls":[" > DbConnection.BeginTransactionAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":130,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":131,"calls":[" > Store.SellAsync#1"],"cancel":true,"next":[6],"throws":[2]},
+        {"line":132,"calls":[" > DbTransaction.CommitAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":133,"calls":[" > Printer.Print#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Forgets",
+      "source": "Desk.cs",
+      "leads": {
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":88,"calls":[" > Store.HoldAsync#1"],"later":"not awaited here","cancel":true,"next":[4],"throws":[2]},
+        {"line":89,"calls":[" > Printer.Print#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Hands",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Trips.Bank.ChargeAsync",
+        " > Journal.Note#1": "Trips.Journal.Note",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":103,"calls":[" > Printer.Print#1"],"next":[4],"throws":[2]},
+        {"line":104,"calls":[" > Task.Run#1"],"later":"it runs the function it is given","cancel":true,"next":[5],"throws":[2]},
+        {"line":104,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[6],"throws":[2]},
+        {"line":104,"over":[" > Task.Run#1"],"next":[7],"throws":[2]},
+        {"line":105,"forks":[{"to":10,"why":"in a function given to List.ForEach"}],"next":[8]},
+        {"line":105,"calls":[" > List.ForEach#1"],"next":[9],"throws":[2]},
+        {"line":106,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":105,"calls":[" > Journal.Note#1"],"next":[11],"throws":[2]},
+        {"again":true,"next":[10]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Held",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":122,"calls":[" > File.WriteAllText#1"],"next":[4],"throws":[2]},
+        {"line":123,"yields":"yield return \"1A\";","next":[5]},
+        {"line":124,"yields":"yield return \"1B\";","next":[1]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Reads",
+      "source": "Desk.cs",
+      "leads": {
+        " > Desk.Held#1": "Trips.Desk.Held",
+        " > Journal.Note#1": "Trips.Journal.Note",
+        " > Printer.Print#1": "Trips.Printer.Print"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":112,"calls":[" > Desk.Held#1"],"later":"it runs while the sequence is read","next":[4],"throws":[2]},
+        {"line":112,"calls":[" > IEnumerable.GetEnumerator#1"],"next":[5],"throws":[2]},
+        {"line":112,"reads":[" > Desk.Held#1"],"test":"foreach (var seat in Held())","is":["an item","no more"],"loop":true,"next":[6,8],"throws":[2]},
+        {"line":114,"calls":[" > Printer.Print#1"],"next":[7],"throws":[2]},
+        {"again":true,"next":[5]},
+        {"over":[" > Desk.Held#1"],"next":[9]},
+        {"line":117,"calls":[" > Journal.Note#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Repeats",
+      "source": "Desk.cs",
+      "leads": {
+        " > Journal.Note#1": "Trips.Journal.Note",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":71,"calls":[" > IReadOnlyList.GetEnumerator#1"],"next":[4],"throws":[2]},
+        {"line":71,"test":"foreach (var seat in seats)","is":["an item","no more"],"loop":true,"next":[5,8]},
+        {"line":73,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[6],"throws":[2]},
+        {"line":74,"calls":[" > Printer.Print#1"],"next":[7],"throws":[2]},
+        {"again":true,"next":[4]},
+        {"line":77,"calls":[" > Journal.Note#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Sends",
+      "source": "Desk.cs",
+      "leads": {
+        " > Courier.Send#1": "Trips.Courier.Send",
+        " > IHook.FireAsync#1 > Archive.KeepAsync#1": "Trips.Archive.KeepAsync",
+        " > Postcard.Send#1": "Trips.Postcard.Send",
+        " > Printer.Print#1": "Trips.Printer.Print"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":139,"one_of":[" > Postcard.Send#1"," > Courier.Send#1"],"quote":"mail.Send(seat)","next":[4],"throws":[2]},
+        {"line":140,"calls":[" > IHook.FireAsync#1"],"forks":[{"to":6,"why":"declared by hand"}],"next":[5],"throws":[2]},
+        {"line":141,"calls":[" > Printer.Print#1"],"next":[1],"throws":[2]},
+        {"line":140,"calls":[" > IHook.FireAsync#1 > Archive.KeepAsync#1"],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Together",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Trips.Bank.ChargeAsync",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":82,"calls":[" > Store.HoldAsync#1"],"later":"given to Task.WhenAll","cancel":true,"next":[4],"throws":[2]},
+        {"line":82,"calls":[" > Bank.ChargeAsync#1"],"later":"given to Task.WhenAll","cancel":true,"next":[5],"throws":[2]},
+        {"line":82,"calls":[" > Task.WhenAll#1"],"over":[" > Store.HoldAsync#1"," > Bank.ChargeAsync#1"],"next":[6],"throws":[2]},
+        {"line":83,"calls":[" > Printer.Print#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Twice",
+      "source": "Desk.cs",
+      "leads": {
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":153,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":148,"calls":[" > Printer.Print#1"],"next":[5],"throws":[2]},
+        {"line":153,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Desk.Waits",
+      "source": "Desk.cs",
+      "leads": {
+        " > Journal.Note#1": "Trips.Journal.Note",
+        " > Printer.Print#1": "Trips.Printer.Print",
+        " > Store.HoldAsync#1": "Trips.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":94,"calls":[" > Store.HoldAsync#1"],"later":"awaited later","cancel":true,"next":[4],"throws":[2]},
+        {"line":95,"calls":[" > Printer.Print#1"],"next":[5],"throws":[2]},
+        {"line":96,"calls":[" > Task.ConfigureAwait#1"],"next":[6]},
+        {"line":96,"over":[" > Store.HoldAsync#1"],"waits":"await hold.ConfigureAwait(false)","next":[7],"throws":[2]},
+        {"line":97,"calls":[" > Journal.Note#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Journal.Note",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":38,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Postcard.Send",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":48,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Printer.Print",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":33,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Rules.Check",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":71,"test":"fare > 1000","is":["true","false"],"next":[4,1]},
+        {"line":73,"calls":[" > InvalidOperationException.new#1"],"next":[5],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Store.HoldAsync",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":11,"calls":[" > DbConnection.CreateCommand#1"],"next":[4],"throws":[2]},
+        {"line":13,"calls":[" > DbCommand.ExecuteNonQueryAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Trips.Store.SellAsync",
+      "source": "Writers.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":18,"calls":[" > DbConnection.CreateCommand#1"],"next":[4],"throws":[2]},
+        {"line":20,"calls":[" > DbCommand.ExecuteNonQueryAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": []
+}

@@ -717,6 +717,404 @@
       "approximate": "sent as IUnheard; the flow builds Unheard, and no project read handles it"
     }
   ],
+  "flows": [
+    {
+      "of": "Layers.EventHandlerOf.After as Layers.OrderPlacedHandler",
+      "place": "Layers.EventHandlerOf.After",
+      "source": "src/Layers.Core/Shared.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":62,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.EventHandlerOf.Handle as Layers.OrderBilledHandler",
+      "place": "Layers.EventHandlerOf.Handle",
+      "source": "src/Layers.Core/Shared.cs",
+      "leads": {
+        " > OrderBilledHandler.After#1": "Layers.OrderBilledHandler.After as Layers.OrderBilledHandler",
+        " > OrderBilledHandler.Map#1": "Layers.OrderBilledHandler.Map as Layers.OrderBilledHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":55,"calls":[" > OrderBilledHandler.Map#1"],"next":[4],"throws":[2]},
+        {"line":55,"calls":[" > File.AppendAllText#1"],"next":[5],"throws":[2]},
+        {"line":56,"calls":[" > OrderBilledHandler.After#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.EventHandlerOf.Handle as Layers.OrderPlacedHandler",
+      "place": "Layers.EventHandlerOf.Handle",
+      "source": "src/Layers.Core/Shared.cs",
+      "leads": {
+        " > EventHandlerOf.After#1": "Layers.EventHandlerOf.After as Layers.OrderPlacedHandler",
+        " > OrderPlacedHandler.Map#1": "Layers.OrderPlacedHandler.Map as Layers.OrderPlacedHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":55,"calls":[" > OrderPlacedHandler.Map#1"],"next":[4],"throws":[2]},
+        {"line":55,"calls":[" > File.AppendAllText#1"],"next":[5],"throws":[2]},
+        {"line":56,"calls":[" > EventHandlerOf.After#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.EveryEventHandler.Handle as Layers.EveryEventHandler",
+      "place": "Layers.EveryEventHandler.Handle",
+      "source": "src/Layers.App/Events.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":63,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.FileBus.Publish",
+      "source": "src/Layers.App/Relay.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":29,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Flow.Doubts",
+      "source": "src/Layers.App/Flow.cs",
+      "leads": {
+        " > HttpShop.BillAsync#1": "Layers.HttpShop.BillAsync",
+        " > HttpShop.OrderAsync#1": "Layers.HttpShop.OrderAsync",
+        " > Pending.Tell#1": "Layers.Pending.Tell",
+        " > Steps.RunAsync#1": "Layers.Steps.RunAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":48,"calls":[" > Notify.Invoke#1"],"next":[4],"throws":[2]},
+        {"line":49,"forks":[{"to":11,"why":"in a function kept for later"}],"next":[5]},
+        {"line":50,"forks":[{"to":9,"why":"in a function kept for later"}],"next":[6]},
+        {"line":51,"calls":[" > Steps.RunAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":52,"calls":[" > Unheard.new#1"],"next":[8],"throws":[2]},
+        {"line":52,"calls":[" > Pending.Tell#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":50,"calls":[" > HttpShop.OrderAsync#1"],"cancel":true,"next":[10],"throws":[2]},
+        {"again":true},
+        {"line":49,"calls":[" > HttpShop.BillAsync#1"],"next":[12],"throws":[2]},
+        {"again":true}
+      ]
+    },
+    {
+      "of": "Layers.Flow.Publishes",
+      "source": "src/Layers.App/Flow.cs",
+      "leads": {
+        " > EveryEventHandler.Handle#1": "Layers.EveryEventHandler.Handle as Layers.EveryEventHandler",
+        " > OrderPlacedHandler.Handle#1": "Layers.EventHandlerOf.Handle as Layers.OrderPlacedHandler",
+        " > Pending.Add#1": "Layers.Pending.Add",
+        " > Pending.SendAsync#1": "Layers.Pending.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":41,"calls":[" > OrderPlaced.new#1"],"next":[4],"throws":[2]},
+        {"line":41,"calls":[" > IPublisher.Publish#1"," > EveryEventHandler.Handle#1"," > OrderPlacedHandler.Handle#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":42,"calls":[" > OrderBilled.new#1"],"next":[6],"throws":[2]},
+        {"line":42,"calls":[" > Pending.Add#1"],"next":[7],"throws":[2]},
+        {"line":43,"calls":[" > Pending.SendAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Flow.Relays",
+      "source": "src/Layers.App/Flow.cs",
+      "leads": {
+        " > Relay.Send#1": "Layers.Relay.Send"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":37,"calls":[" > Relay.Send#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Flow.Retries",
+      "source": "src/Layers.App/Flow.cs",
+      "leads": {
+        " > HttpShop.BillAsync#1": "Layers.HttpShop.BillAsync",
+        " > HttpShop.BillAsync#2": "Layers.HttpShop.BillAsync",
+        " > HttpShop.BillAsync#3": "Layers.HttpShop.BillAsync",
+        " > HttpShop.BillAsync#4": "Layers.HttpShop.BillAsync",
+        " > HttpShop.OrderAsync#1": "Layers.HttpShop.OrderAsync",
+        " > HttpShop.OrderAsync#2": "Layers.HttpShop.OrderAsync",
+        " > HttpShop.OrderAsync#3": "Layers.HttpShop.OrderAsync",
+        " > HttpShop.OrderAsync#4": "Layers.HttpShop.OrderAsync",
+        " > Steps.AgainAsync#1": "Layers.Steps.AgainAsync",
+        " > Steps.OnceAsync#1": "Layers.Steps.OnceAsync",
+        " > Steps.RunAsync#1": "Layers.Steps.RunAsync",
+        " > Steps.RunAsync#2": "Layers.Steps.RunAsync",
+        " > Steps.RunAsync#3": "Layers.Steps.RunAsync",
+        " > Steps.RunAsync#4": "Layers.Steps.RunAsync",
+        " > Steps.RunAsync#5": "Layers.Steps.RunAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":23,"forks":[{"to":33,"why":"in a function given to Steps.RunAsync"}],"next":[4]},
+        {"line":23,"calls":[" > Steps.RunAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":24,"forks":[{"to":31,"why":"in a function given to Steps.RunAsync"}],"next":[6]},
+        {"line":24,"calls":[" > Steps.RunAsync#2"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":25,"forks":[{"to":29,"why":"in a function given to Steps.AgainAsync"}],"next":[8]},
+        {"line":25,"calls":[" > Steps.AgainAsync#1"],"cancel":true,"next":[9],"throws":[2]},
+        {"line":26,"forks":[{"to":27,"why":"in a function given to Steps.RunAsync"}],"next":[10]},
+        {"line":26,"calls":[" > Steps.RunAsync#3"],"cancel":true,"next":[11],"throws":[2]},
+        {"line":27,"forks":[{"to":25,"why":"in a function kept for later"}],"next":[12]},
+        {"line":28,"calls":[" > Steps.RunAsync#4"],"cancel":true,"next":[13],"throws":[2]},
+        {"line":29,"calls":[" > Steps.RunAsync#5"],"cancel":true,"next":[14],"throws":[2]},
+        {"line":30,"forks":[{"to":23,"why":"in a function given to Steps.OnceAsync"}],"next":[15]},
+        {"line":30,"calls":[" > Steps.OnceAsync#1"],"cancel":true,"next":[16],"throws":[2]},
+        {"line":31,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[17],"throws":[2]},
+        {"next":[18,20]},
+        {"line":31,"calls":[" > HttpShop.BillAsync#3"],"cancel":true,"next":[19],"throws":[22,2]},
+        {"next":[20,22]},
+        {"line":31,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[21],"throws":[2]},
+        {"line":32,"calls":[" > HttpShop.OrderAsync#4"],"cancel":true,"next":[1],"throws":[2]},
+        {"again":true,"next":[18]},
+        {"line":30,"calls":[" > HttpShop.OrderAsync#3"],"cancel":true,"next":[24],"throws":[2]},
+        {"again":true},
+        {"line":27,"calls":[" > HttpShop.OrderAsync#2"],"cancel":true,"next":[26],"throws":[2]},
+        {"again":true},
+        {"line":34,"calls":[" > HttpShop.BillAsync#4"],"cancel":true,"next":[28],"throws":[2]},
+        {"again":true},
+        {"line":25,"calls":[" > HttpShop.BillAsync#2"],"next":[30],"throws":[2]},
+        {"again":true},
+        {"line":24,"calls":[" > HttpShop.BillAsync#1"],"next":[32],"throws":[2]},
+        {"again":true},
+        {"line":23,"calls":[" > HttpShop.OrderAsync#1"],"cancel":true,"next":[34],"throws":[2]},
+        {"again":true}
+      ]
+    },
+    {
+      "of": "Layers.Flow.Saves",
+      "source": "src/Layers.App/Flow.cs",
+      "leads": {
+        " > Gate.Close#1": "Layers.Gate.Close",
+        " > UnitOf.Save#1": "Layers.UnitOf.Save",
+        " > UnitOf.Save#2": "Layers.UnitOf.Save"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":11,"maybe":[" > UnitOf.Save#1"],"next":[4],"throws":[2]},
+        {"line":12,"calls":[" > IAudit.Write#1"],"next":[5],"throws":[2]},
+        {"line":13,"calls":[" > Gate.Open#1"],"next":[6],"throws":[2]},
+        {"line":14,"calls":[" > Gate.Close#1"],"next":[7],"throws":[2]},
+        {"line":15,"calls":[" > TextWriter.WriteLine#1"],"next":[8],"throws":[2]},
+        {"line":16,"maybe":[" > UnitOf.Save#2"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Gate.Close",
+      "source": "src/Layers.Core/Shared.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":39,"calls":[" > File.Create#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.HttpShop.BillAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":31,"calls":[" > HttpClient.GetAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.HttpShop.OrderAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":29,"calls":[" > HttpClient.PostAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Note.new",
+      "source": "src/Layers.App/Relay.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":34,"calls":[" > Object.new#1"],"next":[4],"throws":[2]},
+        {"line":34,"calls":[" > File.Create#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.OrderBilledHandler.After as Layers.OrderBilledHandler",
+      "place": "Layers.OrderBilledHandler.After",
+      "source": "src/Layers.App/Events.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":47,"calls":[" > File.Create#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.OrderBilledHandler.Map as Layers.OrderBilledHandler",
+      "place": "Layers.OrderBilledHandler.Map",
+      "source": "src/Layers.App/Events.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":45,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.OrderPlacedHandler.Map as Layers.OrderPlacedHandler",
+      "place": "Layers.OrderPlacedHandler.Map",
+      "source": "src/Layers.App/Events.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":40,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Pending.Add",
+      "source": "src/Layers.App/Events.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":21,"calls":[" > List.Add#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Pending.SendAsync",
+      "source": "src/Layers.App/Events.cs",
+      "leads": {
+        " > EveryEventHandler.Handle#1": "Layers.EveryEventHandler.Handle as Layers.EveryEventHandler",
+        " > OrderBilledHandler.Handle#1": "Layers.EventHandlerOf.Handle as Layers.OrderBilledHandler",
+        " > OrderPlacedHandler.Handle#1": "Layers.EventHandlerOf.Handle as Layers.OrderPlacedHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":27,"calls":[" > List.GetEnumerator#1"],"next":[4],"throws":[2]},
+        {"line":27,"test":"foreach (var e in _events)","is":["an item","no more"],"loop":true,"next":[5,7]},
+        {"line":29,"calls":[" > IPublisher.Publish#1"],"maybe":[" > EveryEventHandler.Handle#1"," > OrderBilledHandler.Handle#1"," > OrderPlacedHandler.Handle#1"],"cancel":true,"next":[6],"throws":[2]},
+        {"again":true,"next":[4]},
+        {"line":33,"calls":[" > Type.MakeGenericType#1"],"next":[8],"throws":[2]},
+        {"line":32,"calls":[" > Activator.CreateInstance#1"],"next":[9],"throws":[2]},
+        {"line":34,"calls":[" > IPublisher.Publish#2"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Pending.Tell",
+      "source": "src/Layers.App/Events.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":23,"calls":[" > IPublisher.Publish#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Relay.Deliver",
+      "source": "src/Layers.App/Relay.cs",
+      "leads": {
+        " > FileBus.Publish#1": "Layers.FileBus.Publish"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":13,"calls":[" > FileBus.Publish#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Relay.Send",
+      "source": "src/Layers.App/Relay.cs",
+      "leads": {
+        " > Note.new#1": "Layers.Note.new",
+        " > Relay.Deliver#1": "Layers.Relay.Deliver"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":8,"calls":[" > Relay.Deliver#1"],"next":[4],"throws":[2]},
+        {"line":9,"calls":[" > ?Choose#1"],"next":[5],"throws":[2]},
+        {"line":10,"calls":[" > Note.new#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Steps.AgainAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "leads": {
+        " > Steps.RunAsync#1": "Layers.Steps.RunAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":14,"calls":[" > Steps.RunAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Steps.OnceAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":17,"calls":[" > Func.Invoke#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Layers.Steps.RunAsync",
+      "source": "src/Layers.App/Steps.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":9,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[4],"throws":[2]},
+        {"next":[5,7]},
+        {"line":9,"calls":[" > Func.Invoke#1"],"cancel":true,"next":[6],"throws":[9,2]},
+        {"next":[7,9]},
+        {"line":9,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[8],"throws":[2]},
+        {"line":10,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]},
+        {"again":true,"next":[5]}
+      ]
+    },
+    {
+      "of": "Layers.UnitOf.Save",
+      "source": "src/Layers.Core/Shared.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":15,"calls":[" > File.ReadAllText#1"],"next":[4],"throws":[2]},
+        {"line":16,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
   "not_followed": [
     {
       "member": "TenantUnit.Save",

@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod compare;
 pub mod control;
 pub mod dossier;
+pub mod effect_order;
 pub mod effects;
 pub mod engine;
 pub mod evidence;

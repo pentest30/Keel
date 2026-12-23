@@ -108,12 +108,12 @@ public sealed class Mediator
         return
         [
             site with { Approximate = note },
-            .. certain.Select(h => Follow(site, h, several)),
-            .. guessed.Select(g => Follow(site, g.Key, Sent(g))),
+            .. certain.Select(h => Follow(site, h, several, several is null ? How.Itself : How.OneOf)),
+            .. guessed.Select(g => Follow(site, g.Key, Sent(g), How.Maybe)),
         ];
     }
 
-    private static Site Follow(Site site, Handler handler, string? approximate) =>
+    private static Site Follow(Site site, Handler handler, string? approximate, How how) =>
         site with
         {
             Name = $"{Names.Type(handler.Class)}.Handle",
@@ -124,6 +124,8 @@ public sealed class Mediator
             As = handler.Class,
             Message = null,
             Approximate = approximate,
+            How = how,
+            Handles = true,
         };
 
     private IEnumerable<Handler> Of(INamedTypeSymbol m, Channel channel)

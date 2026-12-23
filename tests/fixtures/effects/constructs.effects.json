@@ -568,6 +568,411 @@
       "quote": "File.Delete(\"rows.txt\")"
     }
   ],
+  "flows": [
+    {
+      "of": "Constructs.Base.Work",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":163,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Derived.Work",
+      "source": "Flow.cs",
+      "leads": {
+        " > Base.Work#1": "Constructs.Base.Work"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":170,"calls":[" > Base.Work#1"],"next":[4],"throws":[2]},
+        {"line":171,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.FileProgress.Report",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":138,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.FileScope.Dispose",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":273,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.FileTrace.WriteLine",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":131,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.FileTrace.new",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":129,"calls":[" > StringWriter.new#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Again",
+      "source": "Flow.cs",
+      "leads": {
+        " > Flow.Once#1": "Constructs.Flow.Once"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":38,"test":"n-- > 0","is":["true","false"],"loop":true,"next":[4,1]},
+        {"line":40,"calls":[" > Flow.Once#1"],"next":[5],"throws":[2]},
+        {"again":true,"next":[3]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Borrows",
+      "source": "Flow.cs",
+      "leads": {
+        " > FileProgress.Report#1": "Constructs.FileProgress.Report",
+        " > FileTrace.WriteLine#1": "Constructs.FileTrace.WriteLine",
+        " > FileTrace.new#1": "Constructs.FileTrace.new",
+        " > Flow.OnTick#1": "Constructs.Flow.OnTick"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":89,"one_of":[" > TextWriter.WriteLine#1"," > FileTrace.WriteLine#1"],"quote":"trace.WriteLine(\"one\")","next":[4],"throws":[2]},
+        {"line":90,"one_of":[" > IProgress.Report#1"," > FileProgress.Report#1"],"quote":"progress.Report(1)","next":[5],"throws":[2]},
+        {"line":91,"forks":[{"to":12,"why":"in a function kept for later"}],"next":[6]},
+        {"line":91,"calls":[" > Timer.Elapsed.add#1"],"next":[7],"throws":[2]},
+        {"line":92,"calls":[" > ConcurrentDictionary.Item.get#1"],"next":[8],"throws":[2]},
+        {"line":92,"calls":[" > ConcurrentDictionary.Item.set#1"],"next":[9],"throws":[2]},
+        {"line":93,"calls":[" > ?T.new#1"],"next":[10],"throws":[2]},
+        {"line":94,"calls":[" > Object.ToString#1"],"next":[11],"throws":[2]},
+        {"line":95,"calls":[" > FileTrace.new#1"],"next":[1],"throws":[2]},
+        {"line":91,"calls":[" > Flow.OnTick#1"],"next":[13],"throws":[2]},
+        {"again":true,"next":[12]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Catches",
+      "source": "Flow.cs",
+      "leads": {
+        " > Held.Dispose#1": "Constructs.Held.Dispose",
+        " > Held.new#1": "Constructs.Held.new"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":56,"calls":[" > Held.new#1"],"next":[4],"throws":[5,7,10,15]},
+        {"line":56,"calls":[" > Held.Dispose#1"],"next":[1],"throws":[5,7,10,15]},
+        {"line":58,"catch":"catch (IOException)","next":[6]},
+        {"throws":[2]},
+        {"line":62,"catch":"catch (FormatException e)","next":[8]},
+        {"line":64,"calls":[" > InvalidOperationException.new#1"],"next":[9],"throws":[2]},
+        {"throws":[2]},
+        {"line":66,"catch":"catch (TimeoutException) when (rows.Any())","next":[11]},
+        {"line":66,"calls":[" > catch TimeoutException#1"],"next":[12]},
+        {"line":66,"calls":[" > Queryable.Any#1"],"next":[13],"throws":[15,2]},
+        {"line":66,"test":"rows.Any()","is":["true","false"],"next":[1,14]},
+        {"throws":[15,2]},
+        {"line":69,"catch":"catch","next":[16]},
+        {"line":69,"calls":[" > catch Exception#1"],"next":[17]},
+        {"line":71,"calls":[" > Queryable.Any#2"],"next":[18],"throws":[2]},
+        {"line":71,"test":"rows.Any()","is":["true","false"],"next":[19,1]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Latest.get",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":11,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.OnTick",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":126,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Once",
+      "source": "Flow.cs",
+      "leads": {
+        " > Flow.Again#1": "Constructs.Flow.Again"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":46,"calls":[" > File.Delete#1"],"next":[4],"throws":[2]},
+        {"line":47,"calls":[" > Flow.Again#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Remove",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":50,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Run",
+      "source": "Flow.cs",
+      "leads": {
+        " > Base.Work#1": "Constructs.Base.Work",
+        " > Derived.Work#1": "Constructs.Derived.Work",
+        " > Flow.Again#1": "Constructs.Flow.Again",
+        " > Flow.Latest.get#1": "Constructs.Flow.Latest.get",
+        " > Flow.Remove#1": "Constructs.Flow.Remove",
+        " > NumberStep.Do#1": "Constructs.NumberStep.Do"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":15,"calls":[" > IQueryable.GetEnumerator#1"],"next":[4],"throws":[2]},
+        {"line":15,"reads":[" > IQueryable.GetEnumerator#1"],"test":"foreach (var row in rows)","is":["an item","no more"],"loop":true,"next":[5,7],"throws":[2]},
+        {"line":17,"calls":[" > File.Delete#1"],"next":[6],"throws":[2]},
+        {"again":true,"next":[4]},
+        {"line":20,"calls":[" > Queryable.Where#1"],"next":[8],"throws":[2]},
+        {"line":20,"calls":[" > IQueryable.GetEnumerator#2"],"next":[9],"throws":[2]},
+        {"line":21,"calls":[" > IQueryable.GetEnumerator#3"],"next":[10],"throws":[2]},
+        {"line":21,"calls":[" > Enumerable.ToList#1"],"next":[11],"throws":[2]},
+        {"line":22,"calls":[" > NumberStep.Do#1"],"next":[12],"throws":[2]},
+        {"line":23,"calls":[" > INobody.Knows#1"],"next":[13],"throws":[2]},
+        {"line":24,"one_of":[" > Base.Work#1"," > Derived.Work#1"],"quote":"worker.Work()","next":[14],"throws":[2]},
+        {"line":25,"calls":[" > Flow.Latest.get#1"],"next":[15],"throws":[2]},
+        {"line":26,"calls":[" > Flow.Again#1"],"next":[16],"throws":[2]},
+        {"line":27,"calls":[" > Func.Invoke#1"],"next":[17],"throws":[2]},
+        {"line":28,"calls":[" > ?Send#1"],"next":[18],"throws":[2]},
+        {"line":29,"forks":[{"to":22,"why":"in a function given to List.ForEach"}],"next":[19]},
+        {"line":29,"calls":[" > List.ForEach#1"],"next":[20],"throws":[2]},
+        {"line":30,"calls":[" > ?Missing#1"],"next":[21],"throws":[2]},
+        {"line":33,"calls":[" > File.Delete#2"],"next":[1],"throws":[2]},
+        {"line":29,"calls":[" > Flow.Remove#1"],"next":[23],"throws":[2]},
+        {"again":true,"next":[22]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Shares",
+      "source": "Flow.cs",
+      "leads": {
+        " > Flow.Remove#1": "Constructs.Flow.Remove"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":80,"calls":[" > Monitor.Enter#1"],"next":[4],"throws":[2]},
+        {"line":82,"calls":[" > Flow.Remove#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Flow.Walks",
+      "source": "Flow.cs",
+      "leads": {
+        " > FileScope.Dispose#1": "Constructs.FileScope.Dispose",
+        " > Iterated.GetEnumerator#1": "Constructs|M:Constructs.Iterated.System#Collections#Generic#IEnumerable{System#Int32}#GetEnumerator",
+        " > Later.DisposeAsync#1": "Constructs.Later.DisposeAsync",
+        " > Numbers.Dispose#1": "Constructs.Numbers.Dispose",
+        " > Numbers.MoveNext#1": "Constructs.Numbers.MoveNext",
+        " > Quiet.Dispose#1": "Constructs|M:Constructs.Quiet.System#IDisposable#Dispose",
+        " > RowEnumerator.Current.get#1": "Constructs.RowEnumerator.Current.get",
+        " > RowEnumerator.Current.get#2": "Constructs.RowEnumerator.Current.get",
+        " > RowEnumerator.Dispose#1": "Constructs.RowEnumerator.Dispose",
+        " > RowEnumerator.Dispose#2": "Constructs.RowEnumerator.Dispose",
+        " > RowEnumerator.MoveNext#1": "Constructs.RowEnumerator.MoveNext",
+        " > RowEnumerator.MoveNext#2": "Constructs.RowEnumerator.MoveNext"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":100,"calls":[" > Rows.GetEnumerator#1"],"next":[4],"throws":[2]},
+        {"line":100,"calls":[" > RowEnumerator.MoveNext#1"],"next":[5],"throws":[9]},
+        {"line":100,"reads":[" > Rows.GetEnumerator#1"],"test":"foreach (var row in rows)","is":["an item","no more"],"loop":true,"next":[6,11],"throws":[9]},
+        {"line":100,"calls":[" > RowEnumerator.Current.get#1"],"next":[7],"throws":[9]},
+        {"line":102,"calls":[" > File.Delete#1"],"next":[8],"throws":[9]},
+        {"again":true,"next":[4]},
+        {"line":100,"calls":[" > RowEnumerator.Dispose#1"],"next":[10],"throws":[2]},
+        {"throws":[2]},
+        {"line":100,"calls":[" > RowEnumerator.Dispose#1"],"next":[12],"throws":[2]},
+        {"line":105,"calls":[" > Sequence.GetEnumerator#1"],"next":[13],"throws":[2]},
+        {"line":105,"calls":[" > Numbers.MoveNext#1"],"next":[14],"throws":[17]},
+        {"line":105,"reads":[" > Sequence.GetEnumerator#1"],"test":"foreach (var n in sequence)","is":["an item","no more"],"loop":true,"next":[15,19],"throws":[17]},
+        {"line":105,"calls":[" > Numbers.Current.get#1"],"next":[16],"throws":[17]},
+        {"again":true,"next":[13]},
+        {"line":105,"calls":[" > Numbers.Dispose#1"],"next":[18],"throws":[2]},
+        {"throws":[2]},
+        {"line":105,"calls":[" > Numbers.Dispose#1"],"next":[20],"throws":[2]},
+        {"line":109,"calls":[" > Iterated.GetEnumerator#1"],"later":"it runs while the sequence is read","next":[21],"throws":[2]},
+        {"line":109,"reads":[" > Iterated.GetEnumerator#1"],"test":"foreach (var n in iterated)","is":["an item","no more"],"loop":true,"next":[22,23],"throws":[2]},
+        {"again":true,"next":[21]},
+        {"over":[" > Iterated.GetEnumerator#1"],"next":[24]},
+        {"line":113,"calls":[" > Quiet.new#1"],"next":[25],"throws":[2]},
+        {"line":114,"calls":[" > Later.new#1"],"next":[26],"throws":[36]},
+        {"line":115,"calls":[" > FileScope.Dispose#1"],"next":[27],"throws":[34]},
+        {"line":119,"calls":[" > IElsewhere.GetEnumerator#1"],"next":[28],"throws":[34]},
+        {"line":119,"calls":[" > RowEnumerator.MoveNext#2"],"next":[29],"throws":[32]},
+        {"line":119,"reads":[" > IElsewhere.GetEnumerator#1"],"test":"foreach (var row in elsewhere)","is":["an item","no more"],"loop":true,"next":[30,38],"throws":[32]},
+        {"line":119,"calls":[" > RowEnumerator.Current.get#2"],"next":[31],"throws":[32]},
+        {"again":true,"next":[28]},
+        {"line":119,"calls":[" > RowEnumerator.Dispose#2"],"next":[33],"throws":[34]},
+        {"throws":[34]},
+        {"line":114,"calls":[" > Later.DisposeAsync#1"],"next":[35],"throws":[36]},
+        {"throws":[36]},
+        {"line":113,"calls":[" > Quiet.Dispose#1"],"next":[37],"throws":[2]},
+        {"throws":[2]},
+        {"line":119,"calls":[" > RowEnumerator.Dispose#2"],"next":[39],"throws":[34]},
+        {"line":114,"calls":[" > Later.DisposeAsync#1"],"next":[40],"throws":[36]},
+        {"line":113,"calls":[" > Quiet.Dispose#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Held.Dispose",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":179,"calls":[" > Stream.Dispose#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Held.new",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":177,"calls":[" > File.OpenRead#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Later.DisposeAsync",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":264,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.NumberStep.Do",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":153,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Numbers.Dispose",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":222,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.Numbers.MoveNext",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":216,"calls":[" > File.Exists#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.RowEnumerator.Current.get",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":190,"calls":[" > File.ReadAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.RowEnumerator.Dispose",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":194,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs.RowEnumerator.MoveNext",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":192,"calls":[" > File.Exists#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Constructs|M:Constructs.Iterated.System#Collections#Generic#IEnumerable{System#Int32}#GetEnumerator",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":246,"calls":[" > File.ReadAllText#1"],"next":[4],"throws":[2]},
+        {"line":246,"yields":"yield return File.ReadAllText(\"iterated.txt\").Length;","next":[1]}
+      ]
+    },
+    {
+      "of": "Constructs|M:Constructs.Quiet.System#IDisposable#Dispose",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":257,"calls":[" > File.Create#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
   "not_reached": [
     {
       "member": "Flow.static",

@@ -639,6 +639,10 @@ With `--map`, each effect also names the events to record there for a trace repl
 kinds and the blind spots are in [docs/effects-format.md](docs/effects-format.md). The reader needs
 the .NET 10 SDK; Keel does not.
 
+`keel sketch order order.effects.json` needs no sketch: among the writes that stay when the program
+stops, it tells what runs before what, on which conditions, and what can stop the program between two
+of them. It reads the ways through the code, not a run: a window it shows is not a defect.
+
 ## Simulation and comparison (M4)
 
 **What is simulated.** The simulator runs each *minimal verified* design from synthesis,
@@ -1308,6 +1312,8 @@ src/sketch_replay.rs   Trace replay: `keel sketch replay` explains a program's t
 tests/sketch_replay.rs Trace replay: the known answers, frozen by SHA-256 in tests/fixtures/replay/, and the sets of states
 src/effects.rs         Inventory of effects: `keel sketch effects` ties what a code base does outside to a sketch (docs/effects-format.md)
 src/effects/catalogue.json  What each known .NET method does outside
+src/effect_order.rs    Order of the effects: `keel sketch order` tells what runs before what among the lasting writes, and what can stop in between
+tests/effect_order.rs  Order of the effects: the known answers, frozen by SHA-256, and five changes that must change them
 tools/csharp-effects/  The reader of C#, a .NET tool that cargo does not build; check.sh runs it on the test programs
 tests/effects.rs       Inventory of effects: the known answers, frozen by SHA-256 in tests/fixtures/effects/, and three programs with what a reader can miss
 tests/sketch_differential.rs  The presence file equals the native sketch at 1 and 2 connections (720 checks each; at 2, the CI runs 240)

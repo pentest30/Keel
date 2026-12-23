@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Runs the reader on the five test programs and compares with the inventories in the repository.
+# Runs the reader on the seven test programs and compares with the inventories in the repository.
 # Each program is copied to a repository of its own, tagged v1: the inventory names that revision.
 # Then changes the accounts program: moved lines keep the ids, a removed call loses its own only.
+# And changes one method of the trips program in five ways: the order read there must change
+# (tests/effect_order.rs reads the inventories written here).
 # With --update, writes the inventories first.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -47,6 +49,31 @@ find "$work/moved" -name '*.cs' -exec sed -i '1i // One line more.\n' {} +
 copy accounts shorter
 sed -i '/remote.AuditAsync/d' "$work/shorter/$handler"
 
+# One method, changed: two writes swapped, a way out added, an await removed, two calls in a
+# WhenAll, a write in a finally.
+changes=(swapped leaves forgotten together finally)
+books='/Task<string> Books/,/^    }/'
+hold='await store.HoldAsync(seat, stop);'
+charge='await bank.ChargeAsync(fare, stop);'
+print='printer.Print(seat);'
+change() { # name, what sed does in the method
+  copy trips "trips.$1"
+  sed -i "$books{
+$2
+}" "$work/trips.$1/Desk.cs"
+  if cmp -s "$work/trips.$1/Desk.cs" "$fixtures/trips/Desk.cs"; then
+    echo "trips.$1: nothing changed" >&2
+    exit 1
+  fi
+}
+copy trips trips
+copy detours detours
+change swapped "s/$charge/@/; s/$print/$charge/; s/@/$print/"
+change leaves "s/$print/if (fare > 900) { return \"dear\"; }\n        &/"
+change forgotten "s/$hold/_ = store.HoldAsync(seat, stop);/"
+change together "/$hold/d; s/$charge/await Task.WhenAll(store.HoldAsync(seat, stop), bank.ChargeAsync(fare, stop));/"
+change finally "s/$hold/&\n        try {/; /$print/d; s/return \"booked\";/&\n        } finally { $print }/"
+
 # Independent of one another: at the same time.
 pids=()
 read_flow accounts accounts "$app" "$entry" & pids+=($!)
@@ -61,11 +88,24 @@ declared=$fixtures/parcels.declared.json \
   read_flow parcels parcels Parcels.csproj Parcels.Flow.Calls Parcels.Flow.Arrives & pids+=($!)
 read_flow undeclared parcels Parcels.csproj Parcels.Flow.Calls Parcels.Flow.Arrives & pids+=($!)
 read_flow books books Books.csproj Books.Flow.Asks Books.Flow.Doubts Books.Shelves.Moves & pids+=($!)
+trips=()
+for e in Books Chooses Cleans Repeats Together Forgets Waits Hands Reads Commits Sends Twice; do
+  trips+=("Trips.Desk.$e")
+done
+declared=$fixtures/trips.declared.json read_flow trips trips Trips.csproj "${trips[@]}" & pids+=($!)
+detours=()
+for e in Breaks Closes Returns Jumps Falls Rings Gathers Peeks Picks Retries Nests Names; do
+  detours+=("Detours.Desk.$e")
+done
+read_flow detours detours Detours.csproj "${detours[@]}" & pids+=($!)
+for c in "${changes[@]}"; do
+  read_flow "trips.$c" trips Trips.csproj Trips.Desk.Books & pids+=($!)
+done
 read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
-for name in accounts constructs layers parcels books; do
+for name in accounts constructs layers parcels books trips detours "${changes[@]/#/trips.}"; do
   if [ "${1:-}" = --update ]; then
     cp "$work/$name.effects.json" "$fixtures/$name.effects.json"
   fi

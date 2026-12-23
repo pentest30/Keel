@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "note": "Known answers, written by hand from Desk.cs before the reader was run on it, in the form of trips.expected.json. Two windows were forgotten by the hand and added after the first run, by the rule that Cleans in trips already has: a write, then another that fails, then the write again. They are c maybe c in Breaks and b maybe b in Retries.",
+  "writes": {
+    "a": "Ink.A#1 > File.WriteAllText#1",
+    "b": "Ink.B#1 > File.WriteAllText#1",
+    "c": "Ink.C#1 > File.WriteAllText#1",
+    "d": "Ink.D#1 > File.WriteAllText#1",
+    "a async": "Ink.AAsync#1 > File.WriteAllTextAsync#1",
+    "b async": "Ink.BAsync#1 > File.WriteAllTextAsync#1",
+    "note": "Note.Dispose#1 > File.WriteAllText#1",
+    "ring": "Desk.Ring#1 > Ink.AAsync#1 > File.WriteAllTextAsync#1",
+    "numbers": "Desk.Numbers#1 > Ink.A#1 > File.WriteAllText#1"
+  },
+  "entries": {
+    "Breaks": {
+      "order": ["a always b", "a maybe c", "a always d", "b maybe a", "b maybe c", "b maybe d",
+                "c maybe a", "c maybe b", "c always d"],
+      "conditions": { "b": ["n > 3 | false"] },
+      "windows": {
+        "a always b": ["n > 3 | true"],
+        "a maybe c": [],
+        "b maybe c": [],
+        "c maybe a, next turn": [],
+        "c maybe c, after an exception, next turn": [],
+        "c always d": []
+      }
+    },
+    "Closes": {
+      "order": ["a always b", "a maybe note", "b maybe note"],
+      "conditions": { "b": ["early | false"] },
+      "windows": { "a always b": ["early | true"], "a maybe note": [], "b maybe note": [] }
+    },
+    "Returns": {
+      "order": ["a async unknown b: over when the method ends: its task is returned"],
+      "windows": {}
+    },
+    "Jumps": {
+      "order": ["a unknown b: Detours.Desk.Jumps: goto"],
+      "windows": {}
+    },
+    "Falls": {
+      "order": ["a unknown b: Detours.Desk.Falls: Down, a local function, calls itself"],
+      "windows": {}
+    },
+    "Rings": {
+      "order": ["ring unknown b: async void: nobody can await it"],
+      "windows": {}
+    },
+    "Gathers": {
+      "order": ["a async unknown b async: given to Task.WhenAll", "a async unknown c: given to Task.WhenAll",
+                "b async unknown c: given to Task.WhenAll", "a async always d", "b async always d", "c always d"],
+      "windows": { "a async always d": [], "b async always d": [], "c always d": ["Task.WhenAll#1"] }
+    },
+    "Peeks": {
+      "order": ["numbers unknown b: it runs while the sequence is read",
+                "numbers unknown c: it runs while the sequence is read", "b maybe c"],
+      "conditions": { "b": ["foreach (var n in Numbers()) | an item", "n > 1 | false"] },
+      "windows": { "b maybe b, next turn": ["n > 1 | true"], "b maybe c": [] }
+    },
+    "Picks": {
+      "order": ["a async maybe c", "b async maybe c"],
+      "conditions": { "a async": ["kind switch | \"a\""], "b async": ["kind switch | \"b\""] },
+      "windows": { "a async maybe c": [], "b async maybe c": [] }
+    },
+    "Retries": {
+      "order": ["b maybe a", "b always c"],
+      "conditions": {
+        "b": ["catch (IOException) when (left > 0) | caught"],
+        "c": ["catch (IOException) when (left > 0) | caught", "left-- > 0 | false"]
+      },
+      "windows": {
+        "b maybe a, next turn": [],
+        "b maybe b, after an exception, next turn": ["Ink.A#1"],
+        "b always c": []
+      }
+    },
+    "Nests": {
+      "order": ["a maybe b", "a maybe c", "a maybe d", "b maybe c", "b maybe d", "c maybe d"],
+      "conditions": { "c": ["catch (Exception) | caught"] },
+      "windows": {
+        "a maybe b": [],
+        "a maybe c, after an exception": [],
+        "b maybe c, after an exception": [],
+        "b maybe d": [],
+        "c maybe d": []
+      }
+    },
+    "Names": {
+      "order": ["a always b", "a always c", "b always c"],
+      "windows": { "a always b": [], "b always c": ["Slip.Size.get#1"] }
+    }
+  }
+}

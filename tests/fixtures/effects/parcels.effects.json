@@ -328,6 +328,204 @@
       "quote": "parcels.FindAsync(news.Id)"
     }
   ],
+  "flows": [
+    {
+      "of": "Parcels.Board.AnnounceAsync",
+      "source": "Dispatch.cs",
+      "leads": {
+        " > ?HearAsync#1 > Ledger.HearAsync#1": "Parcels.Ledger.HearAsync(Parcels.Arrived)",
+        " > ?HearAsync#1 > Ledger.HearAsync#2": "Parcels.Ledger.HearAsync(Parcels.Billed)",
+        " > ?HearAsync#1 > Mail.HearAsync#1": "Parcels.Mail.HearAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":12,"test":"foreach (dynamic listener in listeners)","is":["an item","no more"],"loop":true,"next":[4,1]},
+        {"line":14,"calls":[" > ?HearAsync#1"],"forks":[{"to":7,"why":"declared by hand"},{"to":8,"why":"declared by hand"},{"to":9,"why":"declared by hand"}],"next":[5],"throws":[2]},
+        {"line":14,"waits":"await listener.HearAsync(news)","next":[6],"throws":[2]},
+        {"again":true,"next":[3]},
+        {"line":14,"calls":[" > ?HearAsync#1 > Ledger.HearAsync#1"],"throws":[2]},
+        {"line":14,"calls":[" > ?HearAsync#1 > Ledger.HearAsync#2"],"throws":[2]},
+        {"line":14,"calls":[" > ?HearAsync#1 > Mail.HearAsync#1"],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Flow.Arrives",
+      "source": "Flow.cs",
+      "leads": {
+        " > Board.AnnounceAsync#1": "Parcels.Board.AnnounceAsync",
+        " > Machines.Start#1": "Parcels.Machines.Start after Parcels.Machines.Start",
+        " > Machines.Stop#1": "Parcels.Machines.Stop after Parcels.Machines.Stop",
+        " > Mail.HearAsync#1": "Parcels.Mail.HearAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":19,"calls":[" > Machines.Start#1"],"next":[4],"throws":[2]},
+        {"line":20,"calls":[" > Arrived.new#1"],"next":[5],"throws":[2]},
+        {"line":20,"calls":[" > Board.AnnounceAsync#1"],"next":[6],"throws":[2]},
+        {"line":21,"calls":[" > Machines.Stop#1"],"next":[7],"throws":[2]},
+        {"line":22,"calls":[" > Arrived.new#2"],"next":[8],"throws":[2]},
+        {"line":22,"calls":[" > Mail.HearAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Flow.Calls after Parcels.Flow.Calls",
+      "place": "Parcels.Flow.Calls",
+      "source": "Flow.cs",
+      "leads": {
+        " > StoredRates.TodayAsync#1": "Parcels.StoredRates.TodayAsync after Parcels.Flow.Calls"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":8,"calls":[" > IParcelsApi.FindAsync#1"],"next":[4],"throws":[2]},
+        {"line":9,"calls":[" > IParcelsApi.RemoveAsync#1"],"next":[5],"throws":[2]},
+        {"line":10,"calls":[" > IParcelsApi.SearchAsync#1"],"next":[6],"throws":[2]},
+        {"line":11,"calls":[" > IParcelsApi.CountAsync#1"],"next":[7],"throws":[2]},
+        {"line":12,"calls":[" > IParcelsApi.PingAsync#1"],"next":[8],"throws":[2]},
+        {"line":13,"calls":[" > ILabelsApi.PrintAsync#1"],"next":[9],"throws":[2]},
+        {"line":14,"one_of":[" > IRatesApi.TodayAsync#1"," > StoredRates.TodayAsync#1"],"quote":"rates.TodayAsync()","next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Ledger.HearAsync(Parcels.Arrived)",
+      "source": "Dispatch.cs",
+      "leads": {
+        " > Board.AnnounceAsync#1": "Parcels.Board.AnnounceAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":23,"calls":[" > Arrived.Id.get#1"],"next":[4]},
+        {"line":23,"calls":[" > File.AppendAllTextAsync#1"],"next":[5],"throws":[2]},
+        {"line":24,"calls":[" > Arrived.Id.get#2"],"next":[6]},
+        {"line":24,"calls":[" > Billed.new#1"],"next":[7],"throws":[2]},
+        {"line":24,"calls":[" > Board.AnnounceAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Ledger.HearAsync(Parcels.Billed)",
+      "source": "Dispatch.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":27,"calls":[" > Billed.Id.get#1"],"next":[4]},
+        {"line":27,"calls":[" > File.WriteAllTextAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Machines.Run after Parcels.Machines.Start",
+      "place": "Parcels.Machines.Run",
+      "source": "Dispatch.cs",
+      "leads": {
+        " > MethodBase.Invoke#1 > Sorter.Start#1": "Parcels.Sorter.Start after Parcels.Machines.Start"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":48,"calls":[" > Type.GetMethod#1"],"next":[4],"throws":[2]},
+        {"line":48,"calls":[" > Activator.CreateInstance#1"],"next":[5],"throws":[2]},
+        {"line":48,"calls":[" > MethodBase.Invoke#1"],"forks":[{"to":6,"why":"declared by hand"}],"next":[1],"throws":[2]},
+        {"line":48,"calls":[" > MethodBase.Invoke#1 > Sorter.Start#1"],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Machines.Run after Parcels.Machines.Stop",
+      "place": "Parcels.Machines.Run",
+      "source": "Dispatch.cs",
+      "leads": {
+        " > MethodBase.Invoke#1 > Sorter.Stop#1": "Parcels.Sorter.Stop after Parcels.Machines.Stop"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":48,"calls":[" > Type.GetMethod#1"],"next":[4],"throws":[2]},
+        {"line":48,"calls":[" > Activator.CreateInstance#1"],"next":[5],"throws":[2]},
+        {"line":48,"calls":[" > MethodBase.Invoke#1"],"forks":[{"to":6,"why":"declared by hand"}],"next":[1],"throws":[2]},
+        {"line":48,"calls":[" > MethodBase.Invoke#1 > Sorter.Stop#1"],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Machines.Start after Parcels.Machines.Start",
+      "place": "Parcels.Machines.Start",
+      "source": "Dispatch.cs",
+      "leads": {
+        " > Machines.Run#1": "Parcels.Machines.Run after Parcels.Machines.Start"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":43,"calls":[" > Machines.Run#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Machines.Stop after Parcels.Machines.Stop",
+      "place": "Parcels.Machines.Stop",
+      "source": "Dispatch.cs",
+      "leads": {
+        " > Machines.Run#1": "Parcels.Machines.Run after Parcels.Machines.Stop"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":45,"calls":[" > Machines.Run#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Mail.HearAsync",
+      "source": "Dispatch.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":32,"calls":[" > Arrived.Id.get#1"],"next":[4]},
+        {"line":32,"calls":[" > IParcelsApi.FindAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Sorter.Start after Parcels.Machines.Start",
+      "place": "Parcels.Sorter.Start",
+      "source": "Dispatch.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":53,"calls":[" > File.Create#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.Sorter.Stop after Parcels.Machines.Stop",
+      "place": "Parcels.Sorter.Stop",
+      "source": "Dispatch.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":55,"calls":[" > File.Delete#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Parcels.StoredRates.TodayAsync after Parcels.Flow.Calls",
+      "place": "Parcels.StoredRates.TodayAsync",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":51,"calls":[" > File.ReadAllTextAsync#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
   "not_reached": [
     {
       "member": "SearchAttribute.new",
