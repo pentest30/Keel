@@ -4,7 +4,7 @@
 
 use keel::effect_order::{Before, Orders};
 use keel::effects::Inventory;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DIR: &str = "tests/fixtures/effects";
@@ -97,7 +97,7 @@ fn answers(inventory: &Inventory, entry: &str, names: &BTreeMap<String, String>)
             }
         }
     }
-    serde_json::json!({ "order": order, "conditions": conditions, "windows": windows })
+    json!({ "order": order, "conditions": conditions, "windows": windows })
 }
 
 fn check(
@@ -109,7 +109,7 @@ fn check(
 ) -> Option<String> {
     let got = answers(inventory, entry, names);
     let order: BTreeSet<String> = strings(&want["order"]).into_iter().collect();
-    let empty = serde_json::json!({});
+    let empty = json!({});
     let or_empty = |v: &Value| {
         if v.is_null() {
             empty.clone()
@@ -117,7 +117,7 @@ fn check(
             v.clone()
         }
     };
-    let want = serde_json::json!({
+    let want = json!({
         "order": order,
         "conditions": or_empty(&want["conditions"]),
         "windows": or_empty(&want["windows"]),
@@ -281,7 +281,7 @@ fn alternatives_are_not_told() {
     // `Picks` without its last call: one write or the other.
     picks["leads"].as_object_mut().unwrap().remove(" > Ink.C#1");
     for p in picks["points"].as_array_mut().unwrap() {
-        if p["calls"] == serde_json::json!([" > Ink.C#1"]) {
+        if p["calls"] == json!([" > Ink.C#1"]) {
             p.as_object_mut().unwrap().remove("calls");
         }
     }
@@ -308,42 +308,32 @@ fn an_inventory_without_the_ways_is_still_read_but_says_no_order() {
 #[test]
 fn ways_that_lead_nowhere_are_refused() {
     let whole: Value = serde_json::from_str(&text("trips.effects.json")).unwrap();
-    let refused = |change: &dyn Fn(&mut Value)| {
+    let flows = whole["flows"].as_array().unwrap();
+    let books = flows
+        .iter()
+        .position(|f| f["of"] == "Trips.Desk.Books")
+        .unwrap();
+    // One value of a flow changed.
+    let refused = |field: &str, value: Value, why: &str| {
         let mut v = whole.clone();
-        change(&mut v["flows"][0]);
-        Inventory::parse(&v.to_string())
-            .err()
-            .expect("it is refused")
-            .to_string()
-    };
-    let cases: [(&dyn Fn(&mut Value), &str); 6] = [
-        (
-            &|f| f["points"][3]["next"] = serde_json::json!([999]),
-            "points[3]: leads to no point",
-        ),
-        (
-            &|f| f["leads"] = serde_json::json!({ " > A.B#1": "No.Such" }),
-            "no flow is of 'No.Such'",
-        ),
-        (
-            &|f| f["points"] = serde_json::json!([]),
-            "points, or why they are unknown",
-        ),
-        (
-            &|f| f["points"] = serde_json::json!([{}, {}]),
-            "the start and the two ends are missing",
-        ),
-        (
-            &|f| f["points"][3]["is"] = serde_json::json!(["a", "b", "c"]),
-            "one for each way of the test",
-        ),
-        (
-            &|f| f["of"] = whole["flows"][1]["of"].clone(),
-            "given twice",
-        ),
-    ];
-    for (change, why) in cases {
-        let said = refused(change);
+        *v["flows"][books].pointer_mut(field).unwrap() = value;
+        let said = Inventory::parse(&v.to_string()).unwrap_err().to_string();
         assert!(said.contains(why), "{said}");
-    }
+    };
+    let nowhere = json!({ " > A.B#1": "No.Such" });
+    let other = flows[books - 1]["of"].clone();
+    refused(
+        "/points/3/next",
+        json!([999]),
+        "points[3]: leads to no point",
+    );
+    refused("/leads", nowhere, "no flow is of 'No.Such'");
+    refused("/points", json!([]), "points, or why they are unknown");
+    refused("/points", json!([{}, {}]), "the two ends are missing");
+    refused(
+        "/points/3",
+        json!({ "is": ["a"], "next": [1] }),
+        "one for each way of the test",
+    );
+    refused("/of", other, "given twice");
 }

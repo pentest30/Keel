@@ -756,17 +756,20 @@ impl<'a> Orders<'a> {
         };
         // How the first write stands when the call that leads to it is over.
         let ended = |steps: &[(&Body<'a>, &'a str)]| {
-            steps.iter().map(|(body, hop)| body.ended(hop)).fold(
-                Some(Before::Always),
-                |all, one| match (all, one) {
-                    (Some(Before::Unknown(w)), _) | (_, Some(Before::Unknown(w))) => {
-                        Some(Before::Unknown(w))
-                    }
-                    (None, _) | (_, None) => None,
-                    (Some(Before::Always), Some(Before::Always)) => Some(Before::Always),
-                    _ => Some(Before::Maybe),
-                },
-            )
+            let each: Vec<_> = steps.iter().map(|(body, hop)| body.ended(hop)).collect();
+            let unknown = |e: &&Option<Before>| matches!(e, Some(Before::Unknown(_)));
+            if let Some(why) = each.iter().find(unknown) {
+                return why.clone();
+            }
+            if each.contains(&None) {
+                return None;
+            }
+            let always = each.iter().all(|e| *e == Some(Before::Always));
+            Some(if always {
+                Before::Always
+            } else {
+                Before::Maybe
+            })
         };
         let here = match (x.0.order(x.1, y.1), ended(&a[common + 1..])) {
             (Some(Before::Unknown(why)), _) => Some(Before::Unknown(why)),

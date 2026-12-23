@@ -340,29 +340,46 @@ Trips.Desk.Books  (Desk.cs)
   to a library, a sequence read later, a declared call, a method it refuses to follow).
 - **Conditions.** The tests with a side that leads to the write and another that may not: `if`,
   `switch`, `??`, `?.`, loops, early returns, `catch`. Those of all the writes of a method are said
-  once, above them. Each is taken alone: **two tests on the same
-  value are not tied**, so some ways shown cannot happen.
+  once, above them. Each is taken alone: **two tests on the same value are not tied**, so some ways
+  shown cannot happen.
 - **Windows.** Two writes with none in between, and what the code shows that can stop the program
   there: a side that leaves, a call that may throw or be cancelled (reading or setting a plain
-  `{ get; set; }` property is neither). **The process can stop in every
-  window**, and the second write can fail: neither is repeated on each line. A window is not a defect:
-  whether what is left half done is repaired later is for the reader of the report to say.
-- **`after an exception`**, **`from one turn to the next`** and **`in the transaction of line n`** are said on the
-  window. A transaction covers a window when the method opens it before the first write and commits it
-  after the second; which writes belong to it is not checked.
+  `{ get; set; }` property is neither). **The process can stop in every window**, and the second write
+  can fail: neither is repeated on each line. A window is not a defect: whether what is left half done
+  is repaired later is for the reader of the report to say.
+- **Marks on a window**: `after an exception`, `from one turn to the next`, `in the transaction opened
+  line n, if both writes use it`. The method opens that transaction before the first write and commits
+  it after the second, on every way between the two: when a retry gives another way, the mark is not
+  there. **Whether both writes use it is not checked**: another module may commit on its own.
 
 `--pairs` gives every two writes of each entry by their ids. Exit code: 0, or 1 on an input error.
 
-A method in `flows` has `of` (its name, and what it runs for when that changes what it calls), `leads`
-(the flow that each hop leads to) and `points`: 0 is the start, 1 the end, 2 the end by an exception.
-Each point says what it calls, tests or waits for, and which points follow, `next` or by `throws`.
+A method in `flows` has `of` (its name, and what it runs for when that changes what it calls), `place`
+(its name alone, when that differs), `source`, `leads` (the flow that each hop leads to), `points`,
+`unplaced` (the hops that no point holds: their order is unknown) and `unknown` (why there are no points).
+Point 0 is the start, 1 the end, 2 the end by an exception. The fields of a point, all optional:
+
+| Field | Content |
+|---|---|
+| `calls`, `one_of`, `maybe` | the hops that run here: all, one of them, perhaps. `quote` is the call, for `one_of` |
+| `later` | why these calls may still run when the point is left; without it, they are over |
+| `over` | the hops of earlier calls that are over once this point is passed: it awaits them |
+| `waits` | the text of an `await` that is not on the call itself: a variable, `Task.WhenAll`, something not listed |
+| `cancel` | the call is given a cancellation token |
+| `test`, `is` | the test, and one answer for each point of `next`. `loop`: the test of a loop |
+| `reads` | the calls that give the sequence this point moves on |
+| `catch`, `yields` | the `catch` entered, the item given |
+| `forks` | the points where other code starts that nobody is known to wait for, and `why` |
+| `again` | a turn ends here: `next` says where the following one starts. Without `next`, the function may be run again |
+| `next`, `throws` | the points that follow, and those that follow an exception |
 
 What it refuses or does not see, besides section 6:
 
-- **`goto` and a local function that calls itself**: the method's `unknown` says it, and every order
-  that goes through the method is unknown.
+- **`goto`, a local function that calls itself, a method of more than 20,000 points**: the method's
+  `unknown` says it, and every order that goes through the method is unknown.
 - **Every call may throw; other expressions are not told as stops**: an index out of range, a null
   receiver, a division, a cast.
 - **What runs a function it is given** is known for `Task.Run`, the execution strategies of Entity
   Framework and Polly. For any other library the order is unknown.
-- **A transaction opened elsewhere**, a `TransactionScope` or a mediator's behavior around the handler, is not seen.
+- **A transaction opened elsewhere**, a `TransactionScope` or a mediator's behavior around the handler, is
+  not seen.
