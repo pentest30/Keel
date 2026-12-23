@@ -343,8 +343,13 @@ that this is a known limit.
 ### Slice 1: the transactional outbox
 
 `db_commit`, `publish`, the outbox relay (all its variants but `skips_aged`), the cleanup, the
-consumer, the crash and the client's retry. It covers the dual writes and the outbox family, and
-every engine rule. Used by tests only.
+consumer, the crash and the client's retry. It covers the dual writes and the outbox family. Used by
+tests only.
+
+- F5 and `leave` serve only `dispatch`. They are written now and tested on a small library made for
+  the test, or goal 4 could not hold later.
+- Id collisions wait for slice 4: until then, the comparison keeps `message_ids_unique` assumed.
+- Speed is measured on the designs of the `db-first` synthesis that use only these primitives.
 
 **It stops the project if** the limits of cost are exceeded on those designs, or if a rule of the
 engine has to name a primitive. Then approach D stands, with slice 0 already merged.
