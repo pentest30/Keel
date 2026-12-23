@@ -5,7 +5,7 @@ else is.**
 
 Preconditions set when this was planned: the declarative sketches are finished (M5 is pull
 request 45, open at this date) and the common run report exists (`7a58bd9`, merged). The first
-one must be merged before any code of this design.
+one must be merged before slices 0b and 1. Slice 0a does not depend on it.
 
 ## Decisions of the maintainer
 
@@ -113,7 +113,8 @@ event.
 
 Both are the kind of omission this design removes: the failure variants, and where a hypothesis
 applies, are deduced once instead of being copied by hand for each primitive. Slice 0a checked the
-other modeled hypotheses the same way, and found no other case.
+other modeled hypotheses the same way, and found no
+other case within the bounds given there.
 
 ## Goals
 
@@ -381,11 +382,12 @@ first.
 |---|---|
 | `commit_errors_propagate` applies to a commit with one write, and its statement says so | `commit-gated`: REJECTED when the sources contradict it, CONDITIONAL when nothing is known, VERIFIED when it has a source |
 | the response of `STAGE` or `RELEASE` lost (F3); `send_outcome_known` then applies to both | LIV-05 REJECTED in the case above; still VERIFIED with a resolver |
-| a test: where a modeled hypothesis does not apply, withdrawing it leaves the graph unchanged | 21 designs and their weaker variants, 9 scenarios: `commit_errors_propagate` was the only one to fail |
+| a test: where a modeled hypothesis does not apply, withdrawing it leaves the graph unchanged | 21 designs and their weaker variants, 9 scenarios, up to 60,000 states per graph (400 in the suite): `commit_errors_propagate` was the only one to fail |
 | a test: a property that a modeled hypothesis changes is in its `affects` list | one gap, in the "depends on" lines only: LIV-04 for `commit_errors_propagate` |
 
 - In the recorded answers of the runs (`tests/fixtures/run`), no verdict and no state count moved. The
-  two hypotheses are now listed where they count, and the engine version changed.
+  two hypotheses are now listed where they count, and the engine version changed, with the input
+  hashes that include it.
 - The engine version is `model/3`. Keel refuses to replay a bundle or a comparison made before, with
   its usual message.
 

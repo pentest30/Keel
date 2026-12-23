@@ -522,6 +522,9 @@ fn variants(d: &Protocol) -> Vec<Protocol> {
 
 /// A modeled hypothesis that does not apply to a design is never withdrawn from it, so
 /// the main verdict would not see the traces it hides: there must be none.
+///
+/// It compares the first 400 states of each graph, breadth first. Run once with 60,000
+/// (2026-12-23), it found nothing more.
 #[test]
 fn a_hypothesis_that_does_not_apply_hides_no_trace() {
     let found: Vec<String> = std::thread::scope(|s| {
