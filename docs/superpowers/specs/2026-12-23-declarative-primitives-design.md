@@ -81,7 +81,8 @@ Holding the Rust code against these rules, by reading, showed two. Both were the
 current build (`model/2`).
 
 **1. A commit with one write, whose code swallows the error.** The reference design `commit-gated`,
-default failures, every other hypothesis with a source:
+the failures of `examples/db-first.json` (one crash, client retries, lost ACKs, rollbacks, outages),
+every other hypothesis with a source:
 
 | What Keel is told | Answer |
 |---|---|
