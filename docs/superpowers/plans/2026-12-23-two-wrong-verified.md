@@ -40,39 +40,39 @@ compares graphs with and without each modeled hypothesis.
 **Files:** modify `src/hypotheses.rs` (`applies`, `statement`, `worst_case` of
 `CommitErrorsPropagate`); test `tests/honest.rs`.
 
-- [ ] Test `withdrawing_a_modeled_hypothesis_changes_nothing_where_it_does_not_apply`: for every
+- [x] Test `withdrawing_a_modeled_hypothesis_changes_nothing_where_it_does_not_apply`: for every
   modeled hypothesis, reference design and reference scenario, when `!h.applies(p, d)`, the graph
   without `h` has the same `fingerprint()` and the same number of states as the graph with all of
   them. Expected to fail on `commit_errors_propagate` with the commit-gated designs. Any other
   failure is a new finding: list it before fixing anything.
-- [ ] Test `a_commit_with_one_write_rests_on_its_error_being_propagated`: `judge` on `commit-gated`,
+- [x] Test `a_commit_with_one_write_rests_on_its_error_being_propagated`: `judge` on `commit-gated`,
   all asserted with sources but `commit_errors_propagate`. Contradicted: `Rejected`. Unknown: not
   `Verified`. And `!applies` for a commit that writes nothing.
-- [ ] `applies`: at least one write (`effect || outbox || history`). The statement and the worst case
+- [x] `applies`: at least one write (`effect || outbox || history`). The statement and the worst case
   no longer speak of "the other writes" only.
-- [ ] Both tests pass. Commit.
+- [x] Both tests pass. Commit.
 
 ### Task 2: the lost response of STAGE and RELEASE
 
 **Files:** modify `src/model.rs` (`Step::Stage`, `Step::Release`), `src/hypotheses.rs`
 (`applies`, `affects`, `statement` of `SendOutcomeKnown`); test `tests/honest.rs`.
 
-- [ ] Test `a_stage_whose_response_is_lost_stays_staged_without_a_resolver`: `STAGE → DB_COMMIT →
+- [x] Test `a_stage_whose_response_is_lost_stays_staged_without_a_resolver`: `STAGE → DB_COMMIT →
   RELEASE`, no resolver, every failure off, two operations that fit. Asserted: VERIFIED. Without
   `send_outcome_known`: LIV-05 REJECTED, and the counterexample ends on the new label.
-- [ ] Test `a_resolver_discards_a_stage_whose_response_is_lost`: `commit-gated` without
+- [x] Test `a_resolver_discards_a_stage_whose_response_is_lost`: `commit-gated` without
   `send_outcome_known`: LIV-05 VERIFIED.
-- [ ] In the model, when `send_outcome_known` is not assumed, after each accepted send:
+- [x] In the model, when `send_outcome_known` is not assumed, after each accepted send:
   `"STAGE accepted, but the handler sees a failure (response lost)"` and
   `"RELEASE accepted [P], but the handler sees a failure (response lost)"`, unfair, handler
   `Failed`.
-- [ ] `applies` covers `Stage` and `Release`; `affects` gains `Liv05` and whatever the ablation shows
+- [x] `applies` covers `Stage` and `Release`; `affects` gains `Liv05` and whatever the ablation shows
   on the reference designs. Commit.
 
 ### Task 3: version, documents, whole suite
 
-- [ ] `ENGINE_VERSION` to `model/3`; fixtures of `tests/fixtures/run` recorded again by their own
+- [x] `ENGINE_VERSION` to `model/3`; fixtures of `tests/fixtures/run` recorded again by their own
   test, and their diff read: only the version may differ, or the difference is explained.
-- [ ] README lines on the two hypotheses; the design says what was measured.
-- [ ] `cargo fmt --check`, clippy, whole suite, web tests. List every verdict or state count that
+- [x] README lines on the two hypotheses; the design says what was measured.
+- [x] `cargo fmt --check`, clippy, whole suite, web tests. List every verdict or state count that
   moved. Commit. No push.

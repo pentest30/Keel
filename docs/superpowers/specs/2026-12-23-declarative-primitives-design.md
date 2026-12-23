@@ -1,14 +1,15 @@
 # The catalogue's primitives, written in the sketch language
 
-Date: 2026-12-23. Status: **design for review. Nothing is built.**
+Date: 2026-12-23. Status: **approved the same day, with its six decisions. Slice 0a is built; nothing
+else is.**
 
 Preconditions set when this was planned: the declarative sketches are finished (M5 is pull
 request 45, open at this date) and the common run report exists (`7a58bd9`, merged). The first
 one must be merged before any code of this design.
 
-## Decisions for the maintainer
+## Decisions of the maintainer
 
-Each has a recommendation, and the rest of the document follows it.
+All six were approved as recommended.
 
 1. **Two wrong VERIFIED are repaired first**, whatever is decided on the rest (slice 0a).
 2. **The Rust model is then made uniform** (slice 0b), rather than keeping a list of tolerated
@@ -78,7 +79,7 @@ sees**: a `catch` block, which can be read and cited. The two must not be mixed:
 ### Two wrong VERIFIED in the engine of today
 
 Holding the Rust code against these rules, by reading, showed two. Both were then checked with the
-current build (`model/2`).
+build of that day (`model/2`). Slice 0a repaired them (`model/3`): what follows describes `model/2`.
 
 **1. A commit with one write, whose code swallows the error.** The reference design `commit-gated`,
 the failures of `examples/db-first.json` (one crash, client retries, lost ACKs, rollbacks, outages),
@@ -111,8 +112,8 @@ counterexample to LIV-05 is `STAGE`, then the crash. The scope is narrow: a reso
 event.
 
 Both are the kind of omission this design removes: the failure variants, and where a hypothesis
-applies, are deduced once instead of being copied by hand for each primitive. The other ten modeled
-hypotheses were not checked this way: slice 0a does it.
+applies, are deduced once instead of being copied by hand for each primitive. Slice 0a checked the
+other modeled hypotheses the same way, and found no other case.
 
 ## Goals
 
@@ -374,17 +375,19 @@ The comparison demands equality, and an even rule gives more traces than the Rus
 engine must not learn the exceptions, so `model.rs` is completed first. One commit per line, test
 first.
 
-**0a. Repair the two verdicts.** Useful even if nothing else is built.
+**0a. Repair the two verdicts.** Useful even if nothing else is built. **Done.**
 
-| Missing | Effect |
+| Change | Measured |
 |---|---|
-| `commit_errors_propagate` applies to a commit with one write, and its statement says so | `commit-gated` is expected REJECTED when the sources contradict it, and no longer VERIFIED when nothing is known |
-| the response of `STAGE` or `RELEASE` lost (F3); `send_outcome_known` then applies to both | LIV-05 is expected REJECTED in the case above |
-| a test: for each of the 12 modeled hypotheses, on each reference design, withdrawing it changes the graph only if it applies | finds any other case of the first kind |
+| `commit_errors_propagate` applies to a commit with one write, and its statement says so | `commit-gated`: REJECTED when the sources contradict it, CONDITIONAL when nothing is known, VERIFIED when it has a source |
+| the response of `STAGE` or `RELEASE` lost (F3); `send_outcome_known` then applies to both | LIV-05 REJECTED in the case above; still VERIFIED with a resolver |
+| a test: where a modeled hypothesis does not apply, withdrawing it leaves the graph unchanged | 21 designs and their weaker variants, 9 scenarios: `commit_errors_propagate` was the only one to fail |
+| a test: a property that a modeled hypothesis changes is in its `affects` list | one gap, in the "depends on" lines only: LIV-04 for `commit_errors_propagate` |
 
-- The reference scenarios assert every hypothesis, so their verdicts are not expected to move.
-- The engine version goes from `model/2` to `model/3`. Keel then refuses to replay a bundle or a
-  comparison made before, with its usual message.
+- In the recorded answers of the runs (`tests/fixtures/run`), no verdict and no state count moved. The
+  two hypotheses are now listed where they count, and the engine version changed.
+- The engine version is `model/3`. Keel refuses to replay a bundle or a comparison made before, with
+  its usual message.
 
 **0b. Make the model uniform.** A pull request of its own.
 
@@ -400,7 +403,7 @@ first.
 - If the last two lines make the `db-first` synthesis more than a quarter slower, they are dropped,
   `asks` stays only where the Rust version has a refusal today, and the format says that this is a
   known limit.
-- It changes state counts, so the engine version moves again, unless 0a and 0b are merged together.
+- It changes state counts, so the engine version moves again.
 
 ### Slice 1: the transactional outbox
 

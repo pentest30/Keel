@@ -708,36 +708,42 @@ fn rejected(r: &CandidateReport, id: PropId) -> bool {
 #[test]
 fn a_modeled_hypothesis_affects_every_property_it_changes() {
     let found: Vec<String> = std::thread::scope(|s| {
-        // One scenario per kind of requirement; the nine take over a minute.
-        let runs: Vec<_> = ["db-first", "journal", "converging-idempotent"]
-            .iter()
-            .map(|name| {
-                s.spawn(move || {
-                    let p = catalog::scenario(name).unwrap();
-                    let mut found = Vec::new();
-                    for d in catalog::all() {
-                        let all = verify(&p, &d);
-                        for h in Hypothesis::ALL.into_iter().filter(|h| h.modeled()) {
-                            if !h.applies(&p, &d) {
-                                continue;
-                            }
-                            let mut q = p.clone();
-                            q.assumes.remove(&h);
-                            for x in verify(&q, &d).properties {
-                                if x.verdict == Verdict::Rejected
-                                    && !rejected(&all, x.id)
-                                    && !h.affects().contains(&x.id)
-                                {
-                                    let id = x.id.code();
-                                    found.push(format!("{} {id} ({name}, {})", h.key(), d.id));
-                                }
+        // On the nine scenarios it takes over a minute. LIV-04 is only required by the
+        // last one, whose graphs are the largest: one design is enough there.
+        let runs: Vec<_> = [
+            ("db-first", None),
+            ("journal", None),
+            ("converging-idempotent", Some("outbox-ordered")),
+        ]
+        .into_iter()
+        .map(|(name, only)| {
+            s.spawn(move || {
+                let p = catalog::scenario(name).unwrap();
+                let mut found = Vec::new();
+                let designs = catalog::all().into_iter();
+                for d in designs.filter(|d| only.is_none_or(|o| d.id == o)) {
+                    let all = verify(&p, &d);
+                    for h in Hypothesis::ALL.into_iter().filter(|h| h.modeled()) {
+                        if !h.applies(&p, &d) {
+                            continue;
+                        }
+                        let mut q = p.clone();
+                        q.assumes.remove(&h);
+                        for x in verify(&q, &d).properties {
+                            if x.verdict == Verdict::Rejected
+                                && !rejected(&all, x.id)
+                                && !h.affects().contains(&x.id)
+                            {
+                                let id = x.id.code();
+                                found.push(format!("{} {id} ({name}, {})", h.key(), d.id));
                             }
                         }
                     }
-                    found
-                })
+                }
+                found
             })
-            .collect();
+        })
+        .collect();
         runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
     });
     assert!(
