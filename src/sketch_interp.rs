@@ -7,10 +7,11 @@
 //! produces no more successors: the explorer never panics on a sketch file.
 
 use crate::explore::{self, Graph, System};
-use crate::liveness::{bottom_components, fair_cycle_in};
+use crate::liveness::{Bottoms, bottom_components, fair_cycle_in};
+use crate::predictions::design_name;
 use crate::sketch_file::ir::{
     Action, ActionItem, ActorAt, Body, CExpr, CPiece, CStmt, CStr, CTemplate, Cmp, Fault, Item,
-    Program, PropKind, Rule, RunAt, Target,
+    Program, PropKind, Property, Rule, RunAt, Target,
 };
 use crate::sketch_file::{Design, Sketch, Ty};
 use serde::Serialize;
@@ -35,8 +36,32 @@ pub struct RunConfig {
     pub max_states: usize,
 }
 
+/// The hypotheses that hypothesis `k` makes true, directly or not. A checked sketch has no
+/// cycle among them.
+pub(crate) fn implied(sk: &Sketch, k: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    let mut stack = vec![k];
+    while let Some(h) = stack.pop() {
+        for &t in &sk.program.hypotheses[h].implies {
+            if !out.contains(&t) {
+                out.push(t);
+                stack.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// The strongest hypotheses that are on: those that no other one implies.
+pub(crate) fn strongest(sk: &Sketch, on: &[bool]) -> Vec<usize> {
+    let all: Vec<usize> = (0..on.len()).filter(|&k| on[k]).collect();
+    let implied: Vec<usize> = all.iter().flat_map(|&k| implied(sk, k)).collect();
+    all.into_iter().filter(|k| !implied.contains(k)).collect()
+}
+
 /// Builds a run configuration from names given on the command line. A parameter not given
 /// takes its default; a hypothesis not assumed is withdrawn (the worst case).
+/// `sketch_ways::ways` gives the values to run when no source settles a hypothesis.
 pub fn config(
     sk: &Sketch,
     params: &[(String, usize)],
@@ -101,13 +126,9 @@ pub fn config(
     let mut by: Vec<Option<usize>> = vec![None; hyps.len()];
     for a in assume {
         let k = find(a)?;
-        let mut stack = vec![k];
-        while let Some(h) = stack.pop() {
-            if !on[h] {
-                on[h] = true;
-                by[h] = Some(k);
-                stack.extend(hyps[h].implies.iter().copied());
-            }
+        for h in std::iter::once(k).chain(implied(sk, k)) {
+            on[h] = true;
+            by[h].get_or_insert(k);
         }
     }
     for w in withdraw {
@@ -1303,13 +1324,16 @@ fn replay(
     Ok((steps, at))
 }
 
+/// The property of that name.
+pub(crate) fn property<'a>(sk: &'a Sketch, prop: &str) -> R<&'a Property> {
+    let mut all = sk.program.properties.iter();
+    all.find(|x| x.name == prop)
+        .ok_or_else(|| format!("unknown property '{prop}': {}", sk.properties().join(", ")))
+}
+
 /// Checks one property of the sketch on design `d`.
 pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileCheck> {
-    let p = &sk.program;
-    let Some(property) = p.properties.iter().find(|x| x.name == prop) else {
-        let all: Vec<&str> = p.properties.iter().map(|x| x.name.as_str()).collect();
-        return Err(format!("unknown property '{prop}': {}", all.join(", ")));
-    };
+    let property = property(sk, prop)?;
     let inst = instance(sk, d, cfg);
     let g = explore::explore_system(&inst, cfg.max_states, &|_| false);
     if let Some(e) = inst.error() {
@@ -1344,14 +1368,7 @@ pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileChec
         }
     }
     let counterexample = match wrong {
-        Some(s) => {
-            let (prefix, at) = replay(&inst, &g, inst.concrete_initial()?, &g.path_to(s))?;
-            let cycle = match &ends {
-                Some(b) => replay(&inst, &g, at, &fair_cycle_in(&g, b, s))?.0,
-                None => Vec::new(),
-            };
-            Some(Counterexample { prefix, cycle })
-        }
+        Some(s) => Some(counterexample(&inst, &g, ends.as_ref(), s)?),
         None => None,
     };
     let verdict = match (wrong, g.complete) {
@@ -1359,7 +1376,100 @@ pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileChec
         (None, false) => Verdict::Inconclusive,
         (None, true) => Verdict::Holds,
     };
-    Ok(FileCheck {
+    let states = g.states.len();
+    Ok(file_check(
+        sk,
+        d,
+        cfg,
+        prop,
+        (verdict, states),
+        counterexample,
+    ))
+}
+
+/// The shortest path to state `s`, then the steady steps that come back to it when the
+/// property is about the ends.
+fn counterexample(
+    inst: &Instance,
+    g: &Graph<Box<[u8]>, String>,
+    ends: Option<&Bottoms>,
+    s: u32,
+) -> R<Counterexample> {
+    let (prefix, at) = replay(inst, g, inst.concrete_initial()?, &g.path_to(s))?;
+    let cycle = match ends {
+        Some(b) => replay(inst, g, at, &fair_cycle_in(g, b, s))?.0,
+        None => Vec::new(),
+    };
+    Ok(Counterexample { prefix, cycle })
+}
+
+/// One kind of wrong end: what the property's `ends_by` is worth there, and the shortest
+/// counterexample of that kind.
+#[derive(Clone, Debug)]
+pub struct WrongEnd {
+    pub values: Vec<(String, String)>,
+    pub check: FileCheck,
+}
+
+impl WrongEnd {
+    /// `wrong end: row online, expected offline`.
+    pub fn line(&self) -> String {
+        let of = |(name, value): &(String, String)| format!("{name} {value}");
+        let values: Vec<String> = self.values.iter().map(of).collect();
+        if values.is_empty() {
+            return "wrong end".into();
+        }
+        format!("wrong end: {}", values.join(", "))
+    }
+}
+
+/// For a `converge` property, one counterexample per kind of wrong end, the shortest of
+/// each. `check` gives the shortest of all: a design that removes it can leave a wrong end
+/// of another kind, which only this shows. Empty when no end is wrong, or for `always`.
+pub fn wrong_ends(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<Vec<WrongEnd>> {
+    let PropKind::Converge { holds, ends_by } = &property(sk, prop)?.kind else {
+        return Ok(Vec::new());
+    };
+    let inst = instance(sk, d, cfg);
+    let g = explore::explore_system(&inst, cfg.max_states, &|_| false);
+    if let Some(e) = inst.error() {
+        return Err(e);
+    }
+    let ends = bottom_components(&g);
+    let mut out: Vec<WrongEnd> = Vec::new();
+    for (k, s) in g.states.iter().enumerate() {
+        let k = k as u32;
+        let of_property = |e| format!("property {prop}: {e}");
+        let eval = |e: &CExpr| inst.ev.eval(e, s, &mut Cx::default());
+        if !ends.ends_in(k) || eval(holds).map_err(of_property)? != 0 {
+            continue;
+        }
+        let value = |(name, e, ty): &(String, CExpr, Ty)| {
+            let v = eval(e).and_then(|v| inst.ev.display(v, ty));
+            v.map(|v| (name.clone(), v)).map_err(of_property)
+        };
+        let values = ends_by.iter().map(value).collect::<R<Vec<_>>>()?;
+        if out.iter().any(|w| w.values == values) {
+            continue;
+        }
+        let c = counterexample(&inst, &g, Some(&ends), k)?;
+        let found = (Verdict::Fails, g.states.len());
+        let check = file_check(sk, d, cfg, prop, found, Some(c));
+        out.push(WrongEnd { values, check });
+    }
+    Ok(out)
+}
+
+/// A check's result, with what it ran with.
+fn file_check(
+    sk: &Sketch,
+    d: &Design,
+    cfg: &RunConfig,
+    prop: &str,
+    (verdict, states): (Verdict, usize),
+    counterexample: Option<Counterexample>,
+) -> FileCheck {
+    FileCheck {
         design: sk.code(d),
         prop: prop.to_string(),
         faults: cfg
@@ -1377,12 +1487,7 @@ pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileChec
                     .map(|f| (f.clone(), cfg.actors.contains(&k)))
             })
             .collect(),
-        hypotheses: p
-            .hypotheses
-            .iter()
-            .zip(&cfg.hypotheses)
-            .map(|(h, &on)| (h.key.clone(), on))
-            .collect(),
+        hypotheses: hypothesis_values(sk, &cfg.hypotheses),
         params: sk
             .params
             .iter()
@@ -1390,9 +1495,15 @@ pub fn check(sk: &Sketch, d: &Design, cfg: &RunConfig, prop: &str) -> R<FileChec
             .map(|(x, &v)| (x.name.clone(), v))
             .collect(),
         verdict,
-        states: g.states.len(),
+        states,
         counterexample,
-    })
+    }
+}
+
+/// The values of the hypotheses, by key.
+pub(crate) fn hypothesis_values(sk: &Sketch, on: &[bool]) -> BTreeMap<String, bool> {
+    let keys = sk.hypotheses().into_iter().map(str::to_string);
+    keys.zip(on.iter().copied()).collect()
 }
 
 /// The properties to check for a configuration: those whose optional actors are present,
@@ -1407,7 +1518,7 @@ pub fn properties_for(sk: &Sketch, cfg: &RunConfig) -> Vec<String> {
 }
 
 /// The size of a run, from the report's `size`.
-fn size_text(sk: &Sketch, params: &BTreeMap<String, usize>) -> String {
+pub(crate) fn size_text(sk: &Sketch, params: &BTreeMap<String, usize>) -> String {
     let mut size = String::new();
     for piece in &sk.program.report_size.0 {
         match piece {
@@ -1422,13 +1533,7 @@ fn size_text(sk: &Sketch, params: &BTreeMap<String, usize>) -> String {
     size
 }
 
-/// How the text names a design. Its code is empty when no choice is a hole and no flag is
-/// on, which is the design as built.
-fn design_name(code: &str) -> &str {
-    if code.is_empty() { "(as built)" } else { code }
-}
-
-fn verdict_name(v: Verdict) -> &'static str {
+pub(crate) fn verdict_name(v: Verdict) -> &'static str {
     match v {
         Verdict::Holds => "holds",
         Verdict::Fails => "FAILS",
@@ -1444,7 +1549,6 @@ fn converges(sk: &Sketch, prop: &str) -> bool {
 /// A check as text: the native `render_check`, with the case's words from `report` and
 /// the optional actors' `phrase`.
 pub fn render_check(sk: &Sketch, c: &FileCheck) -> String {
-    let p = &sk.program;
     let faults = if c.faults.is_empty() {
         "none".to_string()
     } else {
@@ -1460,27 +1564,12 @@ pub fn render_check(sk: &Sketch, c: &FileCheck) -> String {
         })
         .map(|a| a.phrase.as_str())
         .collect();
-    // The strongest assumed hypotheses: those no other assumed one implies.
-    let on = |k: usize| c.hypotheses.get(&p.hypotheses[k].key) == Some(&true);
-    let implied_by = |k: usize, by: usize| {
-        let mut stack = vec![by];
-        let mut seen = vec![false; p.hypotheses.len()];
-        while let Some(h) = stack.pop() {
-            for &t in &p.hypotheses[h].implies {
-                if t == k {
-                    return true;
-                }
-                if !seen[t] {
-                    seen[t] = true;
-                    stack.push(t);
-                }
-            }
-        }
-        false
-    };
-    let hyps: String = (0..p.hypotheses.len())
-        .filter(|&k| on(k) && !(0..p.hypotheses.len()).any(|b| b != k && on(b) && implied_by(k, b)))
-        .map(|k| format!(", {}", p.hypotheses[k].key))
+    let keys = sk.hypotheses();
+    let on = |k: &&str| c.hypotheses.get(*k) == Some(&true);
+    let assumed: Vec<bool> = keys.iter().map(on).collect();
+    let hyps: String = strongest(sk, &assumed)
+        .into_iter()
+        .map(|k| format!(", {}", keys[k]))
         .collect();
     let size = size_text(sk, &c.params);
     let verdict = verdict_name(c.verdict);
@@ -1582,22 +1671,10 @@ pub fn matrix(sk: &Sketch, base: &RunConfig) -> R<FileMatrix> {
     })
 }
 
-/// The matrix as text: the native `render_matrix`, with the case's words from `report`.
-pub fn render_matrix(sk: &Sketch, m: &FileMatrix) -> String {
-    let hyps = |on: bool, word: &str| -> Vec<String> {
-        sk.hypotheses()
-            .into_iter()
-            .filter(|k| m.hypotheses.get(*k) == Some(&on))
-            .map(|k| format!("{k} {word}"))
-            .collect()
-    };
-    let hyps = [hyps(true, "assumed"), hyps(false, "withdrawn")].concat();
-    let mut head = vec![sk.report.title.clone(), size_text(sk, &m.params)];
-    if !hyps.is_empty() {
-        head.push(hyps.join(", "));
-    }
-    let mut out = format!("{}. {}\n\n", head.join(", "), sk.report.columns);
-
+/// The verdicts as a table: a row per design, a column per scenario. `cells` has, for each
+/// scenario in file order, each design in order.
+pub(crate) fn table(sk: &Sketch, cells: &[&str]) -> String {
+    let mut out = String::new();
     // The native widths, wider when a name does not fit.
     let codes: Vec<String> = sk.designs().iter().map(|d| sk.code(d)).collect();
     let width = |least: usize, names: &mut dyn Iterator<Item = &String>| {
@@ -1620,12 +1697,29 @@ pub fn render_matrix(sk: &Sketch, m: &FileMatrix) -> String {
         sk.scenarios.iter().map(|s| s.name.as_str()).collect(),
     );
     for (k, code) in codes.iter().enumerate() {
-        let of_design = m.checks.iter().skip(k).step_by(codes.len());
-        row(
-            design_name(code),
-            of_design.map(|c| verdict_name(c.verdict)).collect(),
-        );
+        let of_design = cells.iter().skip(k).step_by(codes.len());
+        row(design_name(code), of_design.copied().collect());
     }
+    out
+}
+
+/// The matrix as text: the native `render_matrix`, with the case's words from `report`.
+pub fn render_matrix(sk: &Sketch, m: &FileMatrix) -> String {
+    let hyps = |on: bool, word: &str| -> Vec<String> {
+        sk.hypotheses()
+            .into_iter()
+            .filter(|k| m.hypotheses.get(*k) == Some(&on))
+            .map(|k| format!("{k} {word}"))
+            .collect()
+    };
+    let hyps = [hyps(true, "assumed"), hyps(false, "withdrawn")].concat();
+    let mut head = vec![sk.report.title.clone(), size_text(sk, &m.params)];
+    if !hyps.is_empty() {
+        head.push(hyps.join(", "));
+    }
+    let mut out = format!("{}. {}\n\n", head.join(", "), sk.report.columns);
+    let verdicts: Vec<&str> = m.checks.iter().map(|c| verdict_name(c.verdict)).collect();
+    out.push_str(&table(sk, &verdicts));
 
     out.push_str("\nMinimal designs that converge, per fault set:\n");
     let or_none = |names: &[String], sep: &str| {

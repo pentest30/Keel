@@ -249,8 +249,6 @@ pub(crate) enum Rule {
 #[derive(Clone, Debug)]
 pub(crate) struct Hypothesis {
     pub key: String,
-    // Shown with verdicts that depend on the hypothesis (M4).
-    #[allow(dead_code)]
     pub statement: String,
     pub rule: Rule,
     pub implies: Vec<usize>,

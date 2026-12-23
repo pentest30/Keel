@@ -26,7 +26,7 @@ const DEFINITION: &str = include_str!("../sketch_presence.rs");
 pub struct Run<'a> {
     pub connections: usize,
     pub max_states: usize,
-    pub uses: &'a [HypothesisUse],
+    pub uses: &'a [HypothesisUse<'a>],
     /// The sources and the bytes of their file.
     pub sources: Option<(&'a Sources, &'a [u8])>,
     /// The arguments after `keel`.

@@ -24,16 +24,19 @@ use std::collections::BTreeMap;
 
 /// A kind of step of a sketch: a stable key (cited as `step.<key>`) and what it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct StepKind {
-    pub key: &'static str,
-    pub text: &'static str,
+pub struct KindOfStep<'a> {
+    pub key: &'a str,
+    pub text: &'a str,
 }
+
+/// A kind of step of a native sketch, whose texts are constants.
+pub type StepKind = KindOfStep<'static>;
 
 /// A hypothesis of a sketch: what the model excludes when it is assumed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Hypothesis {
-    pub key: &'static str,
-    pub statement: &'static str,
+pub struct Hypothesis<'a> {
+    pub key: &'a str,
+    pub statement: &'a str,
 }
 
 /// The sources of one code base for one sketch.
@@ -89,9 +92,9 @@ impl Use {
 /// One hypothesis as a run used it: its key, its statement, its support, and why it was
 /// assumed or withdrawn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct HypothesisUse {
-    pub key: &'static str,
-    pub statement: &'static str,
+pub struct HypothesisUse<'a> {
+    pub key: &'a str,
+    pub statement: &'a str,
     pub support: Support,
     #[serde(rename = "use")]
     pub how: Use,
@@ -99,7 +102,7 @@ pub struct HypothesisUse {
     pub chosen: bool,
 }
 
-impl HypothesisUse {
+impl HypothesisUse<'_> {
     /// One line: `key: assumed (supported by a.cs:3)`.
     pub fn line(&self) -> String {
         let how = match self.how {
@@ -126,7 +129,7 @@ impl Sources {
 
     /// Input errors: facts the sketch does not have, empty sources, a hypothesis both
     /// supported and contradicted.
-    pub fn validate(&self, steps: &[StepKind], hypotheses: &[Hypothesis]) -> Vec<String> {
+    pub fn validate(&self, steps: &[KindOfStep], hypotheses: &[Hypothesis]) -> Vec<String> {
         let mut errors = Vec::new();
         let is_step = |k: &str| steps.iter().any(|s| s.key == k);
         let is_hyp = |k: &str| hypotheses.iter().any(|h| h.key == k);
@@ -176,7 +179,7 @@ impl Sources {
     }
 
     /// The kinds of step with no source, in the sketch's order.
-    pub fn unsourced_steps(&self, steps: &[StepKind]) -> Vec<&'static str> {
+    pub fn unsourced_steps<'a>(&self, steps: &[KindOfStep<'a>]) -> Vec<&'a str> {
         steps
             .iter()
             .filter(|s| !self.evidence.contains_key(&format!("step.{}", s.key)))
@@ -572,11 +575,11 @@ fn check_items(errors: &mut Vec<String>, at: &str, items: &[Evidence]) {
 /// How each hypothesis is run: an explicit choice (`Some(true)` assumes, `Some(false)`
 /// withdraws) wins; otherwise a supported one is assumed, a contradicted one withdrawn,
 /// and one with no source explored both ways.
-pub fn resolve(
-    hypotheses: &[Hypothesis],
+pub fn resolve<'a>(
+    hypotheses: &[Hypothesis<'a>],
     sources: &Sources,
     chosen: &BTreeMap<String, bool>,
-) -> Vec<HypothesisUse> {
+) -> Vec<HypothesisUse<'a>> {
     hypotheses
         .iter()
         .map(|h| {

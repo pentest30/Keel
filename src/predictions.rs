@@ -5,6 +5,9 @@
 //! `--predictions <file>`. The run refuses predictions that were not frozen, or that
 //! changed since, and prints each prediction against the computed verdict.
 //!
+//! Predictions on a sketch file are frozen with it (`--sketch <file>`): the record also
+//! holds the sketch file's SHA-256, and the run refuses a sketch file that changed since.
+//!
 //! A prediction names a design, a fault set and a property, the verdict expected
 //! (`holds`, `fails`, or `conditional` when a hypothesis no source settles is explored
 //! both ways and the verdict rests on it) and a confidence in percent. Who asked which question and who
@@ -22,6 +25,9 @@ pub struct Predictions {
     /// Model size, when the sketch has one (connections for `presence`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connections: Option<usize>,
+    /// The sizes of a sketch file, by the names of its parameters.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, usize>,
     /// Hypotheses the predictions are made under: true assumed, false withdrawn. Those
     /// not listed follow the sources.
     #[serde(default)]
@@ -88,7 +94,31 @@ pub struct Comparison {
     pub frozen_at: String,
     /// The Keel that computed the verdicts: version and commit.
     pub keel: String,
+    /// The sketch file the verdicts come from; `None` for a native sketch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sketch: Option<SketchFile>,
     pub rows: Vec<Row>,
+}
+
+/// The sketch file of a comparison.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SketchFile {
+    pub file: String,
+    pub sha256: String,
+    /// The predictions were frozen with this very file.
+    pub frozen: bool,
+    /// The size of every parameter.
+    pub sizes: BTreeMap<String, usize>,
+}
+
+/// Predictions read back, and what their freezing recorded.
+#[derive(Clone, Debug)]
+pub struct Frozen {
+    pub predictions: Predictions,
+    pub sha256: String,
+    pub at: String,
+    /// The SHA-256 of the sketch file they were frozen with, if any.
+    pub sketch: Option<String>,
 }
 
 /// This build of Keel: its version and the commit it was built from, `+modified` when
@@ -127,8 +157,9 @@ pub fn freeze_path(file: &str) -> String {
 }
 
 /// Freezes a predictions file: checks that it parses, and writes its SHA-256 and the
-/// time (UTC) beside it. Refuses to freeze again a file already frozen.
-pub fn freeze(file: &str) -> Result<String, String> {
+/// time (UTC) beside it, then the SHA-256 and the path of the sketch file they are for, if
+/// any. Refuses to freeze again a file already frozen.
+pub fn freeze(file: &str, sketch: Option<(&str, &str)>) -> Result<String, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{file}: not UTF-8"))?;
     Predictions::parse(&text).map_err(|e| format!("{file}: {e}"))?;
@@ -140,14 +171,16 @@ pub fn freeze(file: &str) -> Result<String, String> {
     }
     let hash = hex(&sha256(&bytes));
     let at = utc_now();
-    std::fs::write(&record, format!("{hash}  {file}\nfrozen {at}\n"))
-        .map_err(|e| format!("{record}: {e}"))?;
-    Ok(format!("{hash}  {file}\nfrozen {at}"))
+    let mut text = format!("{hash}  {file}\nfrozen {at}");
+    if let Some((sha256, path)) = sketch {
+        let _ = write!(text, "\nsketch {sha256}  {path}");
+    }
+    std::fs::write(&record, format!("{text}\n")).map_err(|e| format!("{record}: {e}"))?;
+    Ok(text)
 }
 
 /// Reads frozen predictions: the file must match the hash recorded when it was frozen.
-/// Returns them with the hash and the freezing time.
-pub fn read_frozen(file: &str) -> Result<(Predictions, String, String), String> {
+pub fn read_frozen(file: &str) -> Result<Frozen, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let record = freeze_path(file);
     let rec = std::fs::read_to_string(&record).map_err(|_| {
@@ -164,6 +197,16 @@ pub fn read_frozen(file: &str) -> Result<(Predictions, String, String), String> 
         .and_then(|l| l.strip_prefix("frozen "))
         .ok_or_else(|| format!("{record}: no freezing time"))?
         .to_string();
+    let sketch = match lines.find(|l| !l.trim().is_empty()) {
+        None => None,
+        Some(l) => {
+            let hash = l.strip_prefix("sketch ").and_then(|l| l.split(' ').next());
+            let is_hash = |h: &&str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
+            let hash = hash.filter(is_hash);
+            Some(hash.ok_or_else(|| format!("{record}: no SHA-256 of a sketch file in '{l}'"))?)
+        }
+    }
+    .map(str::to_string);
     let hash = hex(&sha256(&bytes));
     if hash != frozen_hash {
         return Err(format!(
@@ -171,8 +214,13 @@ pub fn read_frozen(file: &str) -> Result<(Predictions, String, String), String> 
         ));
     }
     let text = String::from_utf8(bytes).map_err(|_| format!("{file}: not UTF-8"))?;
-    let p = Predictions::parse(&text).map_err(|e| format!("{file}: {e}"))?;
-    Ok((p, hash, at))
+    let predictions = Predictions::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+    Ok(Frozen {
+        predictions,
+        sha256: hash,
+        at,
+        sketch,
+    })
 }
 
 pub fn outcome(expected: Expected, computed: Computed) -> Outcome {
@@ -185,13 +233,32 @@ pub fn outcome(expected: Expected, computed: Computed) -> Outcome {
     }
 }
 
+/// How the text names a design. Its code is empty when a sketch file has nothing to choose
+/// and no flag is on, which is the design as built.
+pub(crate) fn design_name(code: &str) -> &str {
+    if code.is_empty() { "(as built)" } else { code }
+}
+
 /// The comparison as text: one line per prediction, then the counts, overall and by
 /// confidence.
 pub fn render(c: &Comparison) -> String {
     let mut out = format!(
-        "Predictions {} (SHA-256 {}), frozen {}; computed by Keel {}\n\n",
+        "Predictions {} (SHA-256 {}), frozen {}; computed by Keel {}\n",
         c.file, c.sha256, c.frozen_at, c.keel
     );
+    if let Some(s) = &c.sketch {
+        let _ = write!(out, "Sketch {} (SHA-256 {})", s.file, s.sha256);
+        out.push_str(if s.frozen {
+            ", the one the predictions were frozen with.\n"
+        } else {
+            ". The predictions were frozen without the SHA-256 of a sketch file: nothing shows whether this one changed since.\n"
+        });
+        if !s.sizes.is_empty() {
+            let all: Vec<String> = s.sizes.iter().map(|(k, n)| format!("{k} {n}")).collect();
+            let _ = writeln!(out, "Sizes: {}.", all.join(", "));
+        }
+    }
+    out.push('\n');
     let _ = writeln!(
         out,
         "{:<30}{:<14}{:<10}{:<16}{:<14}result",
@@ -222,7 +289,11 @@ pub fn render(c: &Comparison) -> String {
         let _ = writeln!(
             out,
             "{:<30}{:<14}{:<10}{:<16}{:<14}{result}",
-            p.design, p.faults, p.property, predicted, computed
+            design_name(&p.design),
+            p.faults,
+            p.property,
+            predicted,
+            computed
         );
     }
     let count = |f: &dyn Fn(&Row) -> bool| c.rows.iter().filter(|r| f(r)).count();
@@ -260,7 +331,8 @@ pub fn render(c: &Comparison) -> String {
         out.push_str("\nMisses:\n");
         for r in missed {
             let p = &r.prediction;
-            let _ = write!(out, "  {} {} {}", p.design, p.faults, p.property);
+            let design = design_name(&p.design);
+            let _ = write!(out, "  {design} {} {}", p.faults, p.property);
             if !p.why.is_empty() {
                 let _ = write!(out, " (predicted because: {})", p.why);
             }

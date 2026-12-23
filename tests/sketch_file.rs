@@ -262,6 +262,16 @@ fn each_bad_file_is_rejected_with_its_path() {
             "faults[0].actions[1]",
             "a fault cannot spawn",
         ),
+        (
+            "size-is-an-option",
+            "params[1].name",
+            "--sources is an option of keel sketch",
+        ),
+        (
+            "flag-is-an-option",
+            "actors[1].flag",
+            "--export is an option of keel sketch",
+        ),
     ];
     let dir = "tests/sketch-files/bad";
     let mut files: Vec<String> = std::fs::read_dir(dir)
