@@ -4,8 +4,10 @@
 `fills_before_invalidation` kept in cache-aside. M1 is done: read by `keel sketch check` and
 `keel sketch FILE`; equal to the native sketch at 1 connection (720 checks). M2 is done: the
 exact symmetry reduction and the matrix; equal to the native sketch at 2 connections
-(verdicts, minimal designs, state counts, lengths of the counterexamples). It covers the
-declarative sketches' format, and two cases written in it:
+(verdicts, minimal designs, state counts, lengths of the counterexamples). M3 is done: equal to
+the native sketch at 3 connections, for two designs, within the limits of time and memory
+([section 14](#14-what-a-file-costs-against-the-native-sketch)). It covers the declarative
+sketches' format, and two cases written in it:
 
 - [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of
   `src/sketch_presence.rs`;
@@ -556,8 +558,36 @@ Every construct of `advance` and `successors` has a line in the file.
 - **Labels and fairness.** Presence copies the native labels. Another sketch could have two
   labels with the same text but different steadiness, which `check` cannot see statically.
   The interpreter will report it as an error, not as a `debug_assert`.
-- **The compact state** (M3). The layout is computed from the declarations:
+- **The compact state.** In place since M1; M3 measured it and changed nothing (section 14). A
+  state is one row of bytes, whose layout is computed from the declarations:
   - one byte per enum value, phase or bool;
   - a bitmask per `set I`;
   - a rank per ordinal;
   - per run: a position and its locals.
+
+## 14. What a file costs against the native sketch
+
+The limits set for M3, at 3 connections: at most three times the time of the native sketch,
+at most twice its memory, and every check of these two designs within 15 million states.
+Measured on 23/12/2026 for `converge`, both hypotheses withdrawn. The file's own budget is 4
+million states, so the largest checks need `--max-states`:
+
+| Design | Faults | States | Native time | File time | Ratio | Memory, native and file |
+|---|---|---|---|---|---|---|
+| `separate+guarded+rec` | none | 1,583,689 | 33 s | 59 s | 1.8 | 416 and 568 MB |
+| | lapse | 3,827,391 | 64 s | 93 s | 1.5 | 1,403 and 1,309 MB |
+| | crash | 3,563,894 | 39 s | 58 s | 1.5 | 894 and 1,281 MB |
+| | both | 8,550,968 | 211 s | 385 s | 1.8 | 3,399 and 3,381 MB |
+| | none, the user sets busy (both properties) | 5,578,443 | 98 s | 160 s | 1.6 | 1,682 and 2,135 MB |
+| `separate+loaded` | none | 58,028 | 0.3 s | 0.5 s | 1.5 | 26 and 25 MB |
+| | lapse | 137,357 | 0.7 s | 1.1 s | 1.6 | 52 and 58 MB |
+| | crash | 74,781 | 0.6 s | 0.9 s | 1.3 | 28 and 32 MB |
+| | both | 175,422 | 1.1 s | 1.8 s | 1.6 | 54 and 69 MB |
+
+- **The limits hold with the state of M1**, so M3 adds no code to the interpreter.
+- Time is processor time, memory the peak of the process. Both programs ran at the same
+  moment, once per check, on a Windows machine that was doing other work: trust the
+  ratios more than the seconds. The `crash` row of `separate+guarded+rec` was measured again
+  alone: while a build ran, its ratio was 2.1.
+- Nothing says that another sketch costs the same. This compares one case with one native
+  sketch, which was not written for speed.

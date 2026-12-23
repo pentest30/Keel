@@ -1,12 +1,13 @@
 //! The presence file, run by the interpreter, equals the native presence sketch: same
 //! verdicts, same state counts and same length of counterexamples at 1 and 2 connections,
-//! and at 1 connection the same counterexamples step by step.
+//! and at 1 connection the same counterexamples step by step. At 3 connections, two designs:
+//! the one built, which fails everywhere, and one that holds everywhere.
 //!
 //! The successor order has no test of its own (native `successors` is private): equal
 //! counterexamples pin it, because a counterexample is the first wrong state in BFS order
 //! and BFS order follows the successor order.
 
-use keel::sketch_file::load;
+use keel::sketch_file::{Sketch, load};
 use keel::sketch_interp::{self as file, check, config, instance};
 use keel::sketch_presence as native;
 
@@ -113,16 +114,24 @@ fn not_a_path(inst: &file::Instance, n: &native::Check) -> Option<String> {
     None
 }
 
-/// Runs the file and the native sketch on every scenario of the designs whose rank is
-/// `part` modulo `parts`, and gives each pair to `see` with the name of the check. Every
-/// native counterexample must be a path of the file.
-fn compare(
+/// One check to run both ways.
+struct Case<'a> {
     connections: usize,
+    faults: &'a [native::Fault],
+    /// The user sets busy.
+    manual: bool,
+    prop: native::Prop,
+    max_states: Option<usize>,
+}
+
+/// Runs one check on the file and on the native sketch, and gives both with its name. The
+/// native counterexample must be a path of the file.
+fn both(
+    sk: &Sketch,
+    code: &str,
     (hname, before, write): (&str, bool, bool),
-    (part, parts): (usize, usize),
-    mut see: impl FnMut(String, &file::FileCheck, &native::Check),
-) {
-    let sk = load(PRESENCE).unwrap_or_else(|e| panic!("{PRESENCE}: {e:?}"));
+    case: &Case,
+) -> (String, file::FileCheck, native::Check) {
     let (assume, withdraw): (Vec<String>, Vec<String>) = match (before, write) {
         (true, _) => (vec!["heartbeat_before_close".into()], vec![]),
         (false, true) => (
@@ -131,47 +140,77 @@ fn compare(
         ),
         (false, false) => (vec![], vec![]),
     };
+    let names: Vec<String> = case.faults.iter().map(|f| f.name().to_string()).collect();
+    let flags: Vec<String> = case.manual.then(|| "manual".into()).into_iter().collect();
+    let cfg = config(
+        sk,
+        &[("connections".into(), case.connections)],
+        &names,
+        &flags,
+        &assume,
+        &withdraw,
+        case.max_states,
+    )
+    .unwrap();
+    let mut ncfg = native::Config {
+        connections: case.connections,
+        faults: case.faults.to_vec(),
+        manual: case.manual,
+        heartbeat_before_close: before,
+        heartbeat_write_before_close: write,
+        ..native::Config::default()
+    };
+    if let Some(max) = case.max_states {
+        ncfg.max_states = max;
+    }
+    let prop = match case.prop {
+        native::Prop::Manual => "manual",
+        native::Prop::Converge => "converge",
+    };
+    let busy = case.manual && matches!(case.prop, native::Prop::Converge);
+    let user = if busy { ", the user sets busy" } else { "" };
+    let what = format!("{code} {prop} [{}] {hname}{user}", names.join("+"));
+    let designs = sk.designs();
+    let d = designs.iter().find(|d| sk.code(d) == code);
+    let d = d.unwrap_or_else(|| panic!("no design {code}"));
+    let nd = native::Design::parse(code).unwrap_or_else(|| panic!("native {code}"));
+    let f = check(sk, d, &cfg, prop).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let n = native::check(&nd, &ncfg, case.prop);
+    if let Some(e) = not_a_path(&instance(sk, d, &cfg), &n) {
+        panic!("{what}: {e}");
+    }
+    (what, f, n)
+}
+
+fn presence() -> Sketch {
+    load(PRESENCE).unwrap_or_else(|e| panic!("{PRESENCE}: {e:?}"))
+}
+
+/// Runs the file and the native sketch on every scenario of the designs whose rank is
+/// `part` modulo `parts`, and gives each pair to `see` with the name of the check.
+fn compare(
+    connections: usize,
+    hyp: (&str, bool, bool),
+    (part, parts): (usize, usize),
+    mut see: impl FnMut(String, &file::FileCheck, &native::Check),
+) {
+    let sk = presence();
     // converge under each fault set, then manual with the user and no fault.
-    let mut scenarios: Vec<(Vec<native::Fault>, bool)> = native::fault_sets()
+    let mut scenarios: Vec<(Vec<native::Fault>, native::Prop)> = native::fault_sets()
         .into_iter()
-        .map(|f| (f, false))
+        .map(|f| (f, native::Prop::Converge))
         .collect();
-    scenarios.push((vec![], true));
+    scenarios.push((vec![], native::Prop::Manual));
     for d in sk.designs().iter().skip(part).step_by(parts) {
-        let code = sk.code(d);
-        let nd = native::Design::parse(&code).unwrap_or_else(|| panic!("native {code}"));
-        for (faults, manual) in &scenarios {
-            let names: Vec<String> = faults.iter().map(|f| f.name().to_string()).collect();
-            let flags: Vec<String> = manual.then(|| "manual".into()).into_iter().collect();
-            let cfg = config(
-                &sk,
-                &[("connections".into(), connections)],
-                &names,
-                &flags,
-                &assume,
-                &withdraw,
-                None,
-            )
-            .unwrap();
-            let ncfg = native::Config {
+        for (faults, prop) in &scenarios {
+            let case = Case {
                 connections,
-                faults: faults.clone(),
-                manual: *manual,
-                heartbeat_before_close: before,
-                heartbeat_write_before_close: write,
-                ..native::Config::default()
+                faults,
+                manual: matches!(prop, native::Prop::Manual),
+                prop: *prop,
+                max_states: None,
             };
-            let (prop, nprop) = if *manual {
-                ("manual", native::Prop::Manual)
-            } else {
-                ("converge", native::Prop::Converge)
-            };
-            let what = format!("{code} {prop} [{}] {hname}", names.join("+"));
-            let f = check(&sk, d, &cfg, prop).unwrap_or_else(|e| panic!("{what}: {e}"));
-            let n = native::check(&nd, &ncfg, nprop);
-            if let Some(e) = not_a_path(&instance(&sk, d, &cfg), &n) {
-                panic!("{what}: {e}");
-            }
+            let (what, f, n) = both(&sk, &sk.code(d), hyp, &case);
             see(what, &f, &n);
         }
     }
@@ -291,4 +330,70 @@ fn presence_file_equals_native_at_two_connections_other_values() {
             .collect()
     });
     assert!(failed.is_empty(), "{failed:?}: see the panics above");
+}
+
+const AS_BUILT: &str = "separate+loaded";
+/// Holds every property (docs/presence-sketch.md).
+const GUARDED: &str = "separate+guarded+rec";
+
+/// At 3 connections: the verdicts, the state counts, the lengths of the prefixes and whether
+/// a cycle is left are the native ones, for `converge` under each fault set, then for both
+/// properties when the user sets busy. The steps have the native keys, in the same order or
+/// in the one that `OTHER_ORDERS` explains.
+fn equal_at_three_connections(hyp: (&str, bool, bool), code: &str) {
+    let sk = presence();
+    let sets = native::fault_sets();
+    let mut cases: Vec<(&[native::Fault], bool, native::Prop)> = sets
+        .iter()
+        .map(|f| (f.as_slice(), false, native::Prop::Converge))
+        .collect();
+    cases.push((&[], true, native::Prop::Converge));
+    cases.push((&[], true, native::Prop::Manual));
+    let mut wrong = Vec::new();
+    for (faults, manual, prop) in cases {
+        let case = Case {
+            connections: 3,
+            faults,
+            manual,
+            prop,
+            max_states: Some(15_000_000),
+        };
+        let (what, f, n) = both(&sk, code, hyp, &case);
+        eprintln!("{what}: {:?}, {} states", n.verdict, n.states);
+        if matches!(n.verdict, native::Verdict::Inconclusive) {
+            wrong.push(format!("{what}: cut by the budget"));
+        }
+        let keys = keys_differ(&f, &n).filter(|k| *k != OTHER_ORDER);
+        let gap = differs(&f, &n).or_else(|| keys.map(String::from));
+        wrong.extend(gap.map(|e| format!("{what}: {e}")));
+    }
+    assert!(
+        wrong.is_empty(),
+        "checks that differ:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn presence_file_equals_native_at_three_connections_as_built() {
+    equal_at_three_connections(HYPS[1], AS_BUILT);
+}
+
+#[test]
+fn presence_file_equals_native_at_three_connections_guarded() {
+    equal_at_three_connections(HYPS[1], GUARDED);
+}
+
+// With both hypotheses withdrawn, the graphs have millions of states: too long for the CI.
+
+#[test]
+#[ignore = "minutes of CPU and gigabytes of memory: run locally with --ignored"]
+fn presence_file_equals_native_at_three_connections_as_built_nothing_assumed() {
+    equal_at_three_connections(HYPS[0], AS_BUILT);
+}
+
+#[test]
+#[ignore = "minutes of CPU and gigabytes of memory: run locally with --ignored"]
+fn presence_file_equals_native_at_three_connections_guarded_nothing_assumed() {
+    equal_at_three_connections(HYPS[0], GUARDED);
 }
