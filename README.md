@@ -1309,8 +1309,9 @@ tests/sketch_replay.rs Trace replay: the known answers, frozen by SHA-256 in tes
 src/effects.rs         Inventory of effects: `keel sketch effects` ties what a code base does outside to a sketch (docs/effects-format.md)
 src/effects/catalogue.json  What each known .NET method does outside
 tools/csharp-effects/  The reader of C#, a .NET tool that cargo does not build; check.sh runs it on the test programs
-tests/effects.rs       Inventory of effects: the known answers, frozen by SHA-256 in tests/fixtures/effects/, and three programs with what a reader can miss
-tests/sketch_differential.rs  The presence file equals the native sketch at 1 and 2 connections (720 checks each; at 2, the CI runs 240)
+tests/effects.rs       Inventory of effects: the known answers, frozen by SHA-256 in tests/fixtures/effects/, and four programs with what a reader can miss
+tests/sketch_differential.rs  The presence file equals the native sketch at 1 and 2 connections (720 checks each; at 2, the CI runs 240),
+                       and at 3 for two designs (12 checks in the CI, 12 larger ones with --ignored)
 tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and counterexamples as the CLI,
                        text outputs unchanged
 tests/fixtures/report/ Run reports of the presence sketch, the CLI's tables for them, and the demo code
