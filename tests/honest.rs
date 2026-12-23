@@ -4,8 +4,10 @@
 
 use keel::ablation::{Cause, Need, Support, judge};
 use keel::catalog::{self, db_first_problem};
+use keel::evidence::Evidence;
+use keel::explore::explore;
 use keel::hypotheses::{Component, Hypothesis, OutsideModel};
-use keel::protocol::Protocol;
+use keel::protocol::{Dedup, Protocol, Step, Worker};
 use keel::spec::Problem;
 use keel::verify::{CandidateReport, PropId, Verdict, verify};
 
@@ -460,4 +462,149 @@ fn a_held_message_rests_on_the_broker_premise_alone() {
     let r = verify(&p, &proto("outbox"));
     assert_eq!(prop(&r, PropId::Inv14), Verdict::Unknown);
     assert_eq!(prop(&r, PropId::Inv01), Verdict::Verified);
+}
+
+/// The weaker variants of a design: the ones the hypotheses about the relay, the commit,
+/// the consumer and the batches speak of.
+fn variants(d: &Protocol) -> Vec<Protocol> {
+    let mut out = vec![d.clone()];
+    let mut add = |name: &str, change: &dyn Fn(&mut Protocol)| {
+        let mut v = d.clone();
+        change(&mut v);
+        if v != *d {
+            v.id = format!("{} ({name})", d.id);
+            out.push(v);
+        }
+    };
+    add("the commit swallows errors", &|v| {
+        for s in &mut v.steps {
+            if let Step::DbCommit {
+                swallows_errors, ..
+            } = s
+            {
+                *swallows_errors = true;
+            }
+        }
+    });
+    add("the relay is unconfirmed", &|v| {
+        for w in &mut v.workers {
+            if let Worker::OutboxRelay { unconfirmed, .. } = w {
+                *unconfirmed = true;
+            }
+        }
+    });
+    add("the relay gives up", &|v| {
+        for w in &mut v.workers {
+            if let Worker::OutboxRelay { gives_up, .. } = w {
+                *gives_up = true;
+            }
+        }
+    });
+    add("no dedup", &|v| v.dedup = Dedup::None);
+    add("in batches", &|v| {
+        v.batched = v.workers.iter().map(Component::of).collect();
+    });
+    add("the commit only checks", &|v| {
+        for s in &mut v.steps {
+            if let Step::DbCommit {
+                effect,
+                outbox,
+                history,
+                ..
+            } = s
+            {
+                (*effect, *outbox, *history) = (false, false, false);
+            }
+        }
+    });
+    out
+}
+
+/// A modeled hypothesis that does not apply to a design is never withdrawn from it, so
+/// the main verdict would not see the traces it hides: there must be none.
+#[test]
+fn a_hypothesis_that_does_not_apply_hides_no_trace() {
+    let found: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = catalog::SCENARIOS
+            .iter()
+            .map(|name| {
+                s.spawn(move || {
+                    let p = catalog::scenario(name).unwrap();
+                    let mut found = Vec::new();
+                    for d in catalog::all().iter().flat_map(variants) {
+                        let all = explore(&p, &d, 1_500);
+                        for h in Hypothesis::ALL.into_iter().filter(|h| h.modeled()) {
+                            if h.applies(&p, &d) {
+                                continue;
+                            }
+                            let mut q = p.clone();
+                            q.assumes.remove(&h);
+                            let without = explore(&q, &d, 1_500);
+                            if without.states != all.states || without.labels != all.labels {
+                                found.push(format!("{name}: {} without {}", d.id, h.key()));
+                            }
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(
+        found.is_empty(),
+        "{} cases:\n{}",
+        found.len(),
+        found.join("\n")
+    );
+}
+
+/// Sources for every hypothesis but `without`.
+fn sourced_but(p: &Problem, without: Hypothesis) -> Problem {
+    let mut p = p.clone();
+    p.assumes.remove(&without);
+    for h in p.assumes.clone() {
+        p.evidence
+            .insert(format!("assumes.{}", h.key()), cited("docs/design.md"));
+    }
+    p
+}
+
+fn cited(source: &str) -> Vec<Evidence> {
+    vec![serde_json::from_value(serde_json::json!({ "source": source })).unwrap()]
+}
+
+/// A handler that ignores the failure of its only write goes on to the next step: with
+/// `commit-gated`, it releases an event whose effect was never made.
+#[test]
+fn a_commit_with_one_write_rests_on_its_error_being_propagated() {
+    const H: Hypothesis = Hypothesis::CommitErrorsPropagate;
+    let mut p = sourced_but(&db_first_problem(), H);
+    let d = proto("commit-gated");
+    let j = judge(&p, &d);
+    assert_eq!(
+        j.verdict,
+        Verdict::Conditional,
+        "nothing is known: {:?}",
+        j.reasons
+    );
+
+    p.contradicted_by.insert(H, cited("src/handler.cs"));
+    assert!(p.validate().is_ok(), "{:?}", p.validate());
+    let j = judge(&p, &d);
+    assert_eq!(
+        j.verdict,
+        Verdict::Rejected,
+        "contradicted: {:?}",
+        j.reasons
+    );
+    for id in [PropId::Inv05, PropId::Inv06, PropId::Liv02] {
+        let x = j.properties.iter().find(|x| x.property == id).unwrap();
+        assert_eq!(x.verdict, Verdict::Rejected, "{}", id.code());
+    }
+
+    // A commit that writes nothing has no write that can fail.
+    let checks_only = variants(&d).pop().unwrap();
+    assert!(checks_only.id.ends_with("(the commit only checks)"));
+    assert!(!H.applies(&p, &checks_only));
 }

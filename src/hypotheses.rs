@@ -338,7 +338,7 @@ impl Hypothesis {
                 "A DB_COMMIT that commits is never reported to the handler as failed (no lost response, no timeout after the commit)."
             }
             H::CommitErrorsPropagate => {
-                "A failing write fails the whole DB_COMMIT: the code does not catch the error and commit the other writes."
+                "A failing write fails the whole DB_COMMIT: the code does not catch the error, commit the rest and go on."
             }
             H::SerializableCheck => {
                 "The in-transaction check sees every concurrent commit on the aggregate (serializable isolation, a lock or a constraint): no lost update."
@@ -429,7 +429,7 @@ impl Hypothesis {
                 "a commit may succeed while the handler sees a failure, which a client retry replays"
             }
             H::CommitErrorsPropagate => {
-                "when the database can roll back, a write may fail while the others commit"
+                "when the database can roll back, a write may fail while the commit goes on without it, and the handler after it"
             }
             H::SendOutcomeKnown => {
                 "an accepted send may be reported to the handler as failed, which a client retry repeats"
@@ -479,9 +479,11 @@ impl Hypothesis {
         let has = |f: &dyn Fn(&Worker) -> bool| d.workers.iter().any(f);
         match self {
             H::CommitReplayIsNoop | H::CommitOutcomeKnown => commit,
+            // One write is enough: the commit then records nothing but the operation, and
+            // the handler goes on to the next step.
             H::CommitErrorsPropagate => d.steps.iter().any(|s| {
                 matches!(*s, Step::DbCommit { effect, outbox, history, .. }
-                    if effect as u8 + outbox as u8 + history as u8 > 1)
+                    if effect || outbox || history)
             }),
             H::SerializableCheck => {
                 let shared_key = (0..p.domain.quantities.len())

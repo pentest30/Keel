@@ -1062,7 +1062,7 @@ takes the worst case, in one of two ways:
 |---|---|---|
 | `commit_replay_is_noop` | yes | a replayed commit commits again (INV-13, double effect) |
 | `commit_outcome_known` | yes | a commit can succeed while the handler sees a failure |
-| `commit_errors_propagate` | yes | a write can fail while the others commit (when rollbacks are possible) |
+| `commit_errors_propagate` | yes | a write can fail while the commit, and the handler, go on without it (when rollbacks are possible) |
 | `send_outcome_known` | yes | an accepted publish or append can be reported as failed |
 | `append_dedup_unbounded` | yes | a late retry is appended again (as `failures.append_dedup_window`) |
 | `relay_marks_only_sent_rows` | yes | marking a row sent can mark another pending row, never sent |
