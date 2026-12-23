@@ -1,0 +1,156 @@
+{
+  "sketch": "cache-aside",
+  "params": {
+    "readers": 2,
+    "writers": 2
+  },
+  "hypotheses": {
+    "fills_before_invalidation": true
+  },
+  "predictions": [
+    {
+      "design": "after+plain",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "holds",
+      "confidence": 90,
+      "why": "After the last update comes a delete by the same writer, and no reader is between its load and its fill at that moment: an old fill came before it and is deleted, a later load reads the last value."
+    },
+    {
+      "design": "after+plain",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 94,
+      "why": "A reader fills with the old value, then the writer updates and stops before its delete: nothing deletes the entry. The hypothesis changes nothing: no reader is between its load and its fill."
+    },
+    {
+      "design": "after+versioned",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "holds",
+      "confidence": 88,
+      "why": "After the last update comes a delete by the same writer, and no reader is between its load and its fill at that moment: an old fill came before it and is deleted, a later load reads the last value."
+    },
+    {
+      "design": "after+versioned",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 94,
+      "why": "A reader fills with the old value, then the writer updates and stops before its delete: nothing deletes the entry. The hypothesis changes nothing: no reader is between its load and its fill."
+    },
+    {
+      "design": "after+lease",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "holds",
+      "confidence": 90,
+      "why": "After the last update comes a delete by the same writer. A reader that missed before that delete has filled before it (deleted) or lost its lease (refused); one that misses after it loads the last value. The hypothesis is not needed."
+    },
+    {
+      "design": "after+lease",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 94,
+      "why": "A reader fills with the old value, then the writer updates and stops before its delete: nothing deletes the entry. The fill came before the update, so its lease was still valid. The hypothesis changes nothing: no reader is between its load and its fill."
+    },
+    {
+      "design": "before+plain",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 95,
+      "why": "The writer deletes, a reader misses, loads the old value and fills, then the writer updates: nothing deletes the entry afterwards. The hypothesis holds back only the delete after the update, which this design does not have."
+    },
+    {
+      "design": "before+plain",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 95,
+      "why": "The run without a crash is still possible, and it already fails."
+    },
+    {
+      "design": "before+versioned",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 92,
+      "why": "As plain: the cache is empty after the delete, so the version compared with is missing and the old value goes in. The hypothesis holds back only the delete after the update, which this design does not have."
+    },
+    {
+      "design": "before+versioned",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 92,
+      "why": "The run without a crash is still possible, and it already fails."
+    },
+    {
+      "design": "before+lease",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 92,
+      "why": "The reader takes its lease after the delete, so nothing invalidates it: it fills with the old value, then the writer updates. The hypothesis holds back only the delete after the update, which this design does not have."
+    },
+    {
+      "design": "before+lease",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 92,
+      "why": "The run without a crash is still possible, and it already fails."
+    },
+    {
+      "design": "double+plain",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "holds",
+      "confidence": 90,
+      "why": "After the last update comes a delete by the same writer, and no reader is between its load and its fill at that moment: an old fill came before it and is deleted, a later load reads the last value."
+    },
+    {
+      "design": "double+plain",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 92,
+      "why": "The writer deletes, a reader misses and fills with the old value, then the writer updates and stops before its second delete."
+    },
+    {
+      "design": "double+versioned",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "holds",
+      "confidence": 88,
+      "why": "After the last update comes a delete by the same writer, and no reader is between its load and its fill at that moment: an old fill came before it and is deleted, a later load reads the last value."
+    },
+    {
+      "design": "double+versioned",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 92,
+      "why": "The writer deletes, a reader misses and fills with the old value, then the writer updates and stops before its second delete."
+    },
+    {
+      "design": "double+lease",
+      "faults": "none",
+      "property": "converge",
+      "verdict": "holds",
+      "confidence": 90,
+      "why": "After the last update comes a delete by the same writer. A reader that missed before that delete has filled before it (deleted) or lost its lease (refused); one that misses after it loads the last value. The hypothesis is not needed."
+    },
+    {
+      "design": "double+lease",
+      "faults": "crash",
+      "property": "converge",
+      "verdict": "fails",
+      "confidence": 90,
+      "why": "The writer deletes, a reader misses (taking a lease after that delete) and fills with the old value, then the writer updates and stops before its second delete."
+    }
+  ]
+}

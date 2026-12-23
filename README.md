@@ -1325,7 +1325,10 @@ tests/sketch_report.rs The run report: fixtures, schema, the same verdicts and c
                        text outputs unchanged
 tests/fixtures/report/ Run reports of the presence sketch, the CLI's tables for them, and the demo code
                        bases their citations point to
-docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md)
+tests/cache_aside.rs   Cache-aside, written only as a file: the predictions frozen before its first run
+                       (validation/sketch/cache-aside/), and the guide that quotes it
+docs/                  Field reports, the backlog they raise, experiments (presence-sketch.md), and how to
+                       write a sketch file (writing-a-sketch.md)
 ```
 
 ## Known limits of the synthesis

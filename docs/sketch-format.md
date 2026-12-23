@@ -8,8 +8,11 @@ exact symmetry reduction and the matrix; equal to the native sketch at 2 connect
 the native sketch at 3 connections, for two designs, within the limits of time and memory
 ([section 14](#14-what-a-file-costs-against-the-native-sketch)). M4 is done: a hypothesis no
 source settles is explored both ways, and sources, the export, wrong ends and frozen
-predictions work on a file ([section 15](#15-sources-export-and-predictions)). It covers the
-declarative sketches' format, and two cases written in it:
+predictions work on a file ([section 15](#15-sources-export-and-predictions)). M5 is done:
+cache-aside, explored after its predictions were frozen
+([results](../validation/sketch/cache-aside/RESULTS.md)), and a guide,
+[writing-a-sketch.md](writing-a-sketch.md): start there to write a file. This document is the
+reference. It covers the declarative sketches' format, and two cases written in it:
 
 - [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of
   `src/sketch_presence.rs`;
@@ -462,7 +465,7 @@ Cache-aside was written after presence, against the grammar above. It needed:
   `at`, `steps` and that hypothesis leave the file and the grammar.
 
 **Writing time.** The time spent writing this draft was not recorded. A3's measurement at M5
-starts from this draft and has to say so.
+started from this draft, and says so.
 
 **Not modelled, as the file's `note` says:**
 
@@ -470,8 +473,8 @@ starts from this draft and has to say so.
   `double`;
 - eviction, and a delete that fails (only a crash between two steps).
 
-**No verdict is stated.** The predictions for the variants will be frozen at M5, before the
-first run.
+**The verdicts** are in [`validation/sketch/cache-aside/`](../validation/sketch/cache-aside/RESULTS.md),
+with the predictions frozen before the first run. The file itself states none.
 
 ## 12. Mapping: `advance` and `successors` → the presence file
 
