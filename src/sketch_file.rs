@@ -303,6 +303,19 @@ pub fn compile_seen(json: &str, seen: &[Seen]) -> Result<Sketch, Vec<CheckError>
     }
 }
 
+/// The options of `keel sketch <file>` that a name of the file could hide: its sizes and the
+/// flags of its actors are options too.
+const OPTIONS: &[&str] = &[
+    "design",
+    "faults",
+    "assume",
+    "withdraw",
+    "json",
+    "sources",
+    "export",
+    "predictions",
+];
+
 const TOP: &[&str] = &[
     "format",
     "sketch",
@@ -524,6 +537,12 @@ impl Ctx {
         sk
     }
 
+    fn not_an_option(&mut self, path: &str, name: &str) {
+        if OPTIONS.contains(&name) {
+            self.error(path, format!("--{name} is an option of keel sketch"));
+        }
+    }
+
     fn params(&mut self, m: &Map<String, Value>) -> Vec<Param> {
         let mut out = Vec::new();
         for (i, v) in self.array(m, "", "params").iter().enumerate() {
@@ -532,6 +551,7 @@ impl Ctx {
                 continue;
             };
             let name = self.string(o, &p, "name", true).unwrap_or_default();
+            self.not_an_option(&at(&p, "name"), &name);
             let (Some(min), Some(max), Some(default)) = (
                 self.number(o, &p, "min"),
                 self.number(o, &p, "max"),
@@ -785,6 +805,9 @@ impl Ctx {
             let flag = self.string(o, &p, "flag", false);
             if flag.is_some() && !optional {
                 self.error(at(&p, "flag"), "only an optional actor has a flag");
+            }
+            if let Some(f) = &flag {
+                self.not_an_option(&at(&p, "flag"), f);
             }
             let phrase = self.string(o, &p, "phrase", false).unwrap_or_default();
             out.push(Actor {

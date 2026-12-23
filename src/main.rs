@@ -38,15 +38,20 @@ USAGE:
                                     --json writes a row per citation, its state found,
                                     elsewhere, missing or unreadable (not checked). Exit 1
                                     unless every citation is found in its lines.
-  keel predictions freeze <file>
+  keel predictions freeze <file> [--sketch <sketch file>]
                                     Freezes predictions before a calculation: records the
                                     file's SHA-256 and the time (UTC) in <file>.sha256. A
                                     sketch run with --predictions <file> refuses predictions
                                     not frozen, or changed since, and compares them with its
-                                    verdicts. The file (JSON): sketch, connections, hypotheses
-                                    ({<h>: true|false}), predictions: [{design, faults (none,
-                                    lapse+crash...), property, verdict (holds|fails),
-                                    confidence (50 to 100), why}]
+                                    verdicts. --sketch, for predictions on a sketch file:
+                                    checks their names against it and also records its SHA-256;
+                                    the comparison then refuses a sketch file changed since.
+                                    Required, except for presence, also a native sketch.
+                                    The file (JSON): sketch, connections or params ({<size>:
+                                    n}, sketch files only), hypotheses ({<h>: true|false}),
+                                    predictions: [{design, faults (none, lapse+crash...),
+                                    property, verdict (holds|fails|conditional), confidence
+                                    (50 to 100), why}]
   keel sketch --saga [--real] [--attempts <1|2|3>] [--budget <1|2>] [--faults <list>]
                      [--commit <fails|unknown|fails,unknown>] [--delete-fails always]
                      [--props <list>] [--count-in-catch] [--no-keys] [--json]
@@ -68,17 +73,28 @@ USAGE:
                                     with --sources (a JSON file citing the code of each kind
                                     of step, step.<kind>), each step of its traces cites it
   keel sketch <file> --design <code> [--<param> <n>]... [--faults <list>] [--<flag>]...
-                     [--assume <h>]... [--withdraw <h>]... [--max-states <n>] [--json]
+                     [--sources <file>] [--assume <h>]... [--withdraw <h>]...
+                     [--max-states <n>] [--every-end] [--json | --export]
                                     Checks one design of a sketch file: every property whose
                                     optional actors are present (--<flag>, e.g. --manual), in
-                                    the file's order. A hypothesis not assumed is withdrawn.
+                                    the file's order. --assume or --withdraw chooses a
+                                    hypothesis; otherwise the sources decide, and one with no
+                                    source either way is explored both ways: a verdict that
+                                    holds one way and fails another is CONDITIONAL. --sources,
+                                    --export and --every-end: as with --presence, below.
                                     --json: the checks as JSON, with the keys of the native
                                     sketch's checks.
-  keel sketch <file> [--<param> <n>]... [--assume <h>]... [--withdraw <h>]...
-                     [--max-states <n>] [--json]
+  keel sketch <file> [--<param> <n>]... [--sources <file>] [--assume <h>]...
+                     [--withdraw <h>]... [--max-states <n>] [--json]
                                     Every design of a sketch file against every scenario it
                                     declares, then the minimal designs per fault set and a
-                                    counterexample per failing design and property.
+                                    counterexample per failing design and property. With a
+                                    hypothesis explored both ways: first each verdict over
+                                    every way, then each way.
+  keel sketch <file> --predictions <file> [--<param> <n>]... [--sources <file>]
+                     [--assume <h>]... [--withdraw <h>]... [--max-states <n>]
+                                    Compares frozen predictions (keel predictions freeze) with
+                                    the verdicts of a sketch file.
   keel sketch replay <sketch> <map> <trace> [--design <code>] [--<param> <n>]...
                      [--faults <list>] [--<flag>]... [--assume <h>]... [--withdraw <h>]...
                      [--max-states <n>] [--json]
@@ -87,8 +103,9 @@ USAGE:
                                     step of the sketch looks like. Per trace: compatible
                                     (complete, or only a prefix when no end was observed),
                                     incompatible with the first event the model does not
-                                    explain, or inconclusive. Without --design, the design as
-                                    built. Exit code: 0 if every trace is compatible, 2
+                                    explain, or inconclusive. A hypothesis not assumed is
+                                    withdrawn, which allows the most. Without --design, the
+                                    design as built. Exit code: 0 if every trace is compatible, 2
                                     otherwise. --json adds a path of the model per trace.
   keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
                                     Ties what a code base does outside (docs/effects-format.md)
@@ -1171,6 +1188,11 @@ struct SketchOptions {
     assume: Vec<String>,
     withdraw: Vec<String>,
     max_states: Option<usize>,
+    // Of `keel sketch <file>` only.
+    sources: Option<String>,
+    predictions: Option<String>,
+    export: bool,
+    every_end: bool,
 }
 
 impl SketchOptions {
@@ -1190,23 +1212,39 @@ impl SketchOptions {
     }
 }
 
-/// Reads the options of `keel sketch <file>` and `keel sketch replay`. The names of the
-/// sizes and of the optional actors come from the sketch.
+/// Reads the options of `keel sketch <file>` (`checks`) and `keel sketch replay`. The names
+/// of the sizes and of the optional actors come from the sketch.
 fn sketch_options(
     sk: &keel::sketch_file::Sketch,
     args: &[String],
     command: &str,
+    checks: bool,
 ) -> Result<SketchOptions, String> {
     let param_names: Vec<String> = sk.params().iter().map(|p| p.name.clone()).collect();
     let flag_names: Vec<String> = sk.actor_flags().iter().map(|f| f.to_string()).collect();
     let (mut design, mut json, mut max_states) = (None, false, None);
     let (mut params, mut faults, mut flags) = (Vec::new(), Vec::new(), Vec::new());
     let (mut assume, mut withdraw) = (Vec::new(), Vec::new());
+    let (mut sources, mut predictions) = (None, None);
+    let (mut export, mut every_end) = (false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let name = a.strip_prefix("--").unwrap_or("");
         match a.as_str() {
             "--json" => json = true,
+            "--export" if checks => export = true,
+            "--every-end" if checks => every_end = true,
+            "--sources" | "--predictions" if checks => {
+                let Some(v) = it.next() else {
+                    return Err(format!("{a} expects a file"));
+                };
+                let file = if a == "--sources" {
+                    &mut sources
+                } else {
+                    &mut predictions
+                };
+                *file = Some(v.clone());
+            }
             "--design" | "--faults" | "--assume" | "--withdraw" | "--max-states" => {
                 let Some(v) = it.next() else {
                     return Err(format!("{a} expects a value"));
@@ -1241,6 +1279,10 @@ fn sketch_options(
         assume,
         withdraw,
         max_states,
+        sources,
+        predictions,
+        export,
+        every_end,
     })
 }
 
@@ -1298,7 +1340,7 @@ fn sketch_replay(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let o = match sketch_options(&m.sketch, options, "keel sketch replay") {
+    let o = match sketch_options(&m.sketch, options, "keel sketch replay", false) {
         Ok(o) => o,
         Err(e) => return fail(e),
     };
@@ -1498,91 +1540,280 @@ fn sketch_effects(args: &[String]) -> ExitCode {
     }
 }
 
-/// `keel sketch <file> --design <code> ...`: checks one design of a sketch file.
+/// `keel sketch <file> ...`: checks a sketch file, one design or all of them. A hypothesis no
+/// source settles, and that the command line does not choose, is explored both ways.
 fn sketch_file_run(args: &[String]) -> ExitCode {
-    use keel::sketch_interp::{check, matrix, properties_for, render_check, render_matrix};
+    use keel::sketch_interp::{
+        RunConfig, check, matrix, properties_for, render_check, render_matrix, wrong_ends,
+    };
+    use keel::sketch_ways::{
+        cite, export, hypotheses, overall_checks, render_basis, render_dependence,
+        render_overall_line, render_overall_matrix, steps, ways,
+    };
+    use keel::sourcing::{Sources, resolve};
     let fail = |msg: String| {
         eprintln!("{msg}\n\n{USAGE}");
         ExitCode::from(1)
     };
-    let file = &args[0];
-    let sk = match keel::sketch_file::load(file) {
-        Ok(sk) => sk,
-        Err(errs) => {
-            for e in errs {
-                eprintln!("{file}: {e}");
-            }
-            return ExitCode::from(1);
-        }
+    let stop = |msg: String| {
+        eprintln!("{msg}");
+        ExitCode::from(1)
     };
-    let o = match sketch_options(&sk, &args[1..], &format!("keel sketch {file}")) {
+    let file = &args[0];
+    let (sk, sketch_sha256) = match read_sketch(file) {
+        Ok(x) => x,
+        Err(e) => return stop(e),
+    };
+    let o = match sketch_options(&sk, &args[1..], &format!("keel sketch {file}"), true) {
         Ok(o) => o,
         Err(e) => return fail(e),
     };
-    let json = o.json;
-    if o.design.is_none() {
-        let only_one = |option: &str, what: &str| {
-            format!(
-                "{option} runs one design: the matrix takes its {what} from the file's scenarios"
-            )
-        };
-        if !o.faults.is_empty() {
-            return fail(only_one("--faults", "faults"));
-        }
-        if let Some(f) = o.flags.first() {
-            return fail(only_one(&format!("--{f}"), "actors"));
+    for (on, option) in [(o.export, "--export"), (o.every_end, "--every-end")] {
+        if on && o.design.is_none() {
+            return fail(format!("{option} needs --design"));
         }
     }
+    let flag = o.flags.first().map(|f| format!("--{f}"));
+    if o.predictions.is_some() {
+        for (on, option) in [
+            (o.design.is_some(), "--design"),
+            (!o.faults.is_empty(), "--faults"),
+            (flag.is_some(), flag.as_deref().unwrap_or("")),
+            (o.json, "--json"),
+        ] {
+            if on {
+                return fail(format!(
+                    "--predictions does not take {option}: the file says what to compare"
+                ));
+            }
+        }
+    } else if o.design.is_none() {
+        for (on, option, what) in [
+            (!o.faults.is_empty(), "--faults", "faults"),
+            (flag.is_some(), flag.as_deref().unwrap_or(""), "actors"),
+        ] {
+            if on {
+                return fail(format!(
+                    "{option} runs one design: the matrix takes its {what} from the file's scenarios"
+                ));
+            }
+        }
+    }
+    // Checks the names, the sizes and the choices of hypotheses.
     let cfg = match o.config(&sk) {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
-    let print_hypotheses = || {
-        println!("Hypotheses:");
-        for (key, on) in sk.hypotheses().iter().zip(&cfg.hypotheses) {
-            println!("  {key} {}", if *on { "assumed" } else { "withdrawn" });
-        }
+    let sources = match o.sources.as_deref().map(Sources::read).transpose() {
+        Ok(s) => s,
+        Err(e) => return stop(e),
     };
-    let Some(code) = o.design else {
-        let m = match matrix(&sk, &cfg) {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("{file}: {e}");
-                return ExitCode::from(1);
-            }
+    if let (Some(path), Some(s)) = (&o.sources, &sources) {
+        let errors = s.validate(&steps(&sk), &hypotheses(&sk));
+        if !errors.is_empty() {
+            return stop(format!("{path}:\n  {}", errors.join("\n  ")));
+        }
+    }
+    let chosen: std::collections::BTreeMap<String, bool> = o
+        .assume
+        .iter()
+        .map(|k| (k.clone(), true))
+        .chain(o.withdraw.iter().map(|k| (k.clone(), false)))
+        .collect();
+    if let Some(path) = &o.predictions {
+        let given = keel::sketch_predictions::Given {
+            params: o.params,
+            chosen,
+            sources: sources.unwrap_or_default(),
+            max_states: o.max_states,
         };
-        if json {
-            println!("{}", serde_json::to_string_pretty(&[m]).unwrap());
+        return match file_predictions(&sk, (file, &sketch_sha256), path, &given) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => stop(e),
+        };
+    }
+    let uses = match &sources {
+        Some(s) => resolve(&hypotheses(&sk), s, &chosen),
+        None => resolve(&hypotheses(&sk), &Sources::default(), &chosen),
+    };
+    let ways = match ways(&sk, &uses) {
+        Ok(w) => w,
+        Err(e) => return fail(e),
+    };
+    let several = ways.each.len() > 1;
+    if o.every_end && several {
+        return fail(format!(
+            "--every-end needs {} settled: a source, --assume or --withdraw",
+            ways.keys(&sk).join(" and ")
+        ));
+    }
+    let basis = render_basis(&sk, &uses, sources.as_ref());
+    let cfgs = ways.each.iter().map(|on| RunConfig {
+        hypotheses: on.clone(),
+        ..cfg.clone()
+    });
+    let Some(code) = &o.design else {
+        // One way at a time: each check releases its graph before the next.
+        let mut ms = Vec::new();
+        for cfg in cfgs {
+            match matrix(&sk, &cfg) {
+                Ok(m) => ms.push(m),
+                Err(e) => return stop(format!("{file}: {e}")),
+            }
+        }
+        if let Some(s) = &sources {
+            for c in ms.iter_mut().flat_map(|m| &mut m.checks) {
+                cite(c, s);
+            }
+        }
+        if o.json && several {
+            let runs: Vec<_> = ms.iter().map(|m| m.checks.as_slice()).collect();
+            print_json(&serde_json::json!({
+                "unsettled": ways.keys(&sk),
+                "verdicts": overall_checks(&sk, &ways, &runs),
+                "runs": ms,
+            }));
+        } else if o.json {
+            print_json(&ms);
         } else {
-            print_hypotheses();
-            println!();
-            print!("{}", render_matrix(&sk, &m));
+            print!("{basis}");
+            if several {
+                println!("{}", render_overall_matrix(&sk, &ways, &ms));
+            }
+            let each: Vec<String> = ms.iter().map(|m| render_matrix(&sk, m)).collect();
+            print!("{}", each.join("\n"));
+            if several {
+                print!("\n{}", render_dependence(&sk, &ways, &ms));
+            }
         }
         return ExitCode::SUCCESS;
     };
-    let d = match design_of(&sk, &code) {
+    let d = match design_of(&sk, code) {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    let mut checks = Vec::new();
-    for prop in properties_for(&sk, &cfg) {
-        match check(&sk, &d, &cfg, &prop) {
-            Ok(c) => checks.push(c),
-            Err(e) => {
-                eprintln!("{file}: {e}");
-                return ExitCode::from(1);
+    // Way by way, its checks and, with --every-end, the kind of wrong end each one shows.
+    let mut per_way: Vec<Vec<keel::sketch_interp::FileCheck>> = Vec::new();
+    let mut kinds: Vec<Option<String>> = Vec::new();
+    for cfg in cfgs {
+        let mut checks = Vec::new();
+        for prop in properties_for(&sk, &cfg) {
+            let ends = if o.every_end {
+                wrong_ends(&sk, &d, &cfg, &prop)
+            } else {
+                Ok(Vec::new())
+            };
+            let ends = match ends {
+                Ok(e) => e,
+                Err(e) => return stop(format!("{file}: {e}")),
+            };
+            if ends.is_empty() {
+                match check(&sk, &d, &cfg, &prop) {
+                    Ok(c) => checks.push(c),
+                    Err(e) => return stop(format!("{file}: {e}")),
+                }
+                kinds.push(None);
+            }
+            for e in ends {
+                kinds.push(Some(e.line()));
+                checks.push(e.check);
             }
         }
+        if let Some(s) = &sources {
+            for c in &mut checks {
+                cite(c, s);
+            }
+        }
+        per_way.push(checks);
     }
-    if json {
-        println!("{}", serde_json::to_string_pretty(&checks).unwrap());
+    let runs: Vec<_> = per_way.iter().map(Vec::as_slice).collect();
+    let overall = if several {
+        overall_checks(&sk, &ways, &runs)
     } else {
-        print_hypotheses();
-        for c in &checks {
+        Vec::new()
+    };
+    let checks: Vec<_> = per_way.iter().flatten().collect();
+    if o.export {
+        let all: Vec<_> = checks
+            .iter()
+            .filter_map(|c| export(&sk, c, sources.as_ref()))
+            .collect();
+        print_json(&all);
+    } else if o.json && several {
+        print_json(&serde_json::json!({
+            "unsettled": ways.keys(&sk),
+            "verdicts": overall,
+            "checks": checks,
+        }));
+    } else if o.json {
+        print_json(&checks);
+    } else {
+        print!("{basis}");
+        for (c, kind) in checks.iter().zip(&kinds) {
+            if let Some(k) = kind {
+                println!("{k}");
+            }
             println!("{}", render_check(&sk, c));
+        }
+        for c in &overall {
+            println!("{}", render_overall_line(&sk, &ways, c));
         }
     }
     ExitCode::SUCCESS
+}
+
+fn print_json(v: &impl serde::Serialize) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap());
+}
+
+/// A sketch file and its SHA-256, from one reading.
+fn read_sketch(file: &str) -> Result<(keel::sketch_file::Sketch, String), String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{file}: cannot read it: {e}"))?;
+    let sha256 = keel::predictions::hex(&keel::predictions::sha256(&bytes));
+    let text = String::from_utf8(bytes).map_err(|_| format!("{file}: not UTF-8"))?;
+    let sk = keel::sketch_file::compile(&text).map_err(|errs| {
+        let all: Vec<String> = errs.iter().map(|e| format!("{file}: {e}")).collect();
+        all.join("\n")
+    })?;
+    Ok((sk, sha256))
+}
+
+/// Compares frozen predictions with the verdicts of a sketch file, unless that file changed
+/// since they were frozen.
+fn file_predictions(
+    sk: &keel::sketch_file::Sketch,
+    (file, sha256): (&str, &str),
+    path: &str,
+    given: &keel::sketch_predictions::Given,
+) -> Result<String, String> {
+    use keel::predictions::{Comparison, SketchFile, keel_version, read_frozen, render};
+    let f = read_frozen(path)?;
+    if let Some(then) = f.sketch.as_deref().filter(|h| *h != sha256) {
+        return Err(format!(
+            "{file}: changed after the predictions were frozen at {}\n  frozen with SHA-256 {then}\n  now SHA-256         {sha256}",
+            f.at
+        ));
+    }
+    let c = keel::sketch_predictions::compare(sk, &f.predictions, given)
+        .map_err(|e| format!("{path}: {e}"))?;
+    let cmp = Comparison {
+        file: path.to_string(),
+        sha256: f.sha256,
+        frozen_at: f.at,
+        keel: keel_version(),
+        sketch: Some(SketchFile {
+            file: file.to_string(),
+            sha256: sha256.to_string(),
+            frozen: f.sketch.is_some(),
+            sizes: c.sizes,
+        }),
+        rows: c.rows,
+    };
+    let lines = c.hypotheses.iter().map(|l| format!("{l}\n"));
+    Ok(lines.collect::<String>() + &render(&cmp))
 }
 
 fn sketch(args: &[String]) -> ExitCode {
@@ -2234,23 +2465,50 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
+/// `keel predictions freeze <file> [--sketch <sketch file>]`.
 fn predictions(args: &[String]) -> ExitCode {
-    match (args.first().map(String::as_str), args.get(1), args.len()) {
-        (Some("freeze"), Some(file), 2) => match keel::predictions::freeze(file) {
-            Ok(record) => {
-                println!("{record}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::from(1)
-            }
-        },
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (file, sketch) = match args[..] {
+        ["freeze", file] => (file, None),
+        ["freeze", file, "--sketch", sketch] | ["freeze", "--sketch", sketch, file] => {
+            (file, Some(sketch))
+        }
         _ => {
-            eprintln!("usage: keel predictions freeze <file>\n\n{USAGE}");
+            eprintln!("usage: keel predictions freeze <file> [--sketch <sketch file>]\n\n{USAGE}");
+            return ExitCode::from(1);
+        }
+    };
+    match freeze_predictions(file, sketch) {
+        Ok(record) => {
+            println!("{record}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
             ExitCode::from(1)
         }
     }
+}
+
+/// With the sketch file, the names of the predictions are checked first: once frozen, they
+/// cannot be corrected.
+fn freeze_predictions(file: &str, sketch: Option<&str>) -> Result<String, String> {
+    use keel::predictions::{Predictions, freeze};
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let p = Predictions::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+    let Some(path) = sketch else {
+        // Presence is also a native sketch, whose predictions have no file.
+        if p.sketch != "presence" {
+            return Err(format!(
+                "{file}: predictions for the {} sketch need --sketch <its file>: once frozen without it, nothing would show whether that file changed",
+                p.sketch
+            ));
+        }
+        return freeze(file, None);
+    };
+    let (sk, sha256) = read_sketch(path)?;
+    keel::sketch_predictions::validate(&sk, &p).map_err(|e| format!("{file}: {e}"))?;
+    freeze(file, Some((&sha256, path)))
 }
 
 /// Compares frozen predictions with the presence sketch's verdicts.
@@ -2265,17 +2523,29 @@ fn presence_predictions(
         Config, Design, Fault, HYPOTHESES, Overall, Prop, check, overall, runs as hypothesis_runs,
     };
     use keel::sourcing::resolve;
-    let (p, sha256, frozen_at) = match read_frozen(path) {
+    let frozen = match read_frozen(path) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(1);
         }
     };
+    let p = frozen.predictions;
     if p.sketch != "presence" {
         eprintln!(
             "{path}: predictions for the {} sketch, not presence",
             p.sketch
+        );
+        return ExitCode::from(1);
+    }
+    if frozen.sketch.is_some() || !p.params.is_empty() {
+        let why = if frozen.sketch.is_some() {
+            "were frozen for a sketch file"
+        } else {
+            "give the sizes of a sketch file (params)"
+        };
+        eprintln!(
+            "{path}: these predictions {why}: compare them with keel sketch <file> --predictions"
         );
         return ExitCode::from(1);
     }
@@ -2384,9 +2654,10 @@ fn presence_predictions(
     }
     let cmp = Comparison {
         file: path.to_string(),
-        sha256,
-        frozen_at,
+        sha256: frozen.sha256,
+        frozen_at: frozen.at,
         keel: keel::predictions::keel_version(),
+        sketch: None,
         rows,
     };
     for u in &uses {

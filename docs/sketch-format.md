@@ -6,8 +6,10 @@
 exact symmetry reduction and the matrix; equal to the native sketch at 2 connections
 (verdicts, minimal designs, state counts, lengths of the counterexamples). M3 is done: equal to
 the native sketch at 3 connections, for two designs, within the limits of time and memory
-([section 14](#14-what-a-file-costs-against-the-native-sketch)). It covers the declarative
-sketches' format, and two cases written in it:
+([section 14](#14-what-a-file-costs-against-the-native-sketch)). M4 is done: a hypothesis no
+source settles is explored both ways, and sources, the export, wrong ends and frozen
+predictions work on a file ([section 15](#15-sources-export-and-predictions)). It covers the
+declarative sketches' format, and two cases written in it:
 
 - [`sketches/presence.sketch.json`](sketches/presence.sketch.json), the presence case of
   `src/sketch_presence.rs`;
@@ -315,6 +317,13 @@ For presence, this order gives the order of `successors`:
   - The error message: "A is assumed but B withdrawn: the first implies the second".
 - **Without a source.** A hypothesis with no source is explored both ways. A verdict that
   depends on it is CONDITIONAL.
+  - `--assume` and `--withdraw` choose, over the sources.
+  - A hypothesis that an assumed one implies, or that implies a withdrawn one, has one value
+    even without a source. Its line says why: `a: assumed (b implies it)`.
+  - At most 6 hypotheses are explored both ways: each one can double the ways to run. With
+    more, the run is refused until some are settled.
+  - `keel sketch replay` does not explore: a hypothesis not assumed is withdrawn. It asks
+    whether the sketch allows what was observed, and lifting a restriction allows the most.
 
 ## 8. Properties and scenarios
 
@@ -346,7 +355,9 @@ For presence, this order gives the order of `successors`:
   native `Check`: `design`, `prop` (the property's name), `faults`, one key per optional
   actor's `flag` (`manual`), one key per hypothesis (`heartbeat_before_close`,
   `heartbeat_write_before_close`), one key per parameter (`connections`), `verdict`,
-  `states`, `counterexample`.
+  `states`, `counterexample`. With a hypothesis explored both ways, the JSON is
+  `{unsettled, verdicts, checks}` with `--design` and `{unsettled, verdicts, runs}` for the
+  matrix, as native: `verdicts` gives each verdict over every way, with the verdict of each.
 
 ## 9. What `keel sketch check` rejects
 
@@ -396,6 +407,11 @@ Added with the matrix (M2):
   run stops with the same error when it happens;
 - a scenario whose property `needs` an optional actor the scenario does not list: the
   property could hold for want of anything to check.
+
+Added with the sources and the predictions (M4):
+
+- a parameter or an actor's `flag` named like an option of `keel sketch` (`design`, `faults`,
+  `assume`, `withdraw`, `json`, `sources`, `export`, `predictions`): the option would hide it.
 
 At run time, the interpreter also stops with an error when two steps whose labels render
 the same text have different `steady` values, and when a `none` is read where a value is
@@ -591,3 +607,55 @@ million states, so the largest checks need `--max-states`:
   alone: while a build ran, its ratio was 2.1.
 - Nothing says that another sketch costs the same. This compares one case with one native
   sketch, which was not written for speed.
+
+## 15. Sources, export and predictions
+
+The outputs are those of the native presence sketch
+([presence-sketch.md](presence-sketch.md)). `tests/sketch_ways.rs` runs both commands and
+compares them.
+
+**Sources** (`--sources <file>`). The format is the native one: `step.<key>` cites the code of
+a kind of step, `assumes.<key>` what supports a hypothesis, `contradicted_by.<key>` what
+contradicts it. A key the sketch does not have is an input error. `keel sources check` reads
+the cited code again; it needs no sketch.
+
+A sketch file describes a case in general terms, and can be public. The sources file cites one
+code base: keep it with that code base.
+
+**Export** (`--export`, with `--design`). Each counterexample as JSON, step by step, with the
+code each step models. One difference with native: a step has no `fields`, because `describe`
+gives a state as one text, not part by part.
+
+**Predictions** (`--predictions <file>`), frozen before any calculation:
+
+```json
+{ "sketch": "presence",
+  "params": { "connections": 2 },
+  "hypotheses": { "heartbeat_before_close": false },
+  "predictions": [
+    { "design": "separate+loaded", "faults": "lapse+crash", "property": "converge",
+      "verdict": "fails", "confidence": 90, "why": "nothing recomputes the row" } ] }
+```
+
+```
+keel predictions freeze p.json --sketch presence.sketch.json
+keel sketch presence.sketch.json --predictions p.json
+```
+
+- **What a prediction runs with.** The faults it names, and the optional actors its property
+  `needs`. `params` gives the sizes; one not given takes its value from the command line, or
+  its default. `connections` at the top level is the size of that name, as in native
+  predictions. A hypothesis not listed follows the command line, then the sources, and is
+  otherwise explored both ways: `conditional` is a verdict one can predict.
+- **`--sketch` when freezing** checks every name and size against the sketch, since frozen
+  predictions cannot be corrected, and records the SHA-256 of the sketch file. It is
+  required, except for `presence`, which is also a native sketch.
+- **A sketch file changed since** is refused: the predictions were made on another model. The
+  SHA-256 is that of the bytes, so a change of line endings counts. `.gitattributes` keeps
+  those of `docs/sketches/`.
+- **Predictions frozen without a sketch file**, as those made before M4, are still compared.
+  The output says that nothing shows whether the file changed.
+- **The command line may not contradict the predictions**, neither on a size nor on a
+  hypothesis.
+
+Not available on a file: the run report (`--report`) and `--every-value`.

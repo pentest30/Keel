@@ -1307,7 +1307,10 @@ schema/                report.schema.json, the run report's JSON schema (`keel s
 tests/sketch_presence.rs  The presence sketch's findings, one test each
 src/sketch_lang.rs     Sketch files: the expression, statement and template language (docs/sketch-format.md)
 src/sketch_file.rs     Sketch files: reading, typing and checking; `keel sketch check <file>` lists every error with its field path
-src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file>` runs every design against the file's scenarios, `--design <code>` one design (a hypothesis not given is withdrawn until M4)
+src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file>` runs every design against the file's scenarios, `--design <code>` one design
+src/sketch_ways.rs     Sketch files: the hypotheses no source settles, explored both ways (CONDITIONAL); sources and export
+src/sketch_predictions.rs  Sketch files: frozen predictions, read against the sketch and compared with its verdicts
+tests/sketch_ways.rs   Sketch files: both ways, sources, export, wrong ends and predictions, against the native command
 src/sketch_replay.rs   Trace replay: `keel sketch replay` explains a program's traces with a sketch file (docs/trace-format.md)
 tests/sketch_replay.rs Trace replay: the known answers, frozen by SHA-256 in tests/fixtures/replay/, and the sets of states
 src/effects.rs         Inventory of effects: `keel sketch effects` ties what a code base does outside to a sketch (docs/effects-format.md)

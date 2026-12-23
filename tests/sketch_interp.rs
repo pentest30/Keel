@@ -902,31 +902,35 @@ fn from_title(out: &str) -> &str {
         .unwrap_or_else(|| panic!("{out}"))..]
 }
 
+/// Both hypotheses withdrawn: one way to run (`tests/sketch_ways.rs` has the others).
+const WITHDRAWN: &[&str] = &[
+    "--withdraw",
+    "heartbeat_write_before_close",
+    "--withdraw",
+    "heartbeat_before_close",
+];
+
 #[test]
 fn cli_runs_the_matrix() {
-    let (ok, f) = keel(&["sketch", PRESENCE, "--connections", "1"]);
-    assert!(ok, "{f}");
+    let on = |what: &str| {
+        let (ok, out) = keel(&[&["sketch", what, "--connections", "1"], WITHDRAWN].concat());
+        assert!(ok, "{out}");
+        out
+    };
+    let (f, n) = (on(PRESENCE), on("--presence"));
     assert!(
-        f.starts_with("Hypotheses:\n  heartbeat_write_before_close withdrawn\n"),
+        f.starts_with(
+            "Hypotheses:\n  heartbeat_write_before_close: withdrawn (chosen on the command line)\n"
+        ),
         "{f}"
     );
-    let (ok, n) = keel(&[
-        "sketch",
-        "--presence",
-        "--connections",
-        "1",
-        "--withdraw",
-        "heartbeat_write_before_close",
-        "--withdraw",
-        "heartbeat_before_close",
-    ]);
-    assert!(ok, "{n}");
     assert_eq!(from_title(&f), from_title(&n));
 }
 
 #[test]
 fn cli_matrix_json() {
-    let (ok, out) = keel(&["sketch", PRESENCE, "--connections", "1", "--json"]);
+    let args = ["sketch", PRESENCE, "--connections", "1", "--json"];
+    let (ok, out) = keel(&[&args[..], WITHDRAWN].concat());
     assert!(ok, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v.as_array().unwrap().len(), 1);
