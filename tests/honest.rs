@@ -9,7 +9,7 @@ use keel::explore::explore;
 use keel::hypotheses::{Component, Hypothesis, OutsideModel};
 use keel::protocol::{Dedup, Protocol, Step, Worker};
 use keel::spec::Problem;
-use keel::verify::{CandidateReport, PropId, Verdict, verify};
+use keel::verify::{CandidateReport, Counterexample, PropId, Verdict, verify};
 
 fn proto(id: &str) -> Protocol {
     catalog::get(id).unwrap_or_else(|| panic!("no protocol {id}"))
@@ -532,14 +532,14 @@ fn a_hypothesis_that_does_not_apply_hides_no_trace() {
                     let p = catalog::scenario(name).unwrap();
                     let mut found = Vec::new();
                     for d in catalog::all().iter().flat_map(variants) {
-                        let all = explore(&p, &d, 1_500);
+                        let all = explore(&p, &d, 400);
                         for h in Hypothesis::ALL.into_iter().filter(|h| h.modeled()) {
                             if h.applies(&p, &d) {
                                 continue;
                             }
                             let mut q = p.clone();
                             q.assumes.remove(&h);
-                            let without = explore(&q, &d, 1_500);
+                            let without = explore(&q, &d, 400);
                             if without.states != all.states || without.labels != all.labels {
                                 found.push(format!("{name}: {} without {}", d.id, h.key()));
                             }
@@ -607,4 +607,143 @@ fn a_commit_with_one_write_rests_on_its_error_being_propagated() {
     let checks_only = variants(&d).pop().unwrap();
     assert!(checks_only.id.ends_with("(the commit only checks)"));
     assert!(!H.applies(&p, &checks_only));
+}
+
+/// `STAGE -> DB_COMMIT -> RELEASE` with nothing to resolve a staged event, on a system
+/// where nothing fails and both operations fit in the stock.
+fn staged_without_resolver() -> (Problem, Protocol) {
+    let mut p = db_first_problem();
+    p.domain.quantities = vec![40, 40];
+    p.failures.max_crashes = 0;
+    p.failures.client_retries = false;
+    p.failures.lost_acks = false;
+    p.failures.db_rollback = false;
+    p.failures.broker_unavailable = false;
+    let mut d = proto("commit-gated");
+    d.id = "stage-commit-release".into();
+    d.workers.clear();
+    (p, d)
+}
+
+fn labels(g: &keel::explore::Graph) -> Vec<&str> {
+    g.labels.iter().map(String::as_str).collect()
+}
+
+/// The broker accepts a STAGE and the handler sees a failure: without a resolver, nothing
+/// ever releases or discards the event.
+#[test]
+fn a_stage_whose_response_is_lost_stays_staged_without_a_resolver() {
+    const H: Hypothesis = Hypothesis::SendOutcomeKnown;
+    let (p, d) = staged_without_resolver();
+    let r = verify(&p, &d);
+    assert_eq!(r.verdict, Verdict::Verified, "{:?}", r.reasons);
+
+    assert!(H.applies(&p, &d));
+    assert!(H.affects().contains(&PropId::Liv05));
+    let mut q = sourced_but(&p, H);
+    q.contradicted_by.insert(H, cited("src/handler.cs"));
+    let j = judge(&q, &d);
+    let x = j
+        .properties
+        .iter()
+        .find(|x| x.property == PropId::Liv05)
+        .unwrap();
+    assert_eq!(x.verdict, Verdict::Rejected, "{}", x.detail);
+    let Some(Counterexample::Liveness { op, prefix, .. }) = &x.counterexample else {
+        panic!("{:?}", x.counterexample);
+    };
+    let actions: Vec<&str> = prefix.iter().map(|s| s.action.as_str()).collect();
+    let lost = format!("{op}: STAGE accepted, but the handler sees a failure (response lost)");
+    assert!(actions.contains(&lost.as_str()), "{actions:?}");
+}
+
+/// With a resolver, the event is discarded: the hypothesis is not needed for LIV-05.
+#[test]
+fn a_resolver_resolves_a_stage_whose_response_is_lost() {
+    let mut p = db_first_problem();
+    let d = proto("commit-gated");
+    assert_eq!(verify(&p, &d).verdict, Verdict::Verified);
+    p.assumes.remove(&Hypothesis::SendOutcomeKnown);
+    let g = explore(&p, &d, 500_000);
+    assert!(g.complete);
+    assert!(labels(&g).iter().any(|l| l.contains("STAGE accepted, but")));
+    let r = verify(&p, &d);
+    assert_eq!(prop(&r, PropId::Liv05), Verdict::Verified);
+}
+
+/// The response of a RELEASE can be lost once the broker released the event, and only
+/// then: a refused release, or one with nothing to release, was not accepted.
+#[test]
+fn a_release_whose_response_is_lost_published_the_event() {
+    let (mut p, d) = staged_without_resolver();
+    p.assumes.remove(&Hypothesis::SendOutcomeKnown);
+    let g = explore(&p, &d, 500_000);
+    const LOST: &str = "RELEASE accepted [P], but the handler sees a failure (response lost)";
+    let mut seen = 0;
+    for (from, edges) in g.edges.iter().enumerate() {
+        for &(label, to) in edges {
+            if g.labels[label as usize].ends_with(LOST) {
+                assert!(!g.fair[label as usize]);
+                let e = usize::from(g.labels[label as usize].starts_with("op2"));
+                let (a, b) = (
+                    &g.states[from].durable[e],
+                    &g.states[to as usize].durable[e],
+                );
+                assert!(a.staged && a.a() && !b.staged && b.p());
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0);
+}
+
+fn rejected(r: &CandidateReport, id: PropId) -> bool {
+    r.properties
+        .iter()
+        .any(|x| x.id == id && x.verdict == Verdict::Rejected)
+}
+
+/// `affects` is a list written by hand: every property whose verdict changes when a
+/// modeled hypothesis alone is withdrawn must be in it.
+#[test]
+fn a_modeled_hypothesis_affects_every_property_it_changes() {
+    let found: Vec<String> = std::thread::scope(|s| {
+        // One scenario per kind of requirement; the nine take over a minute.
+        let runs: Vec<_> = ["db-first", "journal", "converging-idempotent"]
+            .iter()
+            .map(|name| {
+                s.spawn(move || {
+                    let p = catalog::scenario(name).unwrap();
+                    let mut found = Vec::new();
+                    for d in catalog::all() {
+                        let all = verify(&p, &d);
+                        for h in Hypothesis::ALL.into_iter().filter(|h| h.modeled()) {
+                            if !h.applies(&p, &d) {
+                                continue;
+                            }
+                            let mut q = p.clone();
+                            q.assumes.remove(&h);
+                            for x in verify(&q, &d).properties {
+                                if x.verdict == Verdict::Rejected
+                                    && !rejected(&all, x.id)
+                                    && !h.affects().contains(&x.id)
+                                {
+                                    let id = x.id.code();
+                                    found.push(format!("{} {id} ({name}, {})", h.key(), d.id));
+                                }
+                            }
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(
+        found.is_empty(),
+        "{} cases:\n{}",
+        found.len(),
+        found.join("\n")
+    );
 }

@@ -345,7 +345,7 @@ impl Hypothesis {
             }
             H::StableOperationIds => "A client retry reuses the operation id of the first attempt.",
             H::SendOutcomeKnown => {
-                "A PUBLISH, APPEND or JOURNAL append that was accepted is never reported to the handler as failed."
+                "A PUBLISH, APPEND, JOURNAL append, STAGE or RELEASE that was accepted is never reported to the handler as failed."
             }
             H::AppendDedupUnbounded => {
                 "The broker and the journal deduplicate appends by operation id for as long as the operation can be retried (no deduplication window)."
@@ -472,7 +472,11 @@ impl Hypothesis {
         let sends = d.steps.iter().any(|s| {
             matches!(
                 s,
-                Step::Publish | Step::Append { .. } | Step::Journal { .. }
+                Step::Publish
+                    | Step::Append { .. }
+                    | Step::Journal { .. }
+                    | Step::Stage
+                    | Step::Release
             )
         });
         let publishes = publishes(d);
@@ -559,10 +563,11 @@ impl Hypothesis {
         use PropId::*;
         match self {
             H::CommitReplayIsNoop | H::CommitOutcomeKnown => &[Inv04, Inv08, Inv10, Inv12, Inv13],
-            H::CommitErrorsPropagate => &[Inv03, Inv05, Inv06, Liv01, Liv02, Liv03],
+            H::CommitErrorsPropagate => &[Inv03, Inv05, Inv06, Liv01, Liv02, Liv03, Liv04],
             H::SerializableCheck => &[Inv08],
             H::StableOperationIds => &[Inv04, Inv08, Inv10, Inv11, Inv13],
-            H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13],
+            // A staged event whose handler stopped waits for a resolver (LIV-05).
+            H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13, Liv05],
             H::AppendDedupUnbounded => &[Inv04, Inv10, Inv11, Inv12],
             // A dropped row leaves nothing to publish from (INV-03, LIV-01) and its copy
             // never comes while the other operation's does (LIV-04); a dispatch that reads

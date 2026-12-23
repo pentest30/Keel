@@ -1186,6 +1186,16 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
             t.durable[e].staged = true;
             advance(&mut t, e, len);
             emit("STAGE invisible event".into(), true, t);
+            if !p.assumes(H::SendOutcomeKnown) {
+                let mut t = s.clone();
+                t.durable[e].staged = true;
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit(
+                    "STAGE accepted, but the handler sees a failure (response lost)".into(),
+                    false,
+                    t,
+                );
+            }
             if broker_down {
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
@@ -1216,6 +1226,18 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 t.durable[e].publish();
                 advance(&mut t, e, len);
                 emit("RELEASE staged event [P]".into(), true, t);
+                if !p.assumes(H::SendOutcomeKnown) {
+                    let mut t = s.clone();
+                    t.durable[e].staged = false;
+                    t.durable[e].publish();
+                    finish(&mut t, e, HandlerStatus::Failed);
+                    emit(
+                        "RELEASE accepted [P], but the handler sees a failure (response lost)"
+                            .into(),
+                        false,
+                        t,
+                    );
+                }
                 if broker_down {
                     let mut t = s.clone();
                     finish(&mut t, e, HandlerStatus::Failed);
