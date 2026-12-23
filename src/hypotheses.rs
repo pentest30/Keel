@@ -338,14 +338,14 @@ impl Hypothesis {
                 "A DB_COMMIT that commits is never reported to the handler as failed (no lost response, no timeout after the commit)."
             }
             H::CommitErrorsPropagate => {
-                "A failing write fails the whole DB_COMMIT: the code does not catch the error and commit the other writes."
+                "A failing write fails the whole DB_COMMIT: the code does not catch the error, commit the rest and go on."
             }
             H::SerializableCheck => {
                 "The in-transaction check sees every concurrent commit on the aggregate (serializable isolation, a lock or a constraint): no lost update."
             }
             H::StableOperationIds => "A client retry reuses the operation id of the first attempt.",
             H::SendOutcomeKnown => {
-                "A PUBLISH, APPEND or JOURNAL append that was accepted is never reported to the handler as failed."
+                "A PUBLISH, APPEND, JOURNAL append, STAGE or RELEASE that was accepted is never reported to the handler as failed."
             }
             H::AppendDedupUnbounded => {
                 "The broker and the journal deduplicate appends by operation id for as long as the operation can be retried (no deduplication window)."
@@ -429,7 +429,7 @@ impl Hypothesis {
                 "a commit may succeed while the handler sees a failure, which a client retry replays"
             }
             H::CommitErrorsPropagate => {
-                "when the database can roll back, a write may fail while the others commit"
+                "when the database can roll back, a write may fail while the commit goes on without it, and the handler after it"
             }
             H::SendOutcomeKnown => {
                 "an accepted send may be reported to the handler as failed, which a client retry repeats"
@@ -472,16 +472,22 @@ impl Hypothesis {
         let sends = d.steps.iter().any(|s| {
             matches!(
                 s,
-                Step::Publish | Step::Append { .. } | Step::Journal { .. }
+                Step::Publish
+                    | Step::Append { .. }
+                    | Step::Journal { .. }
+                    | Step::Stage
+                    | Step::Release
             )
         });
         let publishes = publishes(d);
         let has = |f: &dyn Fn(&Worker) -> bool| d.workers.iter().any(f);
         match self {
             H::CommitReplayIsNoop | H::CommitOutcomeKnown => commit,
+            // One write is enough: the commit then records nothing but the operation, and
+            // the handler goes on to the next step.
             H::CommitErrorsPropagate => d.steps.iter().any(|s| {
                 matches!(*s, Step::DbCommit { effect, outbox, history, .. }
-                    if effect as u8 + outbox as u8 + history as u8 > 1)
+                    if effect || outbox || history)
             }),
             H::SerializableCheck => {
                 let shared_key = (0..p.domain.quantities.len())
@@ -557,10 +563,11 @@ impl Hypothesis {
         use PropId::*;
         match self {
             H::CommitReplayIsNoop | H::CommitOutcomeKnown => &[Inv04, Inv08, Inv10, Inv12, Inv13],
-            H::CommitErrorsPropagate => &[Inv03, Inv05, Inv06, Liv01, Liv02, Liv03],
+            H::CommitErrorsPropagate => &[Inv03, Inv05, Inv06, Liv01, Liv02, Liv03, Liv04],
             H::SerializableCheck => &[Inv08],
             H::StableOperationIds => &[Inv04, Inv08, Inv10, Inv11, Inv13],
-            H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13],
+            // A staged event whose handler stopped waits for a resolver (LIV-05).
+            H::SendOutcomeKnown => &[Inv04, Inv10, Inv11, Inv12, Inv13, Liv05],
             H::AppendDedupUnbounded => &[Inv04, Inv10, Inv11, Inv12],
             // A dropped row leaves nothing to publish from (INV-03, LIV-01) and its copy
             // never comes while the other operation's does (LIV-04); a dispatch that reads
