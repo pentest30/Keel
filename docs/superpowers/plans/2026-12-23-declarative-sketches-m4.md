@@ -20,6 +20,7 @@
 5. **The JSON has the native shapes**: with one way, what it was; with several, `{unsettled, verdicts, checks}` for a design and `{unsettled, verdicts, runs}` for the matrix.
 6. **The export's `fields` stay empty.** The file describes a state with one template, not part by part. The format already allows it.
 7. **The sketch file's SHA-256 goes into the freezing record**, `<file>.sha256`, as a third line. Freezing also checks every name of the predictions against the sketch, since a typing error could not be corrected afterwards.
+   - `--sketch` is required, except for `presence`, which is also a native sketch.
    - A sketch file that changed since is refused, as changed predictions are.
    - Predictions frozen without it are compared, and the comparison says that nothing shows whether the file changed. Those frozen before this format stay comparable.
    - The native sketch refuses predictions frozen for a sketch file.

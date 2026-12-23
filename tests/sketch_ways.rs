@@ -675,6 +675,23 @@ fn a_changed_sketch_file_is_not_compared_with_what_was_predicted_on_it() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Only presence is also a native sketch. Elsewhere, predictions frozen without the sketch
+/// file would never show that it changed, and they cannot be frozen again.
+#[test]
+fn predictions_on_a_sketch_file_are_frozen_with_it() {
+    let d = dir("no-sketch");
+    let v = json!({"sketch": "tiny", "predictions": [{"design": "", "faults": "none",
+        "property": "on", "verdict": "fails", "confidence": 60}]});
+    let p = write(&d, "p.json", &v.to_string());
+    refused(
+        &["predictions", "freeze", &p],
+        "predictions for the tiny sketch need --sketch <its file>",
+    );
+    assert!(!d.join("p.json.sha256").exists());
+    succeeds(&["predictions", "freeze", &p, "--sketch", TINY]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A record that does not say what it should is an error, not predictions without a sketch.
 #[test]
 fn a_damaged_record_is_not_read_as_one_without_a_sketch_file() {

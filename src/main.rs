@@ -46,6 +46,7 @@ USAGE:
                                     verdicts. --sketch, for predictions on a sketch file:
                                     checks their names against it and also records its SHA-256;
                                     the comparison then refuses a sketch file changed since.
+                                    Required, except for presence, also a native sketch.
                                     The file (JSON): sketch, connections or params ({<size>:
                                     n}, sketch files only), hypotheses ({<h>: true|false}),
                                     predictions: [{design, faults (none, lapse+crash...),
@@ -103,8 +104,8 @@ USAGE:
                                     (complete, or only a prefix when no end was observed),
                                     incompatible with the first event the model does not
                                     explain, or inconclusive. A hypothesis not assumed is
-                                    withdrawn, which allows the most. Without --design, the design as
-                                    built. Exit code: 0 if every trace is compatible, 2
+                                    withdrawn, which allows the most. Without --design, the
+                                    design as built. Exit code: 0 if every trace is compatible, 2
                                     otherwise. --json adds a path of the model per trace.
   keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
                                     Ties what a code base does outside (docs/effects-format.md)
@@ -2496,10 +2497,12 @@ fn freeze_predictions(file: &str, sketch: Option<&str>) -> Result<String, String
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let p = Predictions::parse(&text).map_err(|e| format!("{file}: {e}"))?;
     let Some(path) = sketch else {
+        // Presence is also a native sketch, whose predictions have no file.
         if p.sketch != "presence" {
-            eprintln!(
-                "note: frozen without its sketch file (--sketch <file>): nothing will show whether that file changed"
-            );
+            return Err(format!(
+                "{file}: predictions for the {} sketch need --sketch <its file>: once frozen without it, nothing would show whether that file changed",
+                p.sketch
+            ));
         }
         return freeze(file, None);
     };

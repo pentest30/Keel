@@ -648,12 +648,13 @@ keel sketch presence.sketch.json --predictions p.json
   predictions. A hypothesis not listed follows the command line, then the sources, and is
   otherwise explored both ways: `conditional` is a verdict one can predict.
 - **`--sketch` when freezing** checks every name and size against the sketch, since frozen
-  predictions cannot be corrected, and records the SHA-256 of the sketch file.
+  predictions cannot be corrected, and records the SHA-256 of the sketch file. It is
+  required, except for `presence`, which is also a native sketch.
 - **A sketch file changed since** is refused: the predictions were made on another model. The
   SHA-256 is that of the bytes, so a change of line endings counts. `.gitattributes` keeps
   those of `docs/sketches/`.
-- **Predictions frozen without a sketch file** are still compared. The output says that nothing
-  shows whether the file changed.
+- **Predictions frozen without a sketch file**, as those made before M4, are still compared.
+  The output says that nothing shows whether the file changed.
 - **The command line may not contradict the predictions**, neither on a size nor on a
   hypothesis.
 
