@@ -3,23 +3,53 @@ using Microsoft.CodeAnalysis;
 namespace Keel.CSharpEffects;
 
 /// <summary>
-/// The handlers that MediatR runs for an event. No call of the code names them: they are the
-/// classes that handle the event's type, or a type it derives from.
+/// What a mediator takes from the code that sends it to the code that handles it: the calls that
+/// send, the types sent and the interfaces of the handlers.
+/// </summary>
+public sealed record Channel(string Noun, IReadOnlyList<string> Sends, IReadOnlyList<string> Messages, IReadOnlyList<string> Handlers)
+{
+    /// <summary>Every handler of an event runs, those of a type it derives from too. A request has
+    /// one handler, for its own type.</summary>
+    public bool ToAll => Noun == "event";
+}
+
+/// <summary>
+/// The handlers that a mediator runs for what it is given: MediatR, or the library named Mediator.
+/// No call of the code names them: they are the classes that handle the type sent.
 /// </summary>
 public sealed class Mediator
 {
-    private readonly List<(INamedTypeSymbol Class, ITypeSymbol Handles, IMethodSymbol Method)> _handlers = [];
+    private static readonly IReadOnlyList<Channel> Channels =
+    [
+        .. new[] { "MediatR", "Mediator" }.SelectMany(library =>
+        {
+            string[] In(params string[] names) => [.. names.Select(n => $"{library}.{n}")];
+            return new Channel[]
+            {
+                new("event", In("IPublisher.Publish", "Mediator.Publish"), In("INotification"), In("INotificationHandler")),
+                new("request", In("ISender.Send", "Mediator.Send"), In("IBaseRequest", "IBaseCommand", "IBaseQuery"),
+                    In("IRequestHandler", "ICommandHandler", "IQueryHandler")),
+                new("request", In("ISender.CreateStream", "Mediator.CreateStream"), In("IStreamRequest", "IStreamCommand", "IStreamQuery"),
+                    In("IStreamRequestHandler", "IStreamCommandHandler", "IStreamQueryHandler")),
+            };
+        }),
+    ];
+
+    private readonly List<Handler> _handlers = [];
+
+    private sealed record Handler(INamedTypeSymbol Class, ITypeSymbol Handles, IMethodSymbol Method, Channel Channel);
 
     public Mediator(Code code)
     {
         foreach (var type in code.AllTypes.Where(t => t is { TypeKind: TypeKind.Class, IsAbstract: false }))
         {
-            foreach (var i in type.AllInterfaces.Where(i => Names.FullType(i) == "MediatR.INotificationHandler"))
+            foreach (var i in type.AllInterfaces)
             {
-                if (i.GetMembers("Handle").FirstOrDefault() is { } handle
+                if (Channels.FirstOrDefault(c => c.Handlers.Contains(Names.FullType(i))) is { } channel
+                    && i.GetMembers("Handle").FirstOrDefault() is { } handle
                     && type.FindImplementationForInterfaceMember(handle) is IMethodSymbol found && code.InCode(found))
                 {
-                    _handlers.Add((type, i.TypeArguments[0], Code.Definition(found)));
+                    _handlers.Add(new Handler(type, i.TypeArguments[0], Code.Definition(found), channel));
                 }
             }
         }
@@ -27,54 +57,63 @@ public sealed class Mediator
         _handlers.Sort((a, b) => string.CompareOrdinal(a.Class.ToDisplayString(), b.Class.ToDisplayString()));
     }
 
-    public static bool Sends(IMethodSymbol m) => Names.Full(m) is "MediatR.IPublisher.Publish" or "MediatR.Mediator.Publish";
+    /// <summary>The channel that a library's method sends on, if it is a mediator's.</summary>
+    public static Channel? Sends(IMethodSymbol m)
+    {
+        var name = Names.Full(m);
+        return Channels.FirstOrDefault(c => c.Sends.Contains(name));
+    }
 
-    public static bool IsEvent(INamedTypeSymbol t) =>
-        !t.IsAbstract && t.AllInterfaces.Any(i => Names.FullType(i) == "MediatR.INotification");
+    public static bool IsMessage(INamedTypeSymbol t) => !t.IsAbstract && Channels.Any(c => Carries(c, t));
+
+    private static bool Carries(Channel c, INamedTypeSymbol t) => t.AllInterfaces.Any(i => c.Messages.Contains(Names.FullType(i)));
 
     /// <summary>
-    /// The site that sends an event, and one to follow for each handler. When the type of the
-    /// event is not known there, its handlers are those of the events the flow builds.
+    /// The site that sends a message, and one to follow for each handler. When the type of the
+    /// message is not known there, its handlers are those of the messages the flow builds.
     /// </summary>
     public IEnumerable<Site> Expand(Site site, IEnumerable<INamedTypeSymbol> built)
     {
-        if (site.Event is not { } sent)
+        if (site.Message is not { } sent)
         {
             return [site];
         }
 
+        var channel = sent.Channel;
         if (sent.ByReflection)
         {
-            return [site with { Approximate = "the event is built by reflection: its handlers are not followed" }];
+            var handlers = channel.ToAll ? "its handlers are" : "its handler is";
+            return [site with { Approximate = $"the {channel.Noun} is built by reflection: {handlers} not followed" }];
         }
 
         var known = sent.Type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false, SpecialType: SpecialType.None };
-        var certain = known ? Of((INamedTypeSymbol)sent.Type).ToList() : [];
-        // Each handler once, with the events that lead to it.
-        var maybe = built.Where(e => MayBe(e, sent.Type)).ToList();
+        var certain = known ? Of((INamedTypeSymbol)sent.Type, channel).ToList() : [];
+        // Each handler once, with the messages that lead to it.
+        var maybe = built.Where(m => Carries(channel, m) && MayBe(m, sent.Type)).ToList();
         var guessed = maybe
-            .SelectMany(e => Of(e).Select(h => (Handler: h, Event: Names.Type(e))))
+            .SelectMany(m => Of(m, channel).Select(h => (Handler: h, Message: Names.Type(m))))
             .Where(g => !certain.Contains(g.Handler))
-            .GroupBy(g => g.Handler, g => g.Event)
+            .GroupBy(g => g.Handler, g => g.Message)
             .OrderBy(g => _handlers.IndexOf(g.Key))
             .ToList();
         var type = Names.Type(sent.Type);
-        string Sent(IEnumerable<string> events) =>
-            $"sent as {type}; the flow builds {string.Join(", ", events.Distinct().Order(StringComparer.Ordinal))}";
+        string Sent(IEnumerable<string> messages) =>
+            $"sent as {type}; the flow builds {string.Join(", ", messages.Distinct().Order(StringComparer.Ordinal))}";
+        var several = !channel.ToAll && certain.Count > 1 ? $"{certain.Count} classes handle {type}, and only one of them runs" : null;
         var note = guessed.Count > 0
             ? $"{Sent(guessed.SelectMany(g => g))}: the handlers of these are followed"
-            : known ? null
+            : known ? several ?? (certain.Count > 0 || channel.ToAll ? null : $"sent as {type}, and no project read handles it")
             : maybe.Count > 0 ? $"{Sent(maybe.Select(Names.Type))}, and no project read handles it"
-            : $"sent as {type}, and the flow builds no such event";
+            : $"sent as {type}, and the flow builds no such {channel.Noun}";
         return
         [
             site with { Approximate = note },
-            .. certain.Select(h => Follow(site, h, null)),
+            .. certain.Select(h => Follow(site, h, several)),
             .. guessed.Select(g => Follow(site, g.Key, Sent(g))),
         ];
     }
 
-    private static Site Follow(Site site, (INamedTypeSymbol Class, ITypeSymbol, IMethodSymbol Method) handler, string? approximate) =>
+    private static Site Follow(Site site, Handler handler, string? approximate) =>
         site with
         {
             Name = $"{Names.Type(handler.Class)}.Handle",
@@ -83,28 +122,38 @@ public sealed class Mediator
             Overrides = null,
             Follow = Code.Key(handler.Method),
             As = handler.Class,
-            Event = null,
+            Message = null,
             Approximate = approximate,
         };
 
-    private IEnumerable<(INamedTypeSymbol Class, ITypeSymbol Handles, IMethodSymbol Method)> Of(INamedTypeSymbol e)
+    private IEnumerable<Handler> Of(INamedTypeSymbol m, Channel channel)
     {
-        var types = Types(e);
-        // A handler of an open type is one for every event.
-        return _handlers.Where(h => h.Handles is ITypeParameterSymbol || types.Contains(Text(h.Handles)));
+        var handlers = _handlers.Where(h => h.Channel == channel);
+        if (channel.ToAll)
+        {
+            var types = Types(m);
+            // A handler of an open type is one for every event.
+            return handlers.Where(h => h.Handles is ITypeParameterSymbol || types.Contains(Text(h.Handles)));
+        }
+
+        // The handler of this very type; else one written for all the types of its shape.
+        var own = handlers.Where(h => Text(h.Handles) == Text(m)).ToList();
+        return own.Count > 0 ? own
+            : handlers.Where(h => h.Class.IsGenericType
+                && (h.Handles is ITypeParameterSymbol || Text(h.Handles.OriginalDefinition) == Text(m.OriginalDefinition)));
     }
 
-    private static bool MayBe(INamedTypeSymbol e, ITypeSymbol sent) => sent switch
+    private static bool MayBe(INamedTypeSymbol m, ITypeSymbol sent) => sent switch
     {
-        ITypeParameterSymbol p => p.ConstraintTypes.All(c => MayBe(e, c)),
+        ITypeParameterSymbol p => p.ConstraintTypes.All(c => MayBe(m, c)),
         { TypeKind: TypeKind.Dynamic } or { SpecialType: SpecialType.System_Object } => true,
-        _ => Types(e).Contains(Text(sent)),
+        _ => Types(m).Contains(Text(sent)),
     };
 
-    private static HashSet<string> Types(INamedTypeSymbol e)
+    private static HashSet<string> Types(INamedTypeSymbol m)
     {
-        var types = e.AllInterfaces.Select(Text).ToHashSet();
-        for (var t = e; t is not null; t = t.BaseType)
+        var types = m.AllInterfaces.Select(Text).ToHashSet();
+        for (var t = m; t is not null; t = t.BaseType)
         {
             types.Add(Text(t));
         }

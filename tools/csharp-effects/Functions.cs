@@ -133,8 +133,8 @@ public sealed class Functions(Code code, IOperation root, string? method)
         return found;
     }
 
-    /// <summary>What is known of the event given to a mediator.</summary>
-    public Event Sent(IOperation value)
+    /// <summary>What is known of the event or the request given to a mediator.</summary>
+    public Message Sent(IOperation value, Channel channel)
     {
         var origin = Traced(value);
         var reflection = origin is IInvocationOperation i
@@ -145,7 +145,7 @@ public sealed class Functions(Code code, IOperation root, string? method)
         }
 
         var type = origin is IObjectCreationOperation ? origin.Type : value.Type;
-        return new Event(type ?? root.SemanticModel!.Compilation.ObjectType, reflection);
+        return new Message(type ?? root.SemanticModel!.Compilation.ObjectType, reflection, channel);
     }
 
     // The value itself: without conversions, and where a local variable got it.

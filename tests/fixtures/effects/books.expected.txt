@@ -1,0 +1,51 @@
+# What the reader must list for tests/fixtures/effects/books, written before the reader followed any
+# request to its handler, and before it was run on them. `IAsk` and `IAskHandler`, the program's own
+# names for the library's interfaces, were added after: no line changed.
+# form | id | callee | why the path may be wrong
+entry | Flow.Asks | Books.Flow.Asks |
+call | Flow.Asks > ISender.Send#1 | MediatR.ISender.Send |
+call | Flow.Asks > LendHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Asks > LendHandler.Handle#1 > ISender.Send#1 | MediatR.ISender.Send |
+call | Flow.Asks > LendHandler.Handle#1 > StampHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+call | Flow.Asks > LendHandler.Handle#1 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Flow.Asks > ISender.Send#2 | MediatR.ISender.Send |
+call | Flow.Asks > GiveBackHandler.Handle#1 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Asks > Mediator.Send#1 | MediatR.Mediator.Send |
+call | Flow.Asks > GiveBackHandler.Handle#2 > File.Delete#1 | System.IO.File.Delete |
+call | Flow.Asks > ISender.Send#3 | MediatR.ISender.Send |
+call | Flow.Asks > LendHandler.Handle#2 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Asks > LendHandler.Handle#2 > ISender.Send#1 | MediatR.ISender.Send |
+call | Flow.Asks > LendHandler.Handle#2 > StampHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+call | Flow.Asks > LendHandler.Handle#2 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Flow.Asks > ISender.CreateStream#1 | MediatR.ISender.CreateStream |
+call | Flow.Asks > ListTitlesHandler.Handle#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Flow.Asks > ISender.Send#4 | MediatR.ISender.Send |
+call | Flow.Asks > FindHandler.Handle#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+entry | Flow.Doubts | Books.Flow.Doubts |
+call | Flow.Doubts > Desk.AskAsync#1 > ISender.Send#1 | MediatR.ISender.Send | sent as IRequest; the flow builds GiveBack, Renew, Stamp: the handlers of these are followed
+call | Flow.Doubts > Desk.AskAsync#1 > GiveBackHandler.Handle#1 > File.Delete#1 | System.IO.File.Delete | sent as IRequest; the flow builds GiveBack
+call | Flow.Doubts > Desk.AskAsync#1 > RenewAtDesk.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | sent as IRequest; the flow builds Renew
+call | Flow.Doubts > Desk.AskAsync#1 > RenewByPost.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | sent as IRequest; the flow builds Renew
+call | Flow.Doubts > Desk.AskAsync#1 > StampHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | sent as IRequest; the flow builds Stamp
+call | Flow.Doubts > Desk.AskAsync#1 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | sent as IRequest; the flow builds Stamp
+call | Flow.Doubts > ISender.Send#1 | MediatR.ISender.Send | 2 classes handle Renew, and only one of them runs
+call | Flow.Doubts > RenewAtDesk.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | 2 classes handle Renew, and only one of them runs
+call | Flow.Doubts > RenewByPost.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | 2 classes handle Renew, and only one of them runs
+call | Flow.Doubts > ISender.Send#2 | MediatR.ISender.Send | sent as Lose, and no project read handles it
+call | Flow.Doubts > ISender.Send#3 | MediatR.ISender.Send | the request is built by reflection: its handler is not followed
+call | Flow.Doubts > Activator.CreateInstance#1 | System.Activator.CreateInstance |
+entry | Shelves.Moves | Books.Shelves.Moves |
+call | Shelves.Moves > ISender.Send#1 | Mediator.ISender.Send |
+call | Shelves.Moves > MoveShelfHandler.Handle#1 > File.Move#1 | System.IO.File.Move |
+call | Shelves.Moves > ISender.Send#2 | Mediator.ISender.Send |
+call | Shelves.Moves > CountShelvesHandler.Handle#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Shelves.Moves > ISender.Send#3 | Mediator.ISender.Send |
+call | Shelves.Moves > PaintShelfHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Shelves.Moves > ISender.CreateStream#1 | Mediator.ISender.CreateStream |
+call | Shelves.Moves > WatchShelvesHandler.Handle#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
+call | Shelves.Moves > IPublisher.Publish#1 | Mediator.IPublisher.Publish |
+call | Shelves.Moves > ShelfMovedHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+# A request that the flow never sends, and what runs around the requests, which is not followed.
+not reached | ReserveHandler.Handle | System.IO.File.Create |
+not reached | Timed.Handle | MediatR.RequestHandlerDelegate.Invoke |
+not reached | Timed.Handle | System.IO.File.AppendAllText |

@@ -28,7 +28,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
     private readonly Bodies _bodies = new(code);
     private readonly Mediator _mediator = new(code);
     private readonly List<Call> _calls = [];
-    private readonly Dictionary<string, INamedTypeSymbol> _events = [];
+    private readonly Dictionary<string, INamedTypeSymbol> _messages = [];
     private readonly Dictionary<string, Node> _reached = [];
     private readonly Dictionary<string, IReadOnlyList<(Site Site, string Hop)>> _sites = [];
     private readonly Dictionary<(string Method, int Parameter), IReadOnlyList<string>> _handed = [];
@@ -94,7 +94,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
 
     private Node To(Node from, Site site) => At(code.Methods[site.Follow!], site.As, from.Callers);
 
-    // The sites of a body with their hop: each name numbered, the handlers of an event added, and
+    // The sites of a body with their hop: each name numbered, the handlers of a message added, and
     // the methods that a call is declared to lead to.
     private IReadOnlyList<(Site Site, string Hop)> Sites(Node node)
     {
@@ -104,7 +104,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
             var here = code.NameOf(node.Method);
             _sites[node.Key] = sites =
             [
-                .. BodyOf(node).Sites.SelectMany(s => _mediator.Expand(s, _events.Values))
+                .. BodyOf(node).Sites.SelectMany(s => _mediator.Expand(s, _messages.Values))
                     .Select(s => (Site: s, Hop: $" > {s.Name}#{counts[s.Name] = counts.GetValueOrDefault(s.Name) + 1}"))
                     .SelectMany(s => declared.Expand(s.Site, s.Hop, here + s.Hop, node.Callers, QuoteOf)),
             ];
@@ -114,15 +114,15 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
     }
 
     // The methods the entries reach, and among them those that lead to a line of the inventory:
-    // the others are not walked again for each path. A handler may build an event that leads to
-    // another handler: again until no event is new.
+    // the others are not walked again for each path. A handler may build a message that leads to
+    // another handler: again until no message is new.
     private void Reach(IReadOnlyList<IMethodSymbol> starts)
     {
         var callers = new Dictionary<string, List<string>>();
-        int events;
+        int messages;
         do
         {
-            events = _events.Count;
+            messages = _messages.Count;
             callers.Clear();
             _reached.Clear();
             _sites.Clear();
@@ -134,9 +134,9 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
                     continue;
                 }
 
-                foreach (var e in BodyOf(node).Events)
+                foreach (var m in BodyOf(node).Messages)
                 {
-                    _events.TryAdd(e.ToDisplayString(), e);
+                    _messages.TryAdd(m.ToDisplayString(), m);
                 }
 
                 foreach (var (site, _) in Sites(node).Where(s => s.Site.Follow is not null))
@@ -152,7 +152,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
                 }
             }
         }
-        while (_events.Count > events);
+        while (_messages.Count > messages);
 
         var up = new Stack<string>(_reached.Values.Where(n => Sites(n).Any(s => s.Site.Follow is null)).Select(n => n.Key));
         _leads.UnionWith(up);

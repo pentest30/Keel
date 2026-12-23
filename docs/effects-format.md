@@ -19,6 +19,7 @@ An example: the program in `tests/fixtures/effects/accounts/`, its inventory and
 and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, beside it, holds the
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
 `parcels/` holds calls whose code the reader cannot find, and `parcels.declared.json` where they lead.
+`books/` holds requests that a mediator takes to their handlers.
 
 ## 1. Reading a flow
 
@@ -54,12 +55,17 @@ are read too. The handler's own project may only know interfaces.
   the parameter stays unknown.
 - **A `dynamic` argument** does not hide the call when one method fits: it is followed. When several
   fit, or when the receiver is `dynamic`, the call is not resolved.
-- **An event sent through MediatR** (`IPublisher.Publish`) leads to its handlers, each one as its own
-  class: a base class shared by all does not lead to the others. If the event is known there only as an
-  interface, the handlers followed are those of the events that the flow builds with `new`. **This is
-  an approximation**, marked `approximate`: such an event may never be sent there, and one that comes
-  from elsewhere is missed. "The flow" is every entry of the run. When no project read handles these
-  events, the line says so. `Publish` itself is listed and stays to decide.
+- **What is given to a mediator** leads to its handlers, each one as its own class: a base class shared
+  by all does not lead to the others. Two libraries are known, MediatR and the one named Mediator: their
+  events (`IPublisher.Publish`), their requests, commands and queries (`ISender.Send`) and their streams
+  (`ISender.CreateStream`). An event leads to every handler of its type and of the types it derives
+  from; a request, to the handler of its own type. When several classes handle one request, all are
+  followed, marked `approximate`, though only one runs.
+- **If the type is known there only as an interface**, the handlers followed are those of the events or
+  requests that the flow builds with `new`. **This is an approximation**, marked `approximate`: such a
+  message may never be sent there, and one that comes from elsewhere is missed. "The flow" is every
+  entry of the run. When no project read handles what is sent, the line says so. The call that sends is
+  listed and stays to decide.
 - **A `catch`** is listed when it can end without throwing.
 - **A call back into a method of the same path** is listed once and not followed.
 
@@ -108,6 +114,8 @@ they lead. It is written by a person or an assistant, like the links:
   may forget a method. Every effect listed without the file is still there, under the same id. When
   methods call each other in a circle through `from`, the circle is read once more, and its effects
   have one more path.
+- **What a mediator is given needs no declaration** when the reader finds its handler: declared too, the
+  handler's effects are listed twice, once under the call and once beside it.
 - **A declaration holds for every path to the call.** A dispatcher that all events share leads to every
   method declared for it, whatever the event: there may be too many effects. `from` narrows it to the
   paths that go through one method, by its full name. It does not tell apart two calls inside this
@@ -190,7 +198,7 @@ Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
   `callee` of the links does not set it aside. `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
   the quote.
 - **Few rules for packages are covered by the repository's tests**: Polly's, Refit's attributes, and
-  how MediatR's events are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
+  how the two mediators are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
   StackExchange.Redis, Confluent.Kafka, RabbitMQ.Client, MassTransit and SignalR. Those left (SqlClient, Azure, AWS, Hangfire, Quartz,
   NServiceBus, gRPC...) were not. A misspelt rule gives `unknown`, which shows.
 
@@ -274,9 +282,11 @@ lines for a replay, and the report lists the events of the map that no effect gi
   local variable assigned once, not through a field, a return value, a condition or a second
   assignment. A retry written by hand or set up at startup is not seen. No mark does not mean that the
   call is made once.
-- **Mediators other than MediatR's events**: `ISender.Send`, its pipelines and other libraries stay
-  unknown; their handlers are in `not_reached`, and can be declared. An event built by reflection
-  leads to no handler.
+- **What a mediator runs around a request**: the pipeline behaviors, which may open a transaction or
+  retry. Nothing on the line of `Send` says that there are some; those of the code base are in
+  `not_reached`. Whether the program registers a handler is not checked either.
+- **Other mediators**, an event or a request built by reflection, and a handler that only inherits its
+  `Handle` from a library's class: the handlers are in `not_reached`, and can be declared.
 - **Generated code**: source generators are not run. Their methods are listed as not resolved, except
   Refit's requests. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
   or headers set elsewhere (`[PathPrefix]`, the client's base address) are not in `request`.

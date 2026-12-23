@@ -1,0 +1,437 @@
+{
+  "format": 1,
+  "program": "books",
+  "commit": "v1",
+  "entries": [
+    "Books.Flow.Asks",
+    "Books.Flow.Doubts",
+    "Books.Shelves.Moves"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 3,
+    "methods_reached": 33,
+    "properties": 7,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Flow.Asks",
+      "place": "Books.Flow.Asks",
+      "form": "entry",
+      "callee": "Books.Flow.Asks",
+      "source": "Flow.cs",
+      "line": 9,
+      "quote": "public async Task Asks(ISender sender, IMediator mediator, MediatR.Mediator direct, CancellationToken stop)"
+    },
+    {
+      "id": "Flow.Asks > ISender.Send#1",
+      "place": "Books.Flow.Asks > ISender.Send#1",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 11,
+      "quote": "sender.Send(new Lend(\"1\"), stop)"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Books.LendHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Handlers.cs",
+      "line": 32,
+      "quote": "File.WriteAllText(\"lent.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#1 > ISender.Send#1",
+      "place": "Books.LendHandler.Handle > ISender.Send#1",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Handlers.cs",
+      "line": 33,
+      "quote": "sender.Send(new Stamp(request.Id), stop)"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#1 > StampHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Books.Recorded.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Handlers.cs",
+      "line": 49,
+      "quote": "File.AppendAllText(\"log.txt\", Map(request))"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#1 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1",
+      "place": "Books.StampHandler.Map > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Handlers.cs",
+      "line": 41,
+      "quote": "File.ReadAllText(\"stamp.txt\")"
+    },
+    {
+      "id": "Flow.Asks > ISender.Send#2",
+      "place": "Books.Flow.Asks > ISender.Send#2",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 13,
+      "quote": "mediator.Send(back, stop)"
+    },
+    {
+      "id": "Flow.Asks > GiveBackHandler.Handle#1 > File.Delete#1",
+      "place": "Books.GiveBackHandler.Handle > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Handlers.cs",
+      "line": 60,
+      "quote": "File.Delete(\"lent.txt\")"
+    },
+    {
+      "id": "Flow.Asks > Mediator.Send#1",
+      "place": "Books.Flow.Asks > Mediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.Mediator.Send",
+      "source": "Flow.cs",
+      "line": 14,
+      "quote": "direct.Send(new GiveBack(\"2\"), stop)"
+    },
+    {
+      "id": "Flow.Asks > GiveBackHandler.Handle#2 > File.Delete#1",
+      "place": "Books.GiveBackHandler.Handle > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Handlers.cs",
+      "line": 60,
+      "quote": "File.Delete(\"lent.txt\")"
+    },
+    {
+      "id": "Flow.Asks > ISender.Send#3",
+      "place": "Books.Flow.Asks > ISender.Send#3",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 15,
+      "quote": "sender.Send((object)new Lend(\"2\"), stop)"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#2 > File.WriteAllText#1",
+      "place": "Books.LendHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Handlers.cs",
+      "line": 32,
+      "quote": "File.WriteAllText(\"lent.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#2 > ISender.Send#1",
+      "place": "Books.LendHandler.Handle > ISender.Send#1",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Handlers.cs",
+      "line": 33,
+      "quote": "sender.Send(new Stamp(request.Id), stop)"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#2 > StampHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Books.Recorded.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Handlers.cs",
+      "line": 49,
+      "quote": "File.AppendAllText(\"log.txt\", Map(request))"
+    },
+    {
+      "id": "Flow.Asks > LendHandler.Handle#2 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1",
+      "place": "Books.StampHandler.Map > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Handlers.cs",
+      "line": 41,
+      "quote": "File.ReadAllText(\"stamp.txt\")"
+    },
+    {
+      "id": "Flow.Asks > ISender.CreateStream#1",
+      "place": "Books.Flow.Asks > ISender.CreateStream#1",
+      "form": "call",
+      "callee": "MediatR.ISender.CreateStream",
+      "source": "Flow.cs",
+      "line": 16,
+      "quote": "mediator.CreateStream(new ListTitles(), stop)"
+    },
+    {
+      "id": "Flow.Asks > ListTitlesHandler.Handle#1 > File.ReadAllText#1",
+      "place": "Books.ListTitlesHandler.Handle > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Handlers.cs",
+      "line": 97,
+      "quote": "File.ReadAllText(\"titles.txt\")"
+    },
+    {
+      "id": "Flow.Asks > ISender.Send#4",
+      "place": "Books.Flow.Asks > ISender.Send#4",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 17,
+      "quote": "sender.Send(new Find<Flow>(\"1\"), stop)"
+    },
+    {
+      "id": "Flow.Asks > FindHandler.Handle#1 > File.ReadAllText#1",
+      "place": "Books.FindHandler.Handle > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Handlers.cs",
+      "line": 106,
+      "quote": "File.ReadAllText(\"find.txt\")"
+    },
+    {
+      "id": "Flow.Doubts",
+      "place": "Books.Flow.Doubts",
+      "form": "entry",
+      "callee": "Books.Flow.Doubts",
+      "source": "Flow.cs",
+      "line": 21,
+      "quote": "public async Task Doubts(Desk desk, ISender sender, CancellationToken stop)"
+    },
+    {
+      "id": "Flow.Doubts > Desk.AskAsync#1 > ISender.Send#1",
+      "place": "Books.Desk.AskAsync > ISender.Send#1",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 32,
+      "quote": "sender.Send(request, stop)",
+      "approximate": "sent as IRequest; the flow builds GiveBack, Renew, Stamp: the handlers of these are followed"
+    },
+    {
+      "id": "Flow.Doubts > Desk.AskAsync#1 > GiveBackHandler.Handle#1 > File.Delete#1",
+      "place": "Books.GiveBackHandler.Handle > File.Delete#1",
+      "form": "call",
+      "callee": "System.IO.File.Delete",
+      "source": "Handlers.cs",
+      "line": 60,
+      "quote": "File.Delete(\"lent.txt\")",
+      "approximate": "sent as IRequest; the flow builds GiveBack"
+    },
+    {
+      "id": "Flow.Doubts > Desk.AskAsync#1 > RenewAtDesk.Handle#1 > File.WriteAllText#1",
+      "place": "Books.RenewAtDesk.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Handlers.cs",
+      "line": 69,
+      "quote": "File.WriteAllText(\"desk.txt\", request.Id)",
+      "approximate": "sent as IRequest; the flow builds Renew"
+    },
+    {
+      "id": "Flow.Doubts > Desk.AskAsync#1 > RenewByPost.Handle#1 > File.AppendAllText#1",
+      "place": "Books.RenewByPost.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Handlers.cs",
+      "line": 78,
+      "quote": "File.AppendAllText(\"post.txt\", request.Id)",
+      "approximate": "sent as IRequest; the flow builds Renew"
+    },
+    {
+      "id": "Flow.Doubts > Desk.AskAsync#1 > StampHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Books.Recorded.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Handlers.cs",
+      "line": 49,
+      "quote": "File.AppendAllText(\"log.txt\", Map(request))",
+      "approximate": "sent as IRequest; the flow builds Stamp"
+    },
+    {
+      "id": "Flow.Doubts > Desk.AskAsync#1 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1",
+      "place": "Books.StampHandler.Map > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Handlers.cs",
+      "line": 41,
+      "quote": "File.ReadAllText(\"stamp.txt\")",
+      "approximate": "sent as IRequest; the flow builds Stamp"
+    },
+    {
+      "id": "Flow.Doubts > ISender.Send#1",
+      "place": "Books.Flow.Doubts > ISender.Send#1",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 24,
+      "quote": "sender.Send(new Renew(\"2\"), stop)",
+      "approximate": "2 classes handle Renew, and only one of them runs"
+    },
+    {
+      "id": "Flow.Doubts > RenewAtDesk.Handle#1 > File.WriteAllText#1",
+      "place": "Books.RenewAtDesk.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Handlers.cs",
+      "line": 69,
+      "quote": "File.WriteAllText(\"desk.txt\", request.Id)",
+      "approximate": "2 classes handle Renew, and only one of them runs"
+    },
+    {
+      "id": "Flow.Doubts > RenewByPost.Handle#1 > File.AppendAllText#1",
+      "place": "Books.RenewByPost.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Handlers.cs",
+      "line": 78,
+      "quote": "File.AppendAllText(\"post.txt\", request.Id)",
+      "approximate": "2 classes handle Renew, and only one of them runs"
+    },
+    {
+      "id": "Flow.Doubts > ISender.Send#2",
+      "place": "Books.Flow.Doubts > ISender.Send#2",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 25,
+      "quote": "sender.Send(new Lose(\"1\"), stop)",
+      "approximate": "sent as Lose, and no project read handles it"
+    },
+    {
+      "id": "Flow.Doubts > ISender.Send#3",
+      "place": "Books.Flow.Doubts > ISender.Send#3",
+      "form": "call",
+      "callee": "MediatR.ISender.Send",
+      "source": "Flow.cs",
+      "line": 26,
+      "quote": "sender.Send(Activator.CreateInstance(typeof(Lend), \"3\")!, stop)",
+      "approximate": "the request is built by reflection: its handler is not followed"
+    },
+    {
+      "id": "Flow.Doubts > Activator.CreateInstance#1",
+      "place": "Books.Flow.Doubts > Activator.CreateInstance#1",
+      "form": "call",
+      "callee": "System.Activator.CreateInstance",
+      "source": "Flow.cs",
+      "line": 26,
+      "quote": "Activator.CreateInstance(typeof(Lend), \"3\")"
+    },
+    {
+      "id": "Shelves.Moves",
+      "place": "Books.Shelves.Moves",
+      "form": "entry",
+      "callee": "Books.Shelves.Moves",
+      "source": "Shelves.cs",
+      "line": 8,
+      "quote": "public async Task Moves(IMediator mediator, CancellationToken stop)"
+    },
+    {
+      "id": "Shelves.Moves > ISender.Send#1",
+      "place": "Books.Shelves.Moves > ISender.Send#1",
+      "form": "call",
+      "callee": "Mediator.ISender.Send",
+      "source": "Shelves.cs",
+      "line": 10,
+      "quote": "mediator.Send(new MoveShelf(\"1\"), stop)"
+    },
+    {
+      "id": "Shelves.Moves > MoveShelfHandler.Handle#1 > File.Move#1",
+      "place": "Books.MoveShelfHandler.Handle > File.Move#1",
+      "form": "call",
+      "callee": "System.IO.File.Move",
+      "source": "Shelves.cs",
+      "line": 32,
+      "quote": "File.Move(\"old.txt\", \"new.txt\")"
+    },
+    {
+      "id": "Shelves.Moves > ISender.Send#2",
+      "place": "Books.Shelves.Moves > ISender.Send#2",
+      "form": "call",
+      "callee": "Mediator.ISender.Send",
+      "source": "Shelves.cs",
+      "line": 11,
+      "quote": "mediator.Send(new CountShelves(), stop)"
+    },
+    {
+      "id": "Shelves.Moves > CountShelvesHandler.Handle#1 > File.ReadAllText#1",
+      "place": "Books.CountShelvesHandler.Handle > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Shelves.cs",
+      "line": 41,
+      "quote": "File.ReadAllText(\"count.txt\")"
+    },
+    {
+      "id": "Shelves.Moves > ISender.Send#3",
+      "place": "Books.Shelves.Moves > ISender.Send#3",
+      "form": "call",
+      "callee": "Mediator.ISender.Send",
+      "source": "Shelves.cs",
+      "line": 12,
+      "quote": "mediator.Send(new PaintShelf(\"1\"), stop)"
+    },
+    {
+      "id": "Shelves.Moves > PaintShelfHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Books.PaintShelfHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Shelves.cs",
+      "line": 50,
+      "quote": "File.WriteAllText(\"paint.txt\", request.Id)"
+    },
+    {
+      "id": "Shelves.Moves > ISender.CreateStream#1",
+      "place": "Books.Shelves.Moves > ISender.CreateStream#1",
+      "form": "call",
+      "callee": "Mediator.ISender.CreateStream",
+      "source": "Shelves.cs",
+      "line": 13,
+      "quote": "mediator.CreateStream(new WatchShelves(), stop)"
+    },
+    {
+      "id": "Shelves.Moves > WatchShelvesHandler.Handle#1 > File.ReadAllText#1",
+      "place": "Books.WatchShelvesHandler.Handle > File.ReadAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.ReadAllText",
+      "source": "Shelves.cs",
+      "line": 60,
+      "quote": "File.ReadAllText(\"shelves.txt\")"
+    },
+    {
+      "id": "Shelves.Moves > IPublisher.Publish#1",
+      "place": "Books.Shelves.Moves > IPublisher.Publish#1",
+      "form": "call",
+      "callee": "Mediator.IPublisher.Publish",
+      "source": "Shelves.cs",
+      "line": 14,
+      "quote": "mediator.Publish(new ShelfMoved(\"1\"), stop)"
+    },
+    {
+      "id": "Shelves.Moves > ShelfMovedHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Books.ShelfMovedHandler.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Shelves.cs",
+      "line": 68,
+      "quote": "File.AppendAllText(\"moved.txt\", notification.Id)"
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "ReserveHandler.Handle",
+      "source": "Handlers.cs",
+      "line": 87,
+      "callees": [
+        "System.IO.File.Create"
+      ]
+    },
+    {
+      "member": "Timed.Handle",
+      "source": "Handlers.cs",
+      "line": 116,
+      "callees": [
+        "MediatR.RequestHandlerDelegate.Invoke",
+        "System.IO.File.AppendAllText"
+      ]
+    }
+  ]
+}
