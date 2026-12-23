@@ -1,0 +1,191 @@
+{
+  "format": 1,
+  "note": "Known answers, written by hand from Desk.cs and from the definitions of docs/superpowers/plans/2026-12-23-csharp-effect-order.md, before the code that computes them. Not predictions. order: only the pairs where the first may come before the second; the others are never in that order. A stop is a call that may throw, or a test and the side that leaves. The changes are made to Books by tools/csharp-effects/check.sh.",
+  "sha256": {
+    "tests/fixtures/effects/trips/Desk.cs": "499ffb38a9ab11c0c74dfb84ba0a287f3822fbefff534b637c5b183755e3d980",
+    "tests/fixtures/effects/trips/Writers.cs": "0fdb6b8a18703bde344e28395a8556b91ebc7f1ae4d0d075ee71b0d770071776",
+    "tests/fixtures/effects/trips/Trips.csproj": "2fdbb0ccdef922bfda5b379cbc768b7c0c1cfce3b8a8f7dcdacecb06b4e736d7",
+    "tests/fixtures/effects/trips.declared.json": "8ed4f7744a591818a7cbcc553fa1a8006dea82cf3b637084bd3ebe333db5b817"
+  },
+  "writes": {
+    "hold": "Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "sell": "Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "charge": "Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+    "print": "Printer.Print#1 > File.WriteAllText#1",
+    "note": "Journal.Note#1 > File.AppendAllText#1",
+    "held": "Desk.Held#1 > File.WriteAllText#1",
+    "postcard": "Postcard.Send#1 > File.WriteAllText#1",
+    "courier": "Courier.Send#1 > File.WriteAllText#1",
+    "archive": "IHook.FireAsync#1 > Archive.KeepAsync#1 > File.AppendAllTextAsync#1"
+  },
+  "entries": {
+    "Books": {
+      "order": ["hold always charge", "hold always print", "charge always print"],
+      "conditions": {
+        "hold": ["seat.Length == 0 | false"],
+        "charge": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "print": ["seat.Length == 0 | false", "fare <= 0 | false"]
+      },
+      "windows": {
+        "hold always charge": ["fare <= 0 | true", "Rules.Check#1"],
+        "charge always print": []
+      }
+    },
+    "Chooses": {
+      "order": ["hold maybe note", "print maybe note"],
+      "conditions": {
+        "hold": ["switch (kind) | case \"hold\""],
+        "print": ["switch (kind) | case \"print\""],
+        "note": ["seat ?? | not null", "kind == \"note\" || name.Length > 3 | true"]
+      },
+      "windows": {
+        "hold maybe note": ["seat ?? | null", "kind == \"note\" || name.Length > 3 | false"],
+        "print maybe note": ["seat ?? | null", "kind == \"note\" || name.Length > 3 | false"]
+      }
+    },
+    "Cleans": {
+      "order": ["hold always charge", "hold maybe sell", "hold maybe print", "hold maybe note",
+                "charge maybe print", "charge maybe note", "sell maybe print", "sell maybe note",
+                "print always note"],
+      "conditions": { "sell": ["catch (HttpRequestException) | caught"] },
+      "windows": {
+        "hold always charge": [],
+        "hold maybe sell, after an exception": ["Bank.ChargeAsync#1"],
+        "hold maybe print, after an exception": [],
+        "charge maybe print": [],
+        "sell maybe print": [],
+        "print always note": []
+      }
+    },
+    "Repeats": {
+      "order": ["hold always print", "print maybe hold", "hold maybe note", "print maybe note"],
+      "conditions": {
+        "hold": ["foreach (var seat in seats) | an item"],
+        "print": ["foreach (var seat in seats) | an item"]
+      },
+      "windows": {
+        "hold always print": [],
+        "print maybe hold, next turn": [],
+        "print maybe note": []
+      }
+    },
+    "Together": {
+      "order": ["hold unknown charge: given to Task.WhenAll", "hold always print", "charge always print"],
+      "windows": { "hold always print": [], "charge always print": [] }
+    },
+    "Forgets": {
+      "order": ["hold unknown print: not awaited here"],
+      "windows": {}
+    },
+    "Waits": {
+      "order": ["hold unknown print: awaited later", "hold always note", "print always note"],
+      "windows": { "hold always note": [], "print always note": ["Store.HoldAsync#1"] }
+    },
+    "Hands": {
+      "order": ["print always charge", "print always note", "print always hold", "charge always note",
+                "charge always hold", "note unknown hold: in a function given to List.ForEach"],
+      "windows": {
+        "print always charge": ["Task.Run#1"],
+        "charge always note": ["Task.Run#1"],
+        "charge always hold": ["Task.Run#1", "List.ForEach#1"],
+        "note maybe note, next turn": []
+      }
+    },
+    "Reads": {
+      "order": ["held unknown print: it runs while the sequence is read", "held always note", "print maybe note"],
+      "conditions": { "print": ["foreach (var seat in Held()) | an item"] },
+      "windows": {
+        "held always note": [],
+        "print maybe print, next turn": [],
+        "print maybe note": []
+      }
+    },
+    "Commits": {
+      "order": ["hold always sell", "hold always print", "sell always print"],
+      "windows": {
+        "hold always sell, in a transaction": [],
+        "sell always print": ["DbTransaction.CommitAsync#1"]
+      }
+    },
+    "Sends": {
+      "order": ["postcard maybe archive", "courier maybe archive", "postcard maybe print", "courier maybe print",
+                "archive unknown print: declared by hand"],
+      "conditions": {
+        "postcard": ["mail.Send(seat) | Postcard.Send"],
+        "courier": ["mail.Send(seat) | Courier.Send"]
+      },
+      "windows": {
+        "postcard maybe archive": [],
+        "courier maybe archive": [],
+        "postcard maybe print": ["IHook.FireAsync#1"],
+        "courier maybe print": ["IHook.FireAsync#1"]
+      }
+    },
+    "Twice": {
+      "order": ["hold always print", "print maybe hold"],
+      "windows": { "hold always print": [], "print maybe hold": [] }
+    }
+  },
+  "changes": {
+    "swapped": {
+      "what": "the lines of ChargeAsync and Print change places",
+      "order": ["hold always print", "hold always charge", "print always charge"],
+      "conditions": {
+        "hold": ["seat.Length == 0 | false"],
+        "charge": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "print": ["seat.Length == 0 | false", "fare <= 0 | false"]
+      },
+      "windows": {
+        "hold always print": ["fare <= 0 | true", "Rules.Check#1"],
+        "print always charge": []
+      }
+    },
+    "leaves": {
+      "what": "if (fare > 900) return, before Print",
+      "order": ["hold always charge", "hold always print", "charge always print"],
+      "conditions": {
+        "hold": ["seat.Length == 0 | false"],
+        "charge": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "print": ["seat.Length == 0 | false", "fare <= 0 | false", "fare > 900 | false"]
+      },
+      "windows": {
+        "hold always charge": ["fare <= 0 | true", "Rules.Check#1"],
+        "charge always print": ["fare > 900 | true"]
+      }
+    },
+    "forgotten": {
+      "what": "HoldAsync loses its await",
+      "order": ["hold unknown charge: not awaited here", "hold unknown print: not awaited here", "charge always print"],
+      "conditions": {
+        "hold": ["seat.Length == 0 | false"],
+        "charge": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "print": ["seat.Length == 0 | false", "fare <= 0 | false"]
+      },
+      "windows": { "charge always print": [] }
+    },
+    "together": {
+      "what": "HoldAsync goes with ChargeAsync in one Task.WhenAll",
+      "order": ["hold unknown charge: given to Task.WhenAll", "hold always print", "charge always print"],
+      "conditions": {
+        "hold": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "charge": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "print": ["seat.Length == 0 | false", "fare <= 0 | false"]
+      },
+      "windows": { "hold always print": [], "charge always print": [] }
+    },
+    "finally": {
+      "what": "all that follows HoldAsync goes in a try, and Print in its finally",
+      "order": ["hold always charge", "hold always print", "charge maybe print"],
+      "conditions": {
+        "hold": ["seat.Length == 0 | false"],
+        "charge": ["seat.Length == 0 | false", "fare <= 0 | false"],
+        "print": ["seat.Length == 0 | false"]
+      },
+      "windows": {
+        "hold always charge": ["fare <= 0 | true", "Rules.Check#1"],
+        "hold always print": [],
+        "charge maybe print": []
+      }
+    }
+  }
+}

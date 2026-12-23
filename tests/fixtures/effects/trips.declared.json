@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "calls": [
+    { "place": "Trips.Desk.Sends > IHook.FireAsync#1", "quote": "hook.FireAsync(seat)",
+      "to": ["Trips.Archive.KeepAsync"], "why": "the hook that the program is started with" }
+  ]
+}
