@@ -7,6 +7,8 @@
     "charge": "Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
     "moved hold": "Desk.Moves#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
     "moved sell": "Desk.Moves#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "charged charge": "Desk.Charges#1 > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+    "charged sell": "Desk.Charges#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
     "swapped hold": "Desk.Swaps#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
     "swapped sell": "Desk.Swaps#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1"
   },
@@ -62,6 +64,14 @@
         "swapped hold maybe charge": ["Desk.Swaps#1"]
       }
     },
-    "Once": { "order": [], "windows": {} }
+    "Once": { "order": [], "windows": {} },
+    "Either": {
+      "order": ["charged charge always charged sell", "moved hold always moved sell", "moved sell maybe moved hold"],
+      "conditions": {
+        "charged charge": ["dear | true"], "charged sell": ["dear | true"],
+        "moved hold": ["dear | false"], "moved sell": ["dear | false"]
+      },
+      "windows": {}
+    }
   }
 }

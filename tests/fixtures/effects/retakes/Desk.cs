@@ -82,6 +82,25 @@ public sealed class Desk(DbConnection db, Store store, Bank bank, ResiliencePipe
             await scope.CommitAsync(token);
         }, stop);
     }
+
+    // One or the other: the writes follow one another in what it calls.
+    public async Task Either(string seat, decimal fare, bool dear, CancellationToken stop)
+    {
+        if (dear)
+        {
+            await Charges(seat, fare, stop);
+        }
+        else
+        {
+            await Moves(seat, stop);
+        }
+    }
+
+    private async Task Charges(string seat, decimal fare, CancellationToken stop)
+    {
+        await bank.ChargeAsync(fare, stop);
+        await store.SellAsync(seat, stop);
+    }
 }
 
 public sealed class Store(DbConnection db)

@@ -100,7 +100,7 @@ for e in Breaks Closes Returns Jumps Falls Rings Gathers Peeks Picks Retries Nes
 done
 read_flow detours detours Detours.csproj "${detours[@]}" & pids+=($!)
 retakes=()
-for e in Passes Moves Posts Settles Keeps Each Both Once; do
+for e in Passes Moves Posts Settles Keeps Each Both Once Either; do
   retakes+=("Retakes.Desk.$e")
 done
 read_flow retakes retakes Retakes.csproj "${retakes[@]}" & pids+=($!)

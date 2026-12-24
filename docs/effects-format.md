@@ -316,8 +316,9 @@ are the kinds `http`, `db.write`, `message.publish`, `message.consume` and `file
 only read by their name or their verb, and the jobs that Hangfire and Quartz keep.
 
 The method of each entry is told in full. Then each other method where a write may follow another takes
-one line: its file, the line of its first write, how many writes and windows. An entry that only passes
-on (one call that writes) is told where the writes part, further down, and the report says so.
+one line: its file, the line of its first write, how many writes and windows. When no write follows
+another in the entry itself, the methods that its writes lead to are told in full instead, and the report
+says so.
 `--method <name>` tells one method, by its name or the end of it. `--all` tells every method and every
 window.
 
@@ -368,9 +369,9 @@ Trips.Desk.Books  (Desk.cs)
 ```
 Retakes.Desk.Moves  (Desk.cs)
   A  line 19   Store.HoldAsync#1
-       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:93
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:112
   B  line 20   Store.SellAsync#1
-       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:100
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:119
   A then B, always; if both writes use it, in the transaction opened line 18
   2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
 ```

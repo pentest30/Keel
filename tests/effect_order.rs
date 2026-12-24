@@ -159,7 +159,7 @@ fn the_ways_that_are_less_straight_too() {
 
 #[test]
 fn a_function_that_is_run_again_too() {
-    every_entry("retakes", 8);
+    every_entry("retakes", 9);
 }
 
 #[test]
@@ -307,7 +307,8 @@ fn counted(said: &str) -> (usize, usize, usize) {
             again += number(line);
         } else if !line.starts_with("  ") {
             continue;
-        } else if let Some((_, rest)) = line.split_once(" writes, ") {
+        } else if let Some((_, rest)) = line.split_once(" writes, ").or(line.split_once(" write, "))
+        {
             below += number(rest);
         } else if line.contains(" then ") {
             told += 1;
@@ -320,7 +321,7 @@ fn counted(said: &str) -> (usize, usize, usize) {
 fn the_short_report_tells_or_counts_every_window() {
     // By hand from the expected answers; the three of Swaps, which is not an entry, are below.
     for (program, want) in [
-        ("retakes", (8, 3, 3)),
+        ("retakes", (9, 3, 3)),
         ("trips", (32, 0, 0)),
         ("detours", (26, 0, 0)),
     ] {
@@ -352,9 +353,9 @@ fn a_retry_of_a_transaction_is_one_line_that_does_not_say_it_is_safe() {
     let moves = "\
 Retakes.Desk.Moves  (Desk.cs)
   A  line 19   Store.HoldAsync#1
-       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:93
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:112
   B  line 20   Store.SellAsync#1
-       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:100
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:119
   A then B, always; if both writes use it, in the transaction opened line 18
   2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
 ";
@@ -362,9 +363,10 @@ Retakes.Desk.Moves  (Desk.cs)
     let docs = std::fs::read_to_string("docs/effects-format.md").unwrap();
     assert!(docs.replace("\r\n", "\n").contains(moves));
     for line in [
-        "Told here: 8 windows. Only counted: 6. --all tells everything.",
-        "Retakes.Desk.Passes only leads to Retakes.Desk.Moves.",
-        "In Retakes.Desk.Once, no write follows another.",
+        "Told here: 9 windows. Only counted: 6. --all tells everything.",
+        "No write follows another in Retakes.Desk.Passes itself. It leads to Retakes.Desk.Moves.",
+        "No write follows another in Retakes.Desk.Once, nor in what it calls.",
+        "No write follows another in Retakes.Desk.Either itself. It leads to Retakes.Desk.Charges, Retakes.Desk.Moves.",
         "  Desk.Swaps  Desk.cs:80  2 writes, 3 windows (2 only when a transaction is run again)",
     ] {
         assert!(said.lines().any(|l| l == line), "{line}\n{said}");
@@ -401,6 +403,39 @@ Retakes.Desk.Moves  (Desk.cs)
     // One that has nothing to tell is still found.
     let (_, said, _) = keel(&[&file, "--method", "Once"]);
     assert!(said.contains("  No write follows another here\n"), "{said}");
+}
+
+/// The line of a method called: short, with what its name needs to be found again.
+#[test]
+fn a_method_is_found_by_the_name_that_its_line_shows() {
+    for program in ["books", "constructs", "layers", "parcels", "retakes"] {
+        let file = format!("{DIR}/{program}.effects.json");
+        let (_, said, _) = keel(&[&file]);
+        let (_, below) = said.split_once("\nBelow them").expect(program);
+        let lines = below.lines().skip(1).take_while(|l| !l.is_empty());
+        for line in lines {
+            let name = line.trim_start().split("  ").next().unwrap();
+            let (code, told, _) = keel(&[&file, "--method", name]);
+            assert_eq!(code, 0, "{program}: {name}");
+            assert_eq!(
+                told.matches("\n  A  line ").count(),
+                1,
+                "{program}: {name}\n{told}"
+            );
+        }
+    }
+    let line = |program: &str, line: &str| {
+        let (_, said, _) = keel(&[&format!("{DIR}/{program}.effects.json")]);
+        assert!(said.lines().any(|l| l == line), "{line}\n{said}");
+    };
+    // The dots of the parameters are not those of the name.
+    line(
+        "parcels",
+        "  Ledger.HearAsync(Parcels.Arrived)  Dispatch.cs:23  2 writes, 1 window",
+    );
+    line("constructs", "  Flow.Again  Flow.cs:40  1 write, 1 window");
+    let parcels = format!("{DIR}/parcels.effects.json");
+    assert_eq!(keel(&[&parcels, "--method", "HearAsync"]).0, 0);
 }
 
 /// Several writes that never follow one another are not a method with something to tell.
