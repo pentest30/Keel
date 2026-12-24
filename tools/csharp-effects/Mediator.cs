@@ -19,6 +19,7 @@ public sealed record Channel(string Noun, IReadOnlyList<string> Sends, IReadOnly
 /// </summary>
 public sealed class Mediator
 {
+    // MediatR 8 and before declare the sends on IMediator itself.
     private static readonly IReadOnlyList<Channel> Channels =
     [
         .. new[] { "MediatR", "Mediator" }.SelectMany(library =>
@@ -26,8 +27,8 @@ public sealed class Mediator
             string[] In(params string[] names) => [.. names.Select(n => $"{library}.{n}")];
             return new Channel[]
             {
-                new("event", In("IPublisher.Publish", "Mediator.Publish"), In("INotification"), In("INotificationHandler")),
-                new("request", In("ISender.Send", "Mediator.Send"), In("IBaseRequest", "IBaseCommand", "IBaseQuery"),
+                new("event", In("IPublisher.Publish", "IMediator.Publish", "Mediator.Publish"), In("INotification"), In("INotificationHandler")),
+                new("request", In("ISender.Send", "IMediator.Send", "Mediator.Send"), In("IBaseRequest", "IBaseCommand", "IBaseQuery"),
                     In("IRequestHandler", "ICommandHandler", "IQueryHandler")),
                 new("request", In("ISender.CreateStream", "Mediator.CreateStream"), In("IStreamRequest", "IStreamCommand", "IStreamQuery"),
                     In("IStreamRequestHandler", "IStreamCommandHandler", "IStreamQueryHandler")),
@@ -47,7 +48,8 @@ public sealed class Mediator
             {
                 if (Channels.FirstOrDefault(c => c.Handlers.Contains(Names.FullType(i))) is { } channel
                     && i.GetMembers("Handle").FirstOrDefault() is { } handle
-                    && type.FindImplementationForInterfaceMember(handle) is IMethodSymbol found && code.InCode(found))
+                    && type.FindImplementationForInterfaceMember(handle) is IMethodSymbol implementation
+                    && (code.InCode(implementation) ? implementation : Called(code, type, i.TypeArguments[0])) is { } found)
                 {
                     _handlers.Add(new Handler(type, i.TypeArguments[0], Code.Definition(found), channel));
                 }
@@ -55,6 +57,21 @@ public sealed class Mediator
         }
 
         _handlers.Sort((a, b) => string.CompareOrdinal(a.Class.ToDisplayString(), b.Class.ToDisplayString()));
+    }
+
+    // A library's base class implements the interface, and calls the Handle that the code writes for it.
+    private static IMethodSymbol? Called(Code code, INamedTypeSymbol type, ITypeSymbol handles)
+    {
+        for (var t = type; t is not null && code.InCode(t); t = t.BaseType)
+        {
+            if (t.GetMembers("Handle").OfType<IMethodSymbol>().FirstOrDefault(m =>
+                m.IsOverride && m.Parameters.Length > 0 && Text(m.Parameters[0].Type) == Text(handles)) is { } own)
+            {
+                return own;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The channel that a library's method sends on, if it is a mediator's.</summary>
@@ -102,12 +119,12 @@ public sealed class Mediator
         var several = !channel.ToAll && certain.Count > 1 ? $"{certain.Count} classes handle {type}, and only one of them runs" : null;
         var note = guessed.Count > 0
             ? $"{Sent(guessed.SelectMany(g => g))}: the handlers of these are followed"
-            : known ? several ?? (certain.Count > 0 || channel.ToAll ? null : $"sent as {type}, and no project read handles it")
+            : known ? several ?? (certain.Count > 0 ? null : $"sent as {type}, and no project read handles it")
             : maybe.Count > 0 ? $"{Sent(maybe.Select(Names.Type))}, and no project read handles it"
             : $"sent as {type}, and the flow builds no such {channel.Noun}";
         return
         [
-            site with { Approximate = note },
+            site with { Approximate = note, Handled = certain.Count > 0 && guessed.Count == 0 },
             .. certain.Select(h => Follow(site, h, several, several is null ? How.Itself : How.OneOf)),
             .. guessed.Select(g => Follow(site, g.Key, Sent(g), How.Maybe)),
         ];
@@ -149,18 +166,25 @@ public sealed class Mediator
     {
         ITypeParameterSymbol p => p.ConstraintTypes.All(c => MayBe(m, c)),
         { TypeKind: TypeKind.Dynamic } or { SpecialType: SpecialType.System_Object } => true,
+        // ICommand<T>, in a method that is generic itself, is any ICommand.
+        INamedTypeSymbol open when Code.IsOpen(open) => Bases(m).Any(t => Text(t.OriginalDefinition) == Text(open.OriginalDefinition)),
         _ => Types(m).Contains(Text(sent)),
     };
 
-    private static HashSet<string> Types(INamedTypeSymbol m)
+    private static HashSet<string> Types(INamedTypeSymbol m) => [.. Bases(m).Select(Text)];
+
+    // The type, those it derives from and its interfaces.
+    private static IEnumerable<INamedTypeSymbol> Bases(INamedTypeSymbol m)
     {
-        var types = m.AllInterfaces.Select(Text).ToHashSet();
         for (var t = m; t is not null; t = t.BaseType)
         {
-            types.Add(Text(t));
+            yield return t;
         }
 
-        return types;
+        foreach (var i in m.AllInterfaces)
+        {
+            yield return i;
+        }
     }
 
     private static string Text(ITypeSymbol t) => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

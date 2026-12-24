@@ -1,6 +1,8 @@
 # What the reader must list for tests/fixtures/effects/books, written before the reader followed any
 # request to its handler, and before it was run on them. `IAsk` and `IAskHandler`, the program's own
-# names for the library's interfaces, were added after: no line changed.
+# names for the library's interfaces, were added after: no line changed. Then the reader took the type
+# of a request through the method that sends it: Desk.AskAsync, given a Renew, now leads to the two
+# classes that handle a Renew, and no longer to those of GiveBack and Stamp.
 # form | id | callee | why the path may be wrong
 entry | Flow.Asks | Books.Flow.Asks |
 call | Flow.Asks > ISender.Send#1 | MediatR.ISender.Send |
@@ -22,12 +24,9 @@ call | Flow.Asks > ListTitlesHandler.Handle#1 > File.ReadAllText#1 | System.IO.F
 call | Flow.Asks > ISender.Send#4 | MediatR.ISender.Send |
 call | Flow.Asks > FindHandler.Handle#1 > File.ReadAllText#1 | System.IO.File.ReadAllText |
 entry | Flow.Doubts | Books.Flow.Doubts |
-call | Flow.Doubts > Desk.AskAsync#1 > ISender.Send#1 | MediatR.ISender.Send | sent as IRequest; the flow builds GiveBack, Renew, Stamp: the handlers of these are followed
-call | Flow.Doubts > Desk.AskAsync#1 > GiveBackHandler.Handle#1 > File.Delete#1 | System.IO.File.Delete | sent as IRequest; the flow builds GiveBack
-call | Flow.Doubts > Desk.AskAsync#1 > RenewAtDesk.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | sent as IRequest; the flow builds Renew
-call | Flow.Doubts > Desk.AskAsync#1 > RenewByPost.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | sent as IRequest; the flow builds Renew
-call | Flow.Doubts > Desk.AskAsync#1 > StampHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | sent as IRequest; the flow builds Stamp
-call | Flow.Doubts > Desk.AskAsync#1 > StampHandler.Handle#1 > StampHandler.Map#1 > File.ReadAllText#1 | System.IO.File.ReadAllText | sent as IRequest; the flow builds Stamp
+call | Flow.Doubts > Desk.AskAsync#1 > ISender.Send#1 | MediatR.ISender.Send | 2 classes handle Renew, and only one of them runs
+call | Flow.Doubts > Desk.AskAsync#1 > RenewAtDesk.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | 2 classes handle Renew, and only one of them runs
+call | Flow.Doubts > Desk.AskAsync#1 > RenewByPost.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | 2 classes handle Renew, and only one of them runs
 call | Flow.Doubts > ISender.Send#1 | MediatR.ISender.Send | 2 classes handle Renew, and only one of them runs
 call | Flow.Doubts > RenewAtDesk.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | 2 classes handle Renew, and only one of them runs
 call | Flow.Doubts > RenewByPost.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | 2 classes handle Renew, and only one of them runs

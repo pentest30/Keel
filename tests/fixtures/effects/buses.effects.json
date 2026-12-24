@@ -1,0 +1,582 @@
+{
+  "format": 1,
+  "program": "buses",
+  "commit": "v1",
+  "entries": [
+    "Buses.Flow.Sends",
+    "Buses.Flow.Buys",
+    "Buses.Flow.Hurries",
+    "Buses.Flow.Relays",
+    "Buses.Flow.Loses"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 2,
+    "methods_reached": 25,
+    "properties": 1,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Flow.Sends",
+      "place": "Buses.Flow.Sends",
+      "form": "entry",
+      "callee": "Buses.Flow.Sends",
+      "source": "Flow.cs",
+      "line": 11,
+      "quote": "public async Task Sends(IMediator mediator)"
+    },
+    {
+      "id": "Flow.Sends > IMediator.Send#1",
+      "place": "Buses.Flow.Sends > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Flow.cs",
+      "line": 13,
+      "quote": "mediator.Send(new Open(\"1\"))",
+      "handled": true
+    },
+    {
+      "id": "Flow.Sends > OpenHandler.Handle#1 > File.WriteAllTextAsync#1",
+      "place": "Buses.OpenHandler.Handle > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Bus.cs",
+      "line": 35,
+      "quote": "File.WriteAllTextAsync(\"open.txt\", request.Id, stop)"
+    },
+    {
+      "id": "Flow.Sends > IMediator.Publish#1",
+      "place": "Buses.Flow.Sends > IMediator.Publish#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Publish",
+      "source": "Flow.cs",
+      "line": 14,
+      "quote": "mediator.Publish(new Opened(\"1\"))",
+      "handled": true
+    },
+    {
+      "id": "Flow.Sends > OpenedBell.Handle#1 > File.AppendAllText#1",
+      "place": "Buses.OpenedBell.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Bus.cs",
+      "line": 46,
+      "quote": "File.AppendAllText(\"bell.txt\", notification.Id)"
+    },
+    {
+      "id": "Flow.Sends > OpenedHandler.Handle#1 > File.AppendAllTextAsync#1",
+      "place": "Buses.OpenedHandler.Handle > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Bus.cs",
+      "line": 41,
+      "quote": "File.AppendAllTextAsync(\"opened.txt\", notification.Id, stop)"
+    },
+    {
+      "id": "Flow.Buys",
+      "place": "Buses.Flow.Buys",
+      "form": "entry",
+      "callee": "Buses.Flow.Buys",
+      "source": "Flow.cs",
+      "line": 18,
+      "quote": "public async Task Buys(ICommandBus bus, Pay pay)"
+    },
+    {
+      "id": "Flow.Buys > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "handled": true
+    },
+    {
+      "id": "Flow.Buys > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Buses.ReserveHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Bus.cs",
+      "line": 54,
+      "quote": "File.WriteAllText(\"reserve.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Buys > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "handled": true
+    },
+    {
+      "id": "Flow.Buys > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Buses.NoteHandler.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Bus.cs",
+      "line": 74,
+      "quote": "File.AppendAllText(\"notes.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Buys > CommandBus.SendAsync#2 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "handled": true
+    },
+    {
+      "id": "Flow.Buys > CommandBus.SendAsync#2 > PayHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Buses.PayHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Bus.cs",
+      "line": 64,
+      "quote": "File.WriteAllText(\"pay.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Buys > File.WriteAllText#1",
+      "place": "Buses.Flow.Buys > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Flow.cs",
+      "line": 22,
+      "quote": "File.WriteAllText(\"bought.txt\", \"1\")"
+    },
+    {
+      "id": "Flow.Hurries",
+      "place": "Buses.Flow.Hurries",
+      "form": "entry",
+      "callee": "Buses.Flow.Hurries",
+      "source": "Flow.cs",
+      "line": 26,
+      "quote": "public async Task Hurries(Desk desk)"
+    },
+    {
+      "id": "Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "handled": true
+    },
+    {
+      "id": "Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Buses.ReserveHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Bus.cs",
+      "line": 54,
+      "quote": "File.WriteAllText(\"reserve.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "handled": true
+    },
+    {
+      "id": "Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Buses.NoteHandler.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Bus.cs",
+      "line": 74,
+      "quote": "File.AppendAllText(\"notes.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Hurries > Desk.LaterAsync#1 > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "handled": true
+    },
+    {
+      "id": "Flow.Hurries > Desk.LaterAsync#1 > CommandBus.SendAsync#1 > PayHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Buses.PayHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Bus.cs",
+      "line": 64,
+      "quote": "File.WriteAllText(\"pay.txt\", request.Id)"
+    },
+    {
+      "id": "Flow.Relays",
+      "place": "Buses.Flow.Relays",
+      "form": "entry",
+      "callee": "Buses.Flow.Relays",
+      "source": "Flow.cs",
+      "line": 33,
+      "quote": "public async Task Relays(ICommandBus bus, ICommand<int> any)"
+    },
+    {
+      "id": "Flow.Relays > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "approximate": "sent as ICommand; the flow builds Note, Pay, Reserve: the handlers of these are followed"
+    },
+    {
+      "id": "Flow.Relays > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Buses.NoteHandler.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Bus.cs",
+      "line": 74,
+      "quote": "File.AppendAllText(\"notes.txt\", request.Id)",
+      "approximate": "sent as ICommand; the flow builds Note"
+    },
+    {
+      "id": "Flow.Relays > CommandBus.SendAsync#1 > PayHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Buses.PayHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Bus.cs",
+      "line": 64,
+      "quote": "File.WriteAllText(\"pay.txt\", request.Id)",
+      "approximate": "sent as ICommand; the flow builds Pay"
+    },
+    {
+      "id": "Flow.Relays > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > File.WriteAllText#1",
+      "place": "Buses.ReserveHandler.Handle > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Bus.cs",
+      "line": 54,
+      "quote": "File.WriteAllText(\"reserve.txt\", request.Id)",
+      "approximate": "sent as ICommand; the flow builds Reserve"
+    },
+    {
+      "id": "Flow.Relays > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > IMediator.Send#1",
+      "place": "Buses.CommandBus.SendAsync > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Bus.cs",
+      "line": 16,
+      "quote": "_mediator.Send(c)",
+      "approximate": "sent as ICommand; the flow builds Reserve",
+      "handled": true
+    },
+    {
+      "id": "Flow.Relays > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1",
+      "place": "Buses.NoteHandler.Handle > File.AppendAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllText",
+      "source": "Bus.cs",
+      "line": 74,
+      "quote": "File.AppendAllText(\"notes.txt\", request.Id)",
+      "approximate": "sent as ICommand; the flow builds Reserve"
+    },
+    {
+      "id": "Flow.Loses",
+      "place": "Buses.Flow.Loses",
+      "form": "entry",
+      "callee": "Buses.Flow.Loses",
+      "source": "Flow.cs",
+      "line": 39,
+      "quote": "public async Task Loses(IMediator mediator, SmtpClient mail, Stream page)"
+    },
+    {
+      "id": "Flow.Loses > JsonSerializer.DeserializeAsync#1",
+      "place": "Buses.Flow.Loses > JsonSerializer.DeserializeAsync#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.DeserializeAsync",
+      "source": "Flow.cs",
+      "line": 41,
+      "quote": "JsonSerializer.DeserializeAsync<string>(page)"
+    },
+    {
+      "id": "Flow.Loses > Stream.Flush#1",
+      "place": "Buses.Flow.Loses > Stream.Flush#1",
+      "form": "call",
+      "callee": "System.IO.Stream.Flush",
+      "source": "Flow.cs",
+      "line": 42,
+      "quote": "page.Flush()"
+    },
+    {
+      "id": "Flow.Loses > SmtpClient.SendMailAsync#1",
+      "place": "Buses.Flow.Loses > SmtpClient.SendMailAsync#1",
+      "form": "call",
+      "callee": "System.Net.Mail.SmtpClient.SendMailAsync",
+      "source": "Flow.cs",
+      "line": 43,
+      "quote": "mail.SendMailAsync(\"a@example.invalid\", \"b@example.invalid\", \"\", \"\")"
+    },
+    {
+      "id": "Flow.Loses > IMediator.Send#1",
+      "place": "Buses.Flow.Loses > IMediator.Send#1",
+      "form": "call",
+      "callee": "MediatR.IMediator.Send",
+      "source": "Flow.cs",
+      "line": 44,
+      "quote": "mediator.Send(new Lose(\"1\"))",
+      "approximate": "sent as Lose, and no project read handles it"
+    }
+  ],
+  "flows": [
+    {
+      "of": "Buses.CommandBus.SendAsync",
+      "source": "Bus.cs",
+      "leads": {
+        " > NoteHandler.Handle#1": "Buses.NoteHandler.Handle as Buses.NoteHandler",
+        " > PayHandler.Handle#1": "Buses.PayHandler.Handle as Buses.PayHandler",
+        " > ReserveHandler.Handle#1": "Buses.ReserveHandler.Handle as Buses.ReserveHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":16,"calls":[" > IMediator.Send#1"],"maybe":[" > NoteHandler.Handle#1"," > PayHandler.Handle#1"," > ReserveHandler.Handle#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.CommandBus.SendAsync given c: Buses.Note",
+      "place": "Buses.CommandBus.SendAsync",
+      "source": "Bus.cs",
+      "leads": {
+        " > NoteHandler.Handle#1": "Buses.NoteHandler.Handle as Buses.NoteHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":16,"calls":[" > IMediator.Send#1"," > NoteHandler.Handle#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.CommandBus.SendAsync given c: Buses.Pay",
+      "place": "Buses.CommandBus.SendAsync",
+      "source": "Bus.cs",
+      "leads": {
+        " > PayHandler.Handle#1": "Buses.PayHandler.Handle as Buses.PayHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":16,"calls":[" > IMediator.Send#1"," > PayHandler.Handle#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.CommandBus.SendAsync given c: Buses.Reserve",
+      "place": "Buses.CommandBus.SendAsync",
+      "source": "Bus.cs",
+      "leads": {
+        " > ReserveHandler.Handle#1": "Buses.ReserveHandler.Handle as Buses.ReserveHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":16,"calls":[" > IMediator.Send#1"," > ReserveHandler.Handle#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Desk.LaterAsync given command: Buses.Pay",
+      "place": "Buses.Desk.LaterAsync",
+      "source": "Flow.cs",
+      "leads": {
+        " > CommandBus.SendAsync#1": "Buses.CommandBus.SendAsync given c: Buses.Pay"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":55,"calls":[" > CommandBus.SendAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Desk.NowAsync given command: Buses.Reserve",
+      "place": "Buses.Desk.NowAsync",
+      "source": "Flow.cs",
+      "leads": {
+        " > CommandBus.SendAsync#1": "Buses.CommandBus.SendAsync given c: Buses.Reserve"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":50,"calls":[" > CommandBus.SendAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Flow.Buys",
+      "source": "Flow.cs",
+      "leads": {
+        " > CommandBus.SendAsync#1": "Buses.CommandBus.SendAsync given c: Buses.Reserve",
+        " > CommandBus.SendAsync#2": "Buses.CommandBus.SendAsync given c: Buses.Pay"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":20,"calls":[" > Reserve.new#1"],"next":[4],"throws":[2]},
+        {"line":20,"calls":[" > CommandBus.SendAsync#1"],"next":[5],"throws":[2]},
+        {"line":21,"calls":[" > CommandBus.SendAsync#2"],"next":[6],"throws":[2]},
+        {"line":22,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Flow.Hurries",
+      "source": "Flow.cs",
+      "leads": {
+        " > Desk.LaterAsync#1": "Buses.Desk.LaterAsync given command: Buses.Pay",
+        " > Desk.NowAsync#1": "Buses.Desk.NowAsync given command: Buses.Reserve"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":28,"calls":[" > Reserve.new#1"],"next":[4],"throws":[2]},
+        {"line":28,"calls":[" > Desk.NowAsync#1"],"next":[5],"throws":[2]},
+        {"line":29,"calls":[" > Pay.new#1"],"next":[6],"throws":[2]},
+        {"line":29,"calls":[" > Desk.LaterAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Flow.Loses",
+      "source": "Flow.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":41,"calls":[" > JsonSerializer.DeserializeAsync#1"],"next":[4],"throws":[2]},
+        {"line":42,"calls":[" > Stream.Flush#1"],"next":[5],"throws":[2]},
+        {"line":43,"calls":[" > SmtpClient.SendMailAsync#1"],"next":[6],"throws":[2]},
+        {"line":44,"calls":[" > Lose.new#1"],"next":[7],"throws":[2]},
+        {"line":44,"calls":[" > IMediator.Send#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Flow.Relays",
+      "source": "Flow.cs",
+      "leads": {
+        " > CommandBus.SendAsync#1": "Buses.CommandBus.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":35,"calls":[" > CommandBus.SendAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.Flow.Sends",
+      "source": "Flow.cs",
+      "leads": {
+        " > OpenHandler.Handle#1": "Buses.OpenHandler.Handle as Buses.OpenHandler",
+        " > OpenedBell.Handle#1": "Buses.OpenedBell.Handle as Buses.OpenedBell",
+        " > OpenedHandler.Handle#1": "Buses.OpenedHandler.Handle as Buses.OpenedHandler"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":13,"calls":[" > Open.new#1"],"next":[4],"throws":[2]},
+        {"line":13,"calls":[" > IMediator.Send#1"," > OpenHandler.Handle#1"],"next":[5],"throws":[2]},
+        {"line":14,"calls":[" > Opened.new#1"],"next":[6],"throws":[2]},
+        {"line":14,"calls":[" > IMediator.Publish#1"," > OpenedBell.Handle#1"," > OpenedHandler.Handle#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.NoteHandler.Handle as Buses.NoteHandler",
+      "place": "Buses.NoteHandler.Handle",
+      "source": "Bus.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":73,"waits":"await Task.CompletedTask","next":[4],"throws":[2]},
+        {"line":74,"calls":[" > Note.Id.get#1"],"next":[5]},
+        {"line":74,"calls":[" > File.AppendAllText#1"],"next":[6],"throws":[2]},
+        {"line":75,"calls":[" > Note.Id.get#2"],"next":[1]}
+      ]
+    },
+    {
+      "of": "Buses.OpenHandler.Handle as Buses.OpenHandler",
+      "place": "Buses.OpenHandler.Handle",
+      "source": "Bus.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":35,"calls":[" > Open.Id.get#1"],"next":[4]},
+        {"line":35,"calls":[" > File.WriteAllTextAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.OpenedBell.Handle as Buses.OpenedBell",
+      "place": "Buses.OpenedBell.Handle",
+      "source": "Bus.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":46,"calls":[" > Opened.Id.get#1"],"next":[4]},
+        {"line":46,"calls":[" > File.AppendAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.OpenedHandler.Handle as Buses.OpenedHandler",
+      "place": "Buses.OpenedHandler.Handle",
+      "source": "Bus.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":41,"calls":[" > Opened.Id.get#1"],"next":[4]},
+        {"line":41,"calls":[" > File.AppendAllTextAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.PayHandler.Handle as Buses.PayHandler",
+      "place": "Buses.PayHandler.Handle",
+      "source": "Bus.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":64,"calls":[" > Pay.Id.get#1"],"next":[4]},
+        {"line":64,"calls":[" > File.WriteAllText#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Buses.ReserveHandler.Handle as Buses.ReserveHandler",
+      "place": "Buses.ReserveHandler.Handle",
+      "source": "Bus.cs",
+      "leads": {
+        " > CommandBus.SendAsync#1": "Buses.CommandBus.SendAsync given c: Buses.Note"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":54,"calls":[" > Reserve.Id.get#1"],"next":[4]},
+        {"line":54,"calls":[" > File.WriteAllText#1"],"next":[5],"throws":[2]},
+        {"line":55,"calls":[" > Reserve.Id.get#2"],"next":[6]},
+        {"line":55,"calls":[" > Note.new#1"],"next":[7],"throws":[2]},
+        {"line":55,"calls":[" > CommandBus.SendAsync#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": []
+}

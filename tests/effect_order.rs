@@ -163,6 +163,205 @@ fn a_function_that_is_run_again_too() {
 }
 
 #[test]
+fn a_shared_cache_keeps_what_a_lock_does_not() {
+    every_entry("stocks", 4);
+    // The cache of the program itself goes with it, and a write says that it is one of a cache.
+    let (_, said, _) = keel(&[
+        &format!("{DIR}/stocks.effects.json"),
+        "--method",
+        "Reserves",
+    ]);
+    let take = "  A  line 20   IDatabaseAsync.StringDecrementAsync#1\n       writes  StackExchange.Redis.IDatabaseAsync.StringDecrementAsync [cache] Desk.cs:20\n";
+    assert!(said.contains(take), "{said}");
+    assert!(
+        !said.contains("Microsoft.Extensions.Caching.Memory"),
+        "{said}"
+    );
+}
+
+/// A method that the reader could not order may run its one write twice.
+#[test]
+fn a_method_without_ways_does_not_say_that_nothing_follows() {
+    let mut v: Value = serde_json::from_str(&text("stocks.effects.json")).unwrap();
+    let flows = v["flows"].as_array_mut().unwrap();
+    let looks = flows.iter_mut().find(|f| f["of"] == "Stocks.Desk.Looks");
+    let looks = looks.unwrap().as_object_mut().unwrap();
+    looks.remove("points");
+    looks.insert("unknown".into(), json!("a goto"));
+    looks.insert(
+        "unplaced".into(),
+        json!([" > DbContext.SaveChangesAsync#1"]),
+    );
+    let inventory = Inventory::parse(&v.to_string()).unwrap();
+    let r = Orders::new(&inventory).unwrap().report();
+    let said = keel::effect_order::render(&r, None, false);
+    assert!(
+        !said.contains("No write follows another in Stocks.Desk.Looks"),
+        "{said}"
+    );
+    assert!(
+        said.contains("The order is not known here: a goto"),
+        "{said}"
+    );
+}
+
+/// Every call of a Redis database, in version 2.8 of its client, by what it leaves behind.
+#[test]
+fn a_redis_call_is_a_read_only_when_its_name_says_so() {
+    let base: Value = serde_json::from_str(&text("stocks.effects.json")).unwrap();
+    // The write of Looks comes after three calls to Redis: put each name in the place of the first.
+    let first = "StackExchange.Redis.IDatabaseAsync.KeyExistsAsync";
+    let writes = |name: &str| {
+        let callee = format!("StackExchange.Redis.IDatabaseAsync.{name}");
+        let json = base.to_string().replace(first, &callee);
+        let orders = Inventory::parse(&json).unwrap();
+        !Orders::new(&orders).unwrap().pairs("Desk.Looks").is_empty()
+    };
+    for name in [
+        "StringSet",
+        "StringSetAsync",
+        "StringGetSet",
+        "StringGetDelete",
+        "StringSetAndGet",
+        "StringGetSetExpiry",
+        "StringIncrement",
+        "StringDecrementAsync",
+        "StringAppend",
+        "KeyDeleteAsync",
+        "KeyExpire",
+        "KeyRename",
+        "KeyPersist",
+        "HashSet",
+        "HashDelete",
+        "HashIncrement",
+        "ListLeftPush",
+        "ListRightPop",
+        "ListTrim",
+        "SetAdd",
+        "SetPop",
+        "SetRemove",
+        "SetCombineAndStore",
+        "SortedSetAdd",
+        "SortedSetPop",
+        "SortedSetRangeAndStore",
+        "GeoSearchAndStore",
+        "SortAndStore",
+        "StreamAdd",
+        "StreamReadGroup",
+        "StreamAcknowledge",
+        "ScriptEvaluate",
+        "Execute",
+        "Publish",
+        "SomethingNew",
+    ] {
+        assert!(writes(name), "{name} writes");
+    }
+    for name in [
+        "StringGet",
+        "StringGetAsync",
+        "StringGetRange",
+        "StringLength",
+        "KeyExists",
+        "KeyTimeToLive",
+        "KeyExpireTime",
+        "HashGetAll",
+        "HashExistsAsync",
+        "ListRange",
+        "SetMembers",
+        "SetContains",
+        "SetCombine",
+        "SortedSetRangeByScore",
+        "SortedSetScore",
+        "GeoSearch",
+        "Sort",
+        "StreamRead",
+        "ScriptEvaluateReadOnly",
+        "CreateBatch",
+        "LockTake",
+        "LockRelease",
+    ] {
+        assert!(!writes(name), "{name} keeps nothing");
+    }
+}
+
+/// Calls that nobody knows may write: the report does not say that no write follows another. It
+/// says so at the top, with what matters most first.
+#[test]
+fn unknown_calls_leave_the_report_without_a_conclusion() {
+    let file = format!("{DIR}/buses.effects.json");
+    let (_, said, _) = keel(&[&file]);
+    let line = said
+        .lines()
+        .position(|l| l.starts_with("Cannot conclude for Buses.Flow.Loses"))
+        .unwrap();
+    assert_eq!(
+        said.lines().nth(line).unwrap(),
+        "Cannot conclude for Buses.Flow.Loses: no write is known to follow another, but 4 calls on its paths are unknown and may write: MediatR.IMediator.Send, System.Net.Mail.SmtpClient.SendMailAsync, System.IO.Stream.Flush, System.Text.Json.JsonSerializer.DeserializeAsync."
+    );
+    assert!(
+        line < said
+            .lines()
+            .position(|l| l.starts_with("  A  line"))
+            .unwrap()
+    );
+    assert!(
+        !said.contains("No write follows another in Buses.Flow.Loses"),
+        "{said}"
+    );
+    let (_, all, _) = keel(&[&file, "--all"]);
+    assert!(
+        all.contains("Cannot conclude for Buses.Flow.Loses"),
+        "{all}"
+    );
+
+    // A send whose handler is followed is known: each command has written its own file.
+    assert!(
+        !said.contains("Cannot conclude for Buses.Flow.Sends"),
+        "{said}"
+    );
+    let (_, buys, _) = keel(&[&file, "--method", "Buys"]);
+    let pay = "\
+  B  line 21   CommandBus.SendAsync#2
+       writes  System.IO.File.WriteAllText [file] Bus.cs:64
+  C  line 22   File.WriteAllText#1
+";
+    assert!(buys.contains(pay), "{buys}");
+
+    let (_, json, _) = keel(&[&file, "--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    let starts = json["starts"].as_array().unwrap();
+    let start = |e: &str| {
+        starts
+            .iter()
+            .find(|s| s["entry"] == format!("Buses.Flow.{e}"))
+            .unwrap()
+    };
+    assert_eq!(start("Loses")["unknown"], 4);
+    assert_eq!(start("Loses")["may_write"][0], "MediatR.IMediator.Send");
+    assert_eq!(start("Sends")["unknown"], 0);
+
+    // Nothing unknown: the report still says that no write follows another.
+    let (_, looks, _) = keel(&[&format!("{DIR}/stocks.effects.json")]);
+    assert!(
+        looks.contains("No write follows another in Stocks.Desk.Looks, nor in what it calls."),
+        "{looks}"
+    );
+
+    // A call to another program through WCF is a write like another.
+    let (_, orders, _) = keel(&[
+        &format!("{DIR}/couriers.effects.json"),
+        "--method",
+        "Orders",
+    ]);
+    let create = "       writes  Couriers.IOrders.CreateAsync [http] Clients.cs:18\n";
+    assert!(orders.contains(create), "{orders}");
+    assert!(
+        orders.contains("  A then B, always\n") && orders.contains("  B then C, always\n"),
+        "{orders}"
+    );
+}
+
+#[test]
 fn each_change_of_the_code_changes_the_answer() {
     let expected = expected("trips");
     let names = names(&expected);

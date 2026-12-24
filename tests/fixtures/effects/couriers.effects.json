@@ -1,0 +1,374 @@
+{
+  "format": 1,
+  "program": "couriers",
+  "commit": "v1",
+  "entries": [
+    "Couriers.Flow.Orders",
+    "Couriers.Flow.Moves",
+    "Couriers.Flow.Circles"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 3,
+    "methods_reached": 17,
+    "properties": 2,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Flow.Orders",
+      "place": "Couriers.Flow.Orders",
+      "form": "entry",
+      "callee": "Couriers.Flow.Orders",
+      "source": "Flow.cs",
+      "line": 7,
+      "quote": "public async Task Orders(OrdersClient client, IOrders orders)"
+    },
+    {
+      "id": "Flow.Orders > OrdersClient.CreateAsync#1 > OrdersClient.CreateAsync#1 > IOrders.CreateAsync#1",
+      "place": "Couriers.OrdersClient.CreateAsync(string) > IOrders.CreateAsync#1",
+      "form": "call",
+      "callee": "Couriers.IOrders.CreateAsync",
+      "request": "WCF IOrders.CreateAsync",
+      "source": "Clients.cs",
+      "line": 18,
+      "quote": "base.Channel.CreateAsync(name)"
+    },
+    {
+      "id": "Flow.Orders > File.WriteAllText#1",
+      "place": "Couriers.Flow.Orders > File.WriteAllText#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllText",
+      "source": "Flow.cs",
+      "line": 10,
+      "quote": "File.WriteAllText(\"order.txt\", \"7\")"
+    },
+    {
+      "id": "Flow.Orders > OrdersClient.FindAsync#1 > IOrders.FindAsync#1",
+      "place": "Couriers.OrdersClient.FindAsync > IOrders.FindAsync#1",
+      "form": "call",
+      "callee": "Couriers.IOrders.FindAsync",
+      "request": "WCF IOrders.FindAsync",
+      "source": "Clients.cs",
+      "line": 24,
+      "quote": "Channel.FindAsync(name)"
+    },
+    {
+      "id": "Flow.Moves",
+      "place": "Couriers.Flow.Moves",
+      "form": "entry",
+      "callee": "Couriers.Flow.Moves",
+      "source": "Flow.cs",
+      "line": 15,
+      "quote": "public async Task Moves(Depot depot, IRates rates)"
+    },
+    {
+      "id": "Flow.Moves > Depot.TakeAsync#1 > ChannelFactory.CreateChannel#1",
+      "place": "Couriers.Depot.TakeAsync > ChannelFactory.CreateChannel#1",
+      "form": "call",
+      "callee": "System.ServiceModel.ChannelFactory.CreateChannel",
+      "source": "Clients.cs",
+      "line": 60,
+      "quote": "factory.CreateChannel()"
+    },
+    {
+      "id": "Flow.Moves > Depot.TakeAsync#1 > IStock.TakeAsync#1",
+      "place": "Couriers.Depot.TakeAsync > IStock.TakeAsync#1",
+      "form": "call",
+      "callee": "Couriers.IStock.TakeAsync",
+      "request": "WCF IStock.TakeAsync",
+      "source": "Clients.cs",
+      "line": 61,
+      "quote": "stock.TakeAsync(name)"
+    },
+    {
+      "id": "Flow.Moves > Depot.PutAsync#1 > IStock.PutAsync#1",
+      "place": "Couriers.Depot.PutAsync > IStock.PutAsync#1",
+      "form": "call",
+      "callee": "Couriers.IStock.PutAsync",
+      "request": "WCF IStock.PutAsync",
+      "source": "Clients.cs",
+      "line": 64,
+      "quote": "_kept.PutAsync(name)"
+    },
+    {
+      "id": "Flow.Moves > Depot.CountAsync#1 > Depot.Fresh.get#1 > ChannelFactory.CreateChannel#1",
+      "place": "Couriers.Depot.Fresh.get > ChannelFactory.CreateChannel#1",
+      "form": "call",
+      "callee": "System.ServiceModel.ChannelFactory.CreateChannel",
+      "source": "Clients.cs",
+      "line": 56,
+      "quote": "factory.CreateChannel()"
+    },
+    {
+      "id": "Flow.Moves > Depot.CountAsync#1 > IStock.CountAsync#1",
+      "place": "Couriers.Depot.CountAsync > IStock.CountAsync#1",
+      "form": "call",
+      "callee": "Couriers.IStock.CountAsync",
+      "request": "WCF IStock.CountAsync",
+      "source": "Clients.cs",
+      "line": 66,
+      "quote": "Fresh.CountAsync()"
+    },
+    {
+      "id": "Flow.Moves > Depot.KeepAsync#1 > IStock.PutAsync#1",
+      "place": "Couriers.Depot.KeepAsync > IStock.PutAsync#1",
+      "form": "call",
+      "callee": "Couriers.IStock.PutAsync",
+      "request": "WCF IStock.PutAsync",
+      "source": "Clients.cs",
+      "line": 68,
+      "quote": "_either.PutAsync(name)"
+    },
+    {
+      "id": "Flow.Moves > Depot.KeepAsync#1 > StoredStock.PutAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Couriers.StoredStock.PutAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Clients.cs",
+      "line": 46,
+      "quote": "File.WriteAllTextAsync(\"put.txt\", name)"
+    },
+    {
+      "id": "Flow.Moves > IRates.TodayAsync#1",
+      "place": "Couriers.Flow.Moves > IRates.TodayAsync#1",
+      "form": "call",
+      "callee": "Couriers.IRates.TodayAsync",
+      "request": "WCF IRates.TodayAsync",
+      "source": "Flow.cs",
+      "line": 21,
+      "quote": "rates.TodayAsync()"
+    },
+    {
+      "id": "Flow.Circles",
+      "place": "Couriers.Flow.Circles",
+      "form": "entry",
+      "callee": "Couriers.Flow.Circles",
+      "source": "Flow.cs",
+      "line": 25,
+      "quote": "public async Task Circles(Rounds rounds, IPost post)"
+    },
+    {
+      "id": "Flow.Circles > Rounds.Down#1",
+      "place": "Couriers.Flow.Circles > Rounds.Down#1",
+      "form": "recursion",
+      "callee": "Couriers.Rounds.Down",
+      "source": "Flow.cs",
+      "line": 27,
+      "quote": "rounds.Down(3)"
+    },
+    {
+      "id": "Flow.Circles > Noted.SendAsync#1 > IPost.SendAsync#1",
+      "place": "Couriers.Noted.SendAsync > IPost.SendAsync#1",
+      "form": "call",
+      "callee": "Couriers.IPost.SendAsync",
+      "source": "Rounds.cs",
+      "line": 24,
+      "quote": "next.SendAsync(text)",
+      "unresolved": "the only implementation read is this very method: another class runs, or it calls itself"
+    },
+    {
+      "id": "Flow.Circles > Noted.SendAsync#1 > Noted.SendAsync#1",
+      "place": "Couriers.Noted.SendAsync > Noted.SendAsync#1",
+      "form": "recursion",
+      "callee": "Couriers.Noted.SendAsync",
+      "source": "Rounds.cs",
+      "line": 24,
+      "quote": "next.SendAsync(text)"
+    }
+  ],
+  "flows": [
+    {
+      "of": "Couriers.Depot.CountAsync",
+      "source": "Clients.cs",
+      "leads": {
+        " > Depot.Fresh.get#1": "Couriers.Depot.Fresh.get"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":66,"calls":[" > Depot.Fresh.get#1"],"next":[4],"throws":[2]},
+        {"line":66,"calls":[" > IStock.CountAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Depot.Fresh.get",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":56,"calls":[" > ChannelFactory.CreateChannel#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Depot.KeepAsync",
+      "source": "Clients.cs",
+      "leads": {
+        " > StoredStock.PutAsync#1": "Couriers.StoredStock.PutAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":68,"maybe":[" > IStock.PutAsync#1"," > StoredStock.PutAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Depot.PutAsync",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":64,"calls":[" > IStock.PutAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Depot.TakeAsync",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":60,"calls":[" > ChannelFactory.CreateChannel#1"],"next":[4],"throws":[2]},
+        {"line":61,"calls":[" > IStock.TakeAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Flow.Circles",
+      "source": "Flow.cs",
+      "leads": {
+        " > Noted.SendAsync#1": "Couriers.Noted.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":27,"calls":[" > Rounds.Down#1"],"next":[4],"throws":[2]},
+        {"line":28,"calls":[" > Rounds.Plain#1"],"next":[5],"throws":[2]},
+        {"line":29,"calls":[" > Noted.SendAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Flow.Moves",
+      "source": "Flow.cs",
+      "leads": {
+        " > Depot.CountAsync#1": "Couriers.Depot.CountAsync",
+        " > Depot.KeepAsync#1": "Couriers.Depot.KeepAsync",
+        " > Depot.PutAsync#1": "Couriers.Depot.PutAsync",
+        " > Depot.TakeAsync#1": "Couriers.Depot.TakeAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":17,"calls":[" > Depot.TakeAsync#1"],"next":[4],"throws":[2]},
+        {"line":18,"calls":[" > Depot.PutAsync#1"],"next":[5],"throws":[2]},
+        {"line":19,"calls":[" > Depot.CountAsync#1"],"next":[6],"throws":[2]},
+        {"line":20,"calls":[" > Depot.KeepAsync#1"],"next":[7],"throws":[2]},
+        {"line":21,"calls":[" > IRates.TodayAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Flow.Orders",
+      "source": "Flow.cs",
+      "leads": {
+        " > OrdersClient.CreateAsync#1": "Couriers.OrdersClient.CreateAsync(int)",
+        " > OrdersClient.FindAsync#1": "Couriers.OrdersClient.FindAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":9,"calls":[" > OrdersClient.CreateAsync#1"],"next":[4],"throws":[2]},
+        {"line":10,"calls":[" > File.WriteAllText#1"],"next":[5],"throws":[2]},
+        {"line":11,"calls":[" > OrdersClient.FindAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.Noted.SendAsync",
+      "source": "Rounds.cs",
+      "leads": {
+        " > Noted.SendAsync#1": "Couriers.Noted.SendAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":24,"calls":[" > IPost.SendAsync#1"],"maybe":[" > Noted.SendAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.OrdersClient.CreateAsync(int)",
+      "source": "Clients.cs",
+      "leads": {
+        " > OrdersClient.CreateAsync#1": "Couriers.OrdersClient.CreateAsync(string)"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":20,"calls":[" > OrdersClient.CreateAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.OrdersClient.CreateAsync(string)",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":18,"calls":[" > IOrders.CreateAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.OrdersClient.FindAsync",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":24,"calls":[" > IOrders.FindAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Couriers.StoredStock.PutAsync",
+      "source": "Clients.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":46,"calls":[" > File.WriteAllTextAsync#1"],"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "StoredStock.TakeAsync",
+      "source": "Clients.cs",
+      "line": 44,
+      "callees": [
+        "System.IO.File.WriteAllTextAsync"
+      ]
+    },
+    {
+      "member": "StoredStock.CountAsync",
+      "source": "Clients.cs",
+      "line": 48,
+      "callees": [
+        "System.IO.File.ReadAllTextAsync"
+      ]
+    },
+    {
+      "member": "Depot.new",
+      "source": "Clients.cs",
+      "line": 53,
+      "callees": [
+        "System.ServiceModel.ChannelFactory.CreateChannel"
+      ]
+    }
+  ]
+}

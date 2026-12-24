@@ -168,6 +168,8 @@
     "System.Net.Http.*Content.*", "System.Net.Http.Json.HttpContentJsonExtensions.*",
     "System.Net.Http.IHttpClientFactory.CreateClient",
     "System.Net.Http.HttpClientFactoryExtensions.CreateClient",
+    "System.ServiceModel.ChannelFactory.CreateChannel",
+    "System.ServiceModel.DuplexChannelFactory.CreateChannel",
     "System.Data.Common.DbDataSource.OpenConnection*", "System.Data.Common.DbDataSource.Create*",
     "System.Data.Common.DbConnection.Open*", "System.Data.Common.DbConnection.Close*",
     "System.Data.Common.DbConnection.Dispose*", "System.Data.Common.DbConnection.CreateCommand",

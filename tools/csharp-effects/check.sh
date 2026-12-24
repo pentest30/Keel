@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the reader on the eight test programs and compares with the inventories in the repository.
+# Runs the reader on the eleven test programs and compares with the inventories in the repository.
 # Each program is copied to a repository of its own, tagged v1: the inventory names that revision.
 # Then changes the accounts program: moved lines keep the ids, a removed call loses its own only.
 # And changes one method of the trips program in five ways: the order read there must change
@@ -44,6 +44,9 @@ copy layers layers
 copy parcels parcels
 copy parcels undeclared
 copy books books
+copy couriers couriers
+copy buses buses
+copy stocks stocks
 copy accounts moved
 find "$work/moved" -name '*.cs' -exec sed -i '1i // One line more.\n' {} +
 copy accounts shorter
@@ -89,6 +92,12 @@ declared=$fixtures/parcels.declared.json \
   read_flow parcels parcels Parcels.csproj Parcels.Flow.Calls Parcels.Flow.Arrives & pids+=($!)
 read_flow undeclared parcels Parcels.csproj Parcels.Flow.Calls Parcels.Flow.Arrives & pids+=($!)
 read_flow books books Books.csproj Books.Flow.Asks Books.Flow.Doubts Books.Shelves.Moves & pids+=($!)
+read_flow couriers couriers Couriers.csproj Couriers.Flow.Orders Couriers.Flow.Moves Couriers.Flow.Circles \
+  & pids+=($!)
+read_flow buses buses Buses.csproj Buses.Flow.Sends Buses.Flow.Buys Buses.Flow.Hurries Buses.Flow.Relays \
+  Buses.Flow.Loses & pids+=($!)
+read_flow stocks stocks Stocks.csproj Stocks.Desk.Reserves Stocks.Desk.Looks Stocks.Desk.Locks \
+  Stocks.Desk.Doubts & pids+=($!)
 trips=()
 for e in Books Chooses Cleans Repeats Together Forgets Waits Hands Reads Commits Sends Twice; do
   trips+=("Trips.Desk.$e")
@@ -111,7 +120,7 @@ read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
-for name in accounts constructs layers parcels books trips detours retakes "${changes[@]/#/trips.}"; do
+for name in accounts constructs layers parcels books couriers buses stocks trips detours retakes "${changes[@]/#/trips.}"; do
   if [ "${1:-}" = --update ]; then
     cp "$work/$name.effects.json" "$fixtures/$name.effects.json"
   fi

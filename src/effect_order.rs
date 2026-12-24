@@ -237,6 +237,8 @@ pub struct Method {
     pub writes: Vec<Write>,
     pub windows: Vec<Window>,
     pub overlaps: Vec<Overlap>,
+    /// The calls from here on down that the catalogue does not know: they may write too.
+    pub may_write: Vec<String>,
 }
 
 /// Where to start reading for an entry.
@@ -244,8 +246,12 @@ pub struct Method {
 pub struct Start {
     pub entry: String,
     /// The entry itself or, when no write follows another there, the methods that its writes
-    /// lead to, and so on down. None: no write follows another anywhere below.
+    /// lead to, and so on down. None: no write is known to follow another anywhere below.
     pub methods: Vec<String>,
+    /// How many calls on its paths the catalogue does not know, and what they call: they may
+    /// write too, what matters most first. With one of them, the absence of a window says nothing.
+    pub unknown: usize,
+    pub may_write: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -627,10 +633,150 @@ pub struct Orders<'a> {
     calls: HashMap<&'a str, &'a Call>,
 }
 
+/// Whether the catalogue leaves open what a call does: it may write. A mediator's send whose
+/// handler is followed does not count, nor a call that a person has said where it leads.
+fn may_write(c: &Call) -> bool {
+    kind_of(c) == "unknown" && !c.handled && c.leads_to.is_empty()
+}
+
+/// Which unknown calls to name first: a send to code that was not found, then what may reach
+/// another program, and last what mostly turns text and streams into values.
+fn weight(c: &Call) -> usize {
+    let mut parts = c.callee.rsplit('.');
+    let name = parts.next().unwrap_or_default();
+    let class = parts.next().unwrap_or_default();
+    let class = &class[..class.find('<').unwrap_or(class.len())];
+    let name = name.strip_suffix("Async").unwrap_or(name);
+    let starts = |of: &[&str]| of.iter().any(|l| c.callee.starts_with(l));
+    if ["Send", "Publish", "Dispatch"].contains(&name) {
+        0
+    } else if c.unresolved.is_some()
+        || starts(&["System.Net."])
+        || ["Client", "Channel", "Proxy"]
+            .iter()
+            .any(|e| class.ends_with(e))
+    {
+        1
+    } else if starts(&[
+        "System.IO.",
+        "System.Text.",
+        "System.Xml.",
+        "Newtonsoft.Json.",
+        "Microsoft.Extensions.Logging.",
+    ]) {
+        3
+    } else {
+        2
+    }
+}
+
+/// Whether a write to a cache that other programs share stays: Redis, `IDistributedCache`,
+/// `HybridCache`. What a program keeps in its own memory goes with it.
+fn stays_in_cache(callee: &str, name: &str) -> bool {
+    let name = name.strip_suffix("Async").unwrap_or(name);
+    if !callee.starts_with("StackExchange.Redis.") {
+        let shared = ["Distributed.", "Hybrid."]
+            .iter()
+            .any(|l| callee.starts_with(&format!("Microsoft.Extensions.Caching.{l}")));
+        return shared && !name.starts_with("Get") && name != "Refresh";
+    }
+    // In doubt a command writes: only these leave everything as it is. A lock goes away.
+    let begins = [
+        "Lock",
+        "HashScan",
+        "HashRandomField",
+        "SetRandomMember",
+        "SortedSetRandomMember",
+        "SortedSetLength",
+        "StreamPending",
+        "StringLongestCommonSubsequence",
+    ];
+    let reads = [
+        "StringGet",
+        "StringGetBit",
+        "StringGetLease",
+        "StringGetRange",
+        "StringGetWithExpiry",
+        "StringLength",
+        "StringBitCount",
+        "StringBitPosition",
+        "HashGet",
+        "HashGetAll",
+        "HashGetLease",
+        "HashExists",
+        "HashKeys",
+        "HashValues",
+        "HashLength",
+        "HashStringLength",
+        "HashFieldGetExpireDateTime",
+        "HashFieldGetTimeToLive",
+        "KeyExists",
+        "KeyType",
+        "KeyTimeToLive",
+        "KeyExpireTime",
+        "KeyIdleTime",
+        "KeyDump",
+        "KeyEncoding",
+        "KeyFrequency",
+        "KeyRefCount",
+        "KeyRandom",
+        "ListRange",
+        "ListGetByIndex",
+        "ListLength",
+        "ListPosition",
+        "ListPositions",
+        "SetMembers",
+        "SetContains",
+        "SetLength",
+        "SetScan",
+        "SetCombine",
+        "SetIntersectionLength",
+        "SortedSetRangeByRank",
+        "SortedSetRangeByRankWithScores",
+        "SortedSetRangeByScore",
+        "SortedSetRangeByScoreWithScores",
+        "SortedSetRangeByValue",
+        "SortedSetRank",
+        "SortedSetScore",
+        "SortedSetScores",
+        "SortedSetScan",
+        "SortedSetCombine",
+        "SortedSetCombineWithScores",
+        "SortedSetIntersectionLength",
+        "StreamRead",
+        "StreamRange",
+        "StreamInfo",
+        "StreamGroupInfo",
+        "StreamConsumerInfo",
+        "StreamLength",
+        "GeoDistance",
+        "GeoHash",
+        "GeoPosition",
+        "GeoRadius",
+        "GeoSearch",
+        "HyperLogLogLength",
+        "Sort",
+        "ScriptEvaluateReadOnly",
+        "DebugObject",
+        "IdentifyEndpoint",
+        "IsConnected",
+        "Ping",
+        "CreateBatch",
+        "CreateTransaction",
+    ];
+    !reads.contains(&name) && !begins.iter().any(|b| name.starts_with(b))
+}
+
 /// Whether what a call does stays when the program stops. In doubt it does.
 fn lasts(c: &Call) -> bool {
     let kind = kind_of(c);
     let name = c.callee.rsplit('.').next().unwrap_or_default();
+    if c.lock.is_some() {
+        return false;
+    }
+    if kind == "cache" {
+        return stays_in_cache(&c.callee, name);
+    }
     // Hangfire and Quartz keep their jobs in a database.
     let job = matches!(kind, "background" | "timer")
         && ["Hangfire.", "Quartz."]
@@ -692,6 +838,10 @@ impl<'a> Orders<'a> {
             calls: inventory
                 .calls
                 .iter()
+                // One place may send what is handled on one path, and what is not on another.
+                .filter(|c| !c.handled)
+                .chain(inventory.calls.iter().filter(|c| c.handled))
+                .rev()
                 .map(|c| (c.place.as_str(), c))
                 .collect(),
         })
@@ -711,11 +861,12 @@ impl<'a> Orders<'a> {
 
     /// The calls that write under a hop, itself or further down, each once.
     fn writes(&self, body: &Body<'a>, hop: &str) -> Vec<&'a Call> {
-        let mut found: Vec<&Call> = self
-            .call(body, hop)
-            .filter(|c| lasts(c))
-            .into_iter()
-            .collect();
+        self.under(body, hop, lasts)
+    }
+
+    /// The calls of a kind under a hop, itself or further down, each once.
+    fn under(&self, body: &Body<'a>, hop: &str, is: fn(&Call) -> bool) -> Vec<&'a Call> {
+        let mut found: Vec<&Call> = self.call(body, hop).filter(|c| is(c)).into_iter().collect();
         let mut seen = HashSet::new();
         let mut next: Vec<&str> = body
             .flow
@@ -730,7 +881,7 @@ impl<'a> Orders<'a> {
                 let own =
                     b.at.keys()
                         .filter_map(|h| self.call(b, h))
-                        .filter(|c| lasts(c));
+                        .filter(|c| is(c));
                 found.extend(own);
                 next.extend(b.flow.leads.values().map(String::as_str));
             }
@@ -1206,7 +1357,10 @@ impl<'a> Orders<'a> {
                 }
             }
         }
+        let doubts = body.at.keys();
+        let doubts = doubts.flat_map(|hop| self.under(body, hop, may_write));
         Some(Method {
+            may_write: ranked(doubts),
             method: body.flow.of.clone(),
             source: body.flow.source.clone(),
             unknown: body.flow.unknown.clone(),
@@ -1277,10 +1431,8 @@ impl<'a> Orders<'a> {
                     .filter_map(|w| leads.get(&format!(" > {}", w.call)))
                     .map(String::as_str),
             );
-            if m.unknown.is_some() && m.writes.len() > 1
-                || !m.windows.is_empty()
-                || !m.overlaps.is_empty()
-            {
+            // One write whose order is not known may be run twice.
+            if m.unknown.is_some() || !m.windows.is_empty() || !m.overlaps.is_empty() {
                 methods.push(m);
             } else {
                 let to = m.writes.iter();
@@ -1306,17 +1458,16 @@ impl<'a> Orders<'a> {
                         None => {}
                     }
                 }
+                let below = self.below(entry);
                 Start {
                     entry: entry.into(),
                     methods: first,
+                    unknown: below.iter().map(|c| &c.place).collect::<HashSet<_>>().len(),
+                    may_write: ranked(below),
                 }
             })
             .collect();
-        let unknown = self
-            .inventory
-            .calls
-            .iter()
-            .filter(|c| kind_of(c) == "unknown");
+        let unknown = self.inventory.calls.iter().filter(|c| may_write(c));
         Report {
             program: self.inventory.program.clone(),
             commit: self.inventory.commit.clone(),
@@ -1335,7 +1486,31 @@ impl<'a> Orders<'a> {
     }
 }
 
+/// What some calls call, each once, what matters most first.
+fn ranked<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Vec<String> {
+    let all: BTreeSet<(usize, &str)> = calls
+        .into_iter()
+        .map(|c| (weight(c), c.callee.as_str()))
+        .collect();
+    all.into_iter().map(|(_, callee)| callee.into()).collect()
+}
+
 impl Orders<'_> {
+    /// The unknown calls on the paths of an entry.
+    fn below(&self, entry: &str) -> Vec<&Call> {
+        let calls = &self.inventory.calls;
+        let place = self.bodies[entry].flow.place();
+        let ids: Vec<String> = calls
+            .iter()
+            .filter(|c| c.form == Form::Entry && c.place == place)
+            .map(|c| format!("{} > ", c.id))
+            .collect();
+        calls
+            .iter()
+            .filter(|c| may_write(c) && ids.iter().any(|id| c.id.starts_with(id)))
+            .collect()
+    }
+
     /// The methods of the report that have this name, whole or its last parts: one per class it
     /// runs for.
     pub fn named(&self, r: &Report, name: &str) -> Vec<Method> {
@@ -1354,7 +1529,9 @@ impl Orders<'_> {
 
 /// The name of a method, without the class it runs for.
 fn place(method: &str) -> &str {
-    let end = [" as ", " after "].iter().filter_map(|w| method.find(w));
+    let end = [" as ", " given ", " after "]
+        .iter()
+        .filter_map(|w| method.find(w));
     &method[..end.min().unwrap_or(method.len())]
 }
 
@@ -1439,7 +1616,7 @@ fn block(out: &mut String, m: &Method, all: bool) {
         for e in w
             .effects
             .iter()
-            .filter(|e| !e.callee.ends_with(&bare(&w.call)))
+            .filter(|e| e.kind == "cache" || !e.callee.ends_with(&bare(&w.call)))
         {
             let _ = writeln!(
                 out,
@@ -1523,7 +1700,15 @@ fn block(out: &mut String, m: &Method, all: bool) {
         );
     }
     if m.windows.is_empty() && m.overlaps.is_empty() && m.unknown.is_none() {
-        let _ = writeln!(out, "  No write follows another here");
+        let said = if m.may_write.is_empty() {
+            "No write follows another here".into()
+        } else {
+            format!(
+                "Cannot conclude here: no write is known to follow another, but these calls are unknown and may write: {}",
+                first_of(&m.may_write)
+            )
+        };
+        let _ = writeln!(out, "  {said}");
     }
     for o in &m.overlaps {
         let _ = writeln!(
@@ -1534,6 +1719,53 @@ fn block(out: &mut String, m: &Method, all: bool) {
             o.why
         );
     }
+}
+
+/// The first names of a list, and how many are left.
+fn first_of(names: &[String]) -> String {
+    let told = names[..names.len().min(5)].join(", ");
+    match names.len() - names.len().min(5) {
+        0 => told,
+        left => format!("{told} and {left} more"),
+    }
+}
+
+/// What can be said of an entry before any method is told. `short`: where its windows are, too.
+fn opening(s: &Start, short: bool) -> Option<String> {
+    let itself = matches!(&s.methods[..], [only] if *only == s.entry);
+    let below = s.methods.join(", ");
+    if s.unknown == 0 {
+        return match &s.methods[..] {
+            _ if itself || !short => None,
+            [] => Some(format!(
+                "No write follows another in {}, nor in what it calls.",
+                s.entry
+            )),
+            _ => Some(format!(
+                "No write follows another in {} itself. It leads to {below}.",
+                s.entry
+            )),
+        };
+    }
+    let known = match &s.methods[..] {
+        _ if itself => "windows may be missing, since",
+        [] => "no write is known to follow another, but",
+        _ => "no write is known to follow another in it, but",
+    };
+    let calls = if s.unknown == 1 {
+        "1 call on its paths is".into()
+    } else {
+        format!("{} calls on its paths are", s.unknown)
+    };
+    let mut said = format!(
+        "Cannot conclude for {}: {known} {calls} unknown and may write: {}.",
+        s.entry,
+        first_of(&s.may_write)
+    );
+    if short && !itself && !s.methods.is_empty() {
+        let _ = write!(said, " It leads to {below}.");
+    }
+    Some(said)
 }
 
 /// What the text tells: the methods where the entries start in full and a line for each other
@@ -1551,7 +1783,7 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
     let overlaps: usize = r.methods.iter().map(|m| m.overlaps.len()).sum();
     let _ = writeln!(
         out,
-        "{} methods with several writes, {total} windows between two of them, {overlaps} orders unknown. {} other methods write, with no write after another.",
+        "{} methods with several writes, {total} windows between two of them, {overlaps} orders unknown. {} other methods write, with no known write after another.",
         r.methods.len(),
         r.quiet.len()
     );
@@ -1571,13 +1803,10 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
                 total - told
             );
         }
-        for s in &r.starts {
-            let said = match &s.methods[..] {
-                [] => format!("{}, nor in what it calls.", s.entry),
-                [only] if *only == s.entry => continue,
-                below => format!("{} itself. It leads to {}.", s.entry, below.join(", ")),
-            };
-            let _ = writeln!(out, "No write follows another in {said}");
+    }
+    if asked.is_none() {
+        for said in r.starts.iter().filter_map(|s| opening(s, !all)) {
+            let _ = writeln!(out, "{said}");
         }
     }
     for m in full {

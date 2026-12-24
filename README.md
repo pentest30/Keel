@@ -643,6 +643,8 @@ the .NET 10 SDK; Keel does not.
 stops, it tells what runs before what, on which conditions, and what can stop the program between two
 of them. It reads the ways through the code, not a run: a window it shows is not a defect. The method of
 the entry is told in full, the others take one line each: `--method <name>` tells one, `--all` everything.
+Calls that Keel does not know may write too: when an entry reaches some, the report starts by saying that
+it cannot conclude, how many they are, and which matter most.
 
 ## Simulation and comparison (M4)
 
