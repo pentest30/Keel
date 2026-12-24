@@ -1,0 +1,1115 @@
+{
+  "format": 1,
+  "program": "retakes",
+  "commit": "v1",
+  "entries": [
+    "Retakes.Desk.Passes",
+    "Retakes.Desk.Moves",
+    "Retakes.Desk.Posts",
+    "Retakes.Desk.Settles",
+    "Retakes.Desk.Keeps",
+    "Retakes.Desk.Each",
+    "Retakes.Desk.Both",
+    "Retakes.Desk.Once",
+    "Retakes.Desk.Either"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 1,
+    "methods_reached": 14,
+    "properties": 2,
+    "operators": 0,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Desk.Passes",
+      "place": "Retakes.Desk.Passes",
+      "form": "entry",
+      "callee": "Retakes.Desk.Passes",
+      "source": "Desk.cs",
+      "line": 11,
+      "quote": "public Task Passes(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 16,
+      "end_line": 22,
+      "quote": "ExecuteAsync(async token => { await using var scope = await db.BeginTransactionAsync(token); await store.HoldAsync(seat, token); await store.SellAsync(seat, tok"
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Moves > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "scope = await db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Moves > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 117,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 119,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Passes > Desk.Moves#1 > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Moves > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 21,
+      "quote": "scope.CommitAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves",
+      "place": "Retakes.Desk.Moves",
+      "form": "entry",
+      "callee": "Retakes.Desk.Moves",
+      "source": "Desk.cs",
+      "line": 14,
+      "quote": "public async Task Moves(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Moves > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 16,
+      "end_line": 22,
+      "quote": "ExecuteAsync(async token => { await using var scope = await db.BeginTransactionAsync(token); await store.HoldAsync(seat, token); await store.SellAsync(seat, tok"
+    },
+    {
+      "id": "Desk.Moves > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Moves > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "scope = await db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Moves > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 117,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 119,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Moves > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Moves > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 21,
+      "quote": "scope.CommitAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Posts",
+      "place": "Retakes.Desk.Posts",
+      "form": "entry",
+      "callee": "Retakes.Desk.Posts",
+      "source": "Desk.cs",
+      "line": 26,
+      "quote": "public async Task Posts(string seat, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Posts > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Posts > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 28,
+      "quote": "pipeline.ExecuteAsync(async token => await bank.ChargeAsync(fare, token), stop)"
+    },
+    {
+      "id": "Desk.Posts > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Retakes.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)",
+      "given_to": [
+        "Retakes.Desk.Posts > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Posts > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Retakes.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "new StringContent(fare.ToString())",
+      "given_to": [
+        "Retakes.Desk.Posts > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Posts > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Retakes.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "fare.ToString()",
+      "given_to": [
+        "Retakes.Desk.Posts > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Posts > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 117,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Posts > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 119,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Settles",
+      "place": "Retakes.Desk.Settles",
+      "form": "entry",
+      "callee": "Retakes.Desk.Settles",
+      "source": "Desk.cs",
+      "line": 33,
+      "quote": "public async Task Settles(string seat, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Settles > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 35,
+      "end_line": 44,
+      "quote": "ExecuteAsync(async token => { await using (var scope = await db.BeginTransactionAsync(token)) { await store.HoldAsync(seat, token); await scope.CommitAsync(toke"
+    },
+    {
+      "id": "Desk.Settles > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Settles > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 37,
+      "quote": "scope = await db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Settles > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 37,
+      "quote": "db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Settles > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 40,
+      "quote": "scope.CommitAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Retakes.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Retakes.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "new StringContent(fare.ToString())",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Settles > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Retakes.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "fare.ToString()",
+      "given_to": [
+        "Retakes.Desk.Settles > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Keeps",
+      "place": "Retakes.Desk.Keeps",
+      "form": "entry",
+      "callee": "Retakes.Desk.Keeps",
+      "source": "Desk.cs",
+      "line": 48,
+      "quote": "public async Task Keeps(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Keeps > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Keeps > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 50,
+      "quote": "scope = await db.BeginTransactionAsync(stop)"
+    },
+    {
+      "id": "Desk.Keeps > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Keeps > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 50,
+      "quote": "db.BeginTransactionAsync(stop)"
+    },
+    {
+      "id": "Desk.Keeps > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Keeps > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 51,
+      "quote": "pipeline.ExecuteAsync(async token => await store.HoldAsync(seat, token), stop)"
+    },
+    {
+      "id": "Desk.Keeps > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Keeps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Keeps > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Keeps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Keeps > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Keeps > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 52,
+      "quote": "scope.CommitAsync(stop)"
+    },
+    {
+      "id": "Desk.Each",
+      "place": "Retakes.Desk.Each",
+      "form": "entry",
+      "callee": "Retakes.Desk.Each",
+      "source": "Desk.cs",
+      "line": 56,
+      "quote": "public async Task Each(string[] seats, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Each > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Each > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 60,
+      "quote": "scope = await db.BeginTransactionAsync(stop)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Each > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Each > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 60,
+      "quote": "db.BeginTransactionAsync(stop)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Each > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "loop": true
+    },
+    {
+      "id": "Desk.Each > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Each > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Each > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 62,
+      "quote": "scope.CommitAsync(stop)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Both",
+      "place": "Retakes.Desk.Both",
+      "form": "entry",
+      "callee": "Retakes.Desk.Both",
+      "source": "Desk.cs",
+      "line": 67,
+      "quote": "public async Task Both(string seat, decimal fare, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 77,
+      "end_line": 83,
+      "quote": "ExecuteAsync(async token => { await using var scope = await db.BeginTransactionAsync(token); await store.SellAsync(seat, token); await store.HoldAsync(seat, tok"
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Swaps > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 79,
+      "quote": "scope = await db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Swaps > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 79,
+      "quote": "db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 117,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 119,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Desk.Swaps#1 > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Swaps > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 82,
+      "quote": "scope.CommitAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Swaps > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Both > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Retakes.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)"
+    },
+    {
+      "id": "Desk.Both > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Retakes.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "new StringContent(fare.ToString())"
+    },
+    {
+      "id": "Desk.Both > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Retakes.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "fare.ToString()"
+    },
+    {
+      "id": "Desk.Once",
+      "place": "Retakes.Desk.Once",
+      "form": "entry",
+      "callee": "Retakes.Desk.Once",
+      "source": "Desk.cs",
+      "line": 73,
+      "quote": "public Task Once(string seat, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Once > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Once > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Either",
+      "place": "Retakes.Desk.Either",
+      "form": "entry",
+      "callee": "Retakes.Desk.Either",
+      "source": "Desk.cs",
+      "line": 87,
+      "quote": "public async Task Either(string seat, decimal fare, bool dear, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Either > Desk.Charges#1 > Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+      "place": "Retakes.Bank.ChargeAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "http.PostAsync(\"/charges\", new StringContent(fare.ToString()), stop)"
+    },
+    {
+      "id": "Desk.Either > Desk.Charges#1 > Bank.ChargeAsync#1 > StringContent.new#1",
+      "place": "Retakes.Bank.ChargeAsync > StringContent.new#1",
+      "form": "call",
+      "callee": "System.Net.Http.StringContent.new",
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "new StringContent(fare.ToString())"
+    },
+    {
+      "id": "Desk.Either > Desk.Charges#1 > Bank.ChargeAsync#1 > Decimal.ToString#1",
+      "place": "Retakes.Bank.ChargeAsync > Decimal.ToString#1",
+      "form": "call",
+      "callee": "System.Decimal.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Desk.cs",
+      "line": 126,
+      "quote": "fare.ToString()"
+    },
+    {
+      "id": "Desk.Either > Desk.Charges#1 > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 117,
+      "quote": "db.CreateCommand()"
+    },
+    {
+      "id": "Desk.Either > Desk.Charges#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 119,
+      "quote": "command.ExecuteNonQueryAsync(stop)"
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > ResiliencePipeline.ExecuteAsync#1",
+      "place": "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Polly.ResiliencePipeline.ExecuteAsync",
+      "source": "Desk.cs",
+      "line": 16,
+      "end_line": 22,
+      "quote": "ExecuteAsync(async token => { await using var scope = await db.BeginTransactionAsync(token); await store.HoldAsync(seat, token); await store.SellAsync(seat, tok"
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > DbTransaction.DisposeAsync#1",
+      "place": "Retakes.Desk.Moves > DbTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.DisposeAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "scope = await db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > DbConnection.BeginTransactionAsync#1",
+      "place": "Retakes.Desk.Moves > DbConnection.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.BeginTransactionAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "db.BeginTransactionAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > Store.HoldAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.HoldAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 110,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.HoldAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 112,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > Store.SellAsync#1 > DbConnection.CreateCommand#1",
+      "place": "Retakes.Store.SellAsync > DbConnection.CreateCommand#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbConnection.CreateCommand",
+      "source": "Desk.cs",
+      "line": 117,
+      "quote": "db.CreateCommand()",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+      "place": "Retakes.Store.SellAsync > DbCommand.ExecuteNonQueryAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbCommand.ExecuteNonQueryAsync",
+      "source": "Desk.cs",
+      "line": 119,
+      "quote": "command.ExecuteNonQueryAsync(stop)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Desk.Either > Desk.Moves#1 > DbTransaction.CommitAsync#1",
+      "place": "Retakes.Desk.Moves > DbTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "System.Data.Common.DbTransaction.CommitAsync",
+      "source": "Desk.cs",
+      "line": 21,
+      "quote": "scope.CommitAsync(token)",
+      "given_to": [
+        "Retakes.Desk.Moves > ResiliencePipeline.ExecuteAsync#1"
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "of": "Retakes.Bank.ChargeAsync",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":126,"calls":[" > Decimal.ToString#1"],"next":[4],"throws":[2]},
+        {"line":126,"calls":[" > StringContent.new#1"],"next":[5],"throws":[2]},
+        {"line":126,"calls":[" > HttpClient.PostAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Both",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Retakes.Bank.ChargeAsync",
+        " > Desk.Swaps#1": "Retakes.Desk.Swaps"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":69,"calls":[" > Desk.Swaps#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":70,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Charges",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Retakes.Bank.ChargeAsync",
+        " > Store.SellAsync#1": "Retakes.Store.SellAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":101,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":102,"calls":[" > Store.SellAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Each",
+      "source": "Desk.cs",
+      "leads": {
+        " > Store.HoldAsync#1": "Retakes.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":58,"test":"foreach (var seat in seats)","is":["an item","no more"],"loop":true,"next":[4,1]},
+        {"line":60,"calls":[" > DbConnection.BeginTransactionAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":61,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[6],"throws":[9]},
+        {"line":62,"calls":[" > DbTransaction.CommitAsync#1"],"cancel":true,"next":[7],"throws":[9]},
+        {"line":60,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[8],"throws":[2]},
+        {"again":true,"next":[3]},
+        {"line":60,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[10],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Either",
+      "source": "Desk.cs",
+      "leads": {
+        " > Desk.Charges#1": "Retakes.Desk.Charges",
+        " > Desk.Moves#1": "Retakes.Desk.Moves"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":89,"test":"dear","is":["true","false"],"next":[4,5]},
+        {"line":91,"calls":[" > Desk.Charges#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":95,"calls":[" > Desk.Moves#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Keeps",
+      "source": "Desk.cs",
+      "leads": {
+        " > Store.HoldAsync#1": "Retakes.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":50,"calls":[" > DbConnection.BeginTransactionAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":51,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[5],"throws":[11]},
+        {"next":[6,8]},
+        {"line":51,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[7],"throws":[13,11]},
+        {"next":[8,13]},
+        {"line":51,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[9],"throws":[11]},
+        {"line":52,"calls":[" > DbTransaction.CommitAsync#1"],"cancel":true,"next":[10],"throws":[11]},
+        {"line":50,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[1],"throws":[2]},
+        {"line":50,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[12],"throws":[2]},
+        {"throws":[2]},
+        {"again":true,"next":[6]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Moves",
+      "source": "Desk.cs",
+      "leads": {
+        " > Store.HoldAsync#1": "Retakes.Store.HoldAsync",
+        " > Store.SellAsync#1": "Retakes.Store.SellAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":16,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[4],"throws":[2]},
+        {"next":[5,11]},
+        {"line":18,"calls":[" > DbConnection.BeginTransactionAsync#1"],"cancel":true,"next":[6],"throws":[12,2]},
+        {"line":19,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[7],"throws":[13]},
+        {"line":20,"calls":[" > Store.SellAsync#1"],"cancel":true,"next":[8],"throws":[13]},
+        {"line":21,"calls":[" > DbTransaction.CommitAsync#1"],"cancel":true,"next":[9],"throws":[13]},
+        {"line":18,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[10],"throws":[12,2]},
+        {"next":[11,12]},
+        {"line":16,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[1],"throws":[2]},
+        {"again":true,"next":[5]},
+        {"line":18,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[14],"throws":[12,2]},
+        {"throws":[12,2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Once",
+      "source": "Desk.cs",
+      "leads": {
+        " > Store.HoldAsync#1": "Retakes.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":73,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Passes",
+      "source": "Desk.cs",
+      "leads": {
+        " > Desk.Moves#1": "Retakes.Desk.Moves"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":11,"calls":[" > Desk.Moves#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Posts",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Retakes.Bank.ChargeAsync",
+        " > Store.SellAsync#1": "Retakes.Store.SellAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":28,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[4],"throws":[2]},
+        {"next":[5,7]},
+        {"line":28,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[6],"throws":[9,2]},
+        {"next":[7,9]},
+        {"line":28,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[8],"throws":[2]},
+        {"line":29,"calls":[" > Store.SellAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"again":true,"next":[5]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Settles",
+      "source": "Desk.cs",
+      "leads": {
+        " > Bank.ChargeAsync#1": "Retakes.Bank.ChargeAsync",
+        " > Store.HoldAsync#1": "Retakes.Store.HoldAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":35,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[4],"throws":[2]},
+        {"next":[5,11]},
+        {"line":37,"calls":[" > DbConnection.BeginTransactionAsync#1"],"cancel":true,"next":[6],"throws":[12,2]},
+        {"line":39,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[7],"throws":[13]},
+        {"line":40,"calls":[" > DbTransaction.CommitAsync#1"],"cancel":true,"next":[8],"throws":[13]},
+        {"line":37,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[9],"throws":[12,2]},
+        {"line":43,"calls":[" > Bank.ChargeAsync#1"],"cancel":true,"next":[10],"throws":[12,2]},
+        {"next":[11,12]},
+        {"line":35,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[1],"throws":[2]},
+        {"again":true,"next":[5]},
+        {"line":37,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[14],"throws":[12,2]},
+        {"throws":[12,2]}
+      ]
+    },
+    {
+      "of": "Retakes.Desk.Swaps",
+      "source": "Desk.cs",
+      "leads": {
+        " > Store.HoldAsync#1": "Retakes.Store.HoldAsync",
+        " > Store.SellAsync#1": "Retakes.Store.SellAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":77,"calls":[" > ResiliencePipeline.ExecuteAsync#1"],"later":"it runs the function it is given","cancel":true,"next":[4],"throws":[2]},
+        {"next":[5,11]},
+        {"line":79,"calls":[" > DbConnection.BeginTransactionAsync#1"],"cancel":true,"next":[6],"throws":[12,2]},
+        {"line":80,"calls":[" > Store.SellAsync#1"],"cancel":true,"next":[7],"throws":[13]},
+        {"line":81,"calls":[" > Store.HoldAsync#1"],"cancel":true,"next":[8],"throws":[13]},
+        {"line":82,"calls":[" > DbTransaction.CommitAsync#1"],"cancel":true,"next":[9],"throws":[13]},
+        {"line":79,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[10],"throws":[12,2]},
+        {"next":[11,12]},
+        {"line":77,"over":[" > ResiliencePipeline.ExecuteAsync#1"],"next":[1],"throws":[2]},
+        {"again":true,"next":[5]},
+        {"line":79,"calls":[" > DbTransaction.DisposeAsync#1"],"next":[14],"throws":[12,2]},
+        {"throws":[12,2]}
+      ]
+    },
+    {
+      "of": "Retakes.Store.HoldAsync",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":110,"calls":[" > DbConnection.CreateCommand#1"],"next":[4],"throws":[2]},
+        {"line":112,"calls":[" > DbCommand.ExecuteNonQueryAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Retakes.Store.SellAsync",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":117,"calls":[" > DbConnection.CreateCommand#1"],"next":[4],"throws":[2]},
+        {"line":119,"calls":[" > DbCommand.ExecuteNonQueryAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": []
+}

@@ -117,13 +117,17 @@ USAGE:
                                     commit. --map adds the events to record at each effect, for
                                     a replay. Exit code: 0 if every effect is decided, 2
                                     otherwise. No verdict changes.
-  keel sketch order <effects> [--pairs] [--json]
+  keel sketch order <effects> [--method <name>] [--all] [--pairs] [--json]
                                     What runs before what among the lasting writes of an
-                                    inventory (docs/effects-format.md): per method, the writes
+                                    inventory (docs/effects-format.md): the writes of the entry
                                     and their conditions, the windows between two writes with
                                     what can stop the program there, and the orders the reader
-                                    does not know. --pairs: every two writes of each entry, by
-                                    their ids. No sketch is needed, and no verdict changes.
+                                    does not know; then a line for each other method. --method:
+                                    that method, by its name or the end of it. --all: every
+                                    method, and the windows that only a retry of a transaction
+                                    gives. --pairs: every two writes of each entry, by their
+                                    ids. --json: always everything. No sketch is needed, and
+                                    no verdict changes.
   keel sketch check <file>          Reads a sketch file (docs/sketch-format.md) and lists
                                     every error with the path of its field, or says how many
                                     designs, kinds of step and hypotheses it has.
@@ -1376,23 +1380,33 @@ fn sketch_replay(args: &[String]) -> ExitCode {
     }
 }
 
-/// `keel sketch order <effects> [--pairs] [--json]`: the order and the conditions of the
+/// `keel sketch order <effects> [--method <name>] [--all] [--pairs] [--json]`: the order and the conditions of the
 /// lasting writes. Exit code 0, or 1 on an input error: a window is not a defect.
 fn sketch_order(args: &[String]) -> ExitCode {
     use keel::effect_order::{Before, Orders, render};
-    let (options, files): (Vec<_>, Vec<_>) = args.iter().partition(|a| a.starts_with("--"));
-    let wrong = options
-        .iter()
-        .find(|o| !["--pairs", "--json"].contains(&o.as_str()));
-    let ([file], None) = (&files[..], wrong) else {
-        let wrong = wrong.map_or_else(
-            || "keel sketch order takes an inventory".to_string(),
-            |o| format!("unknown option {o}"),
-        );
+    let (mut options, mut files, mut method) = (Vec::new(), Vec::new(), None);
+    let mut wrong = None;
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--method" => match rest.next().filter(|n| !n.starts_with("--")) {
+                Some(name) => method = Some(name),
+                None => wrong = Some("--method takes the name of a method".to_string()),
+            },
+            "--all" | "--pairs" | "--json" => options.push(a.as_str()),
+            o if o.starts_with("--") => wrong = Some(format!("unknown option {o}")),
+            _ => files.push(a),
+        }
+    }
+    let has = |option: &str| options.contains(&option);
+    if has("--json") && (has("--all") || method.is_some()) {
+        wrong = Some("--json always gives everything: --all and --method are for the text".into());
+    }
+    let ([file], None) = (&files[..], &wrong) else {
+        let wrong = wrong.unwrap_or_else(|| "keel sketch order takes an inventory".into());
         eprintln!("{wrong}\n\n{USAGE}");
         return ExitCode::from(1);
     };
-    let has = |option: &str| options.iter().any(|o| *o == option);
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) => {
@@ -1427,7 +1441,17 @@ fn sketch_order(args: &[String]) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    print!("{}", render(&report));
+    let asked = method.map(|name| orders.named(&report, name));
+    if let (Some(name), Some([])) = (method, asked.as_deref()) {
+        let all = report.methods.iter().map(|m| &m.method);
+        let all: Vec<&str> = all.chain(&report.quiet).map(String::as_str).collect();
+        eprintln!("no method that writes has the name {name}. Those that write:");
+        for m in all {
+            eprintln!("  {m}");
+        }
+        return ExitCode::from(1);
+    }
+    print!("{}", render(&report, asked.as_deref(), has("--all")));
     for p in pairs.into_iter().flatten() {
         let order = match &p.order {
             Before::Always => "always before".to_string(),

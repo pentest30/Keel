@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the reader on the seven test programs and compares with the inventories in the repository.
+# Runs the reader on the eight test programs and compares with the inventories in the repository.
 # Each program is copied to a repository of its own, tagged v1: the inventory names that revision.
 # Then changes the accounts program: moved lines keep the ids, a removed call loses its own only.
 # And changes one method of the trips program in five ways: the order read there must change
@@ -68,6 +68,7 @@ $2
 }
 copy trips trips
 copy detours detours
+copy retakes retakes
 change swapped "s/$charge/@/; s/$print/$charge/; s/@/$print/"
 change leaves "s/$print/if (fare > 900) { return \"dear\"; }\n        &/"
 change forgotten "s/$hold/_ = store.HoldAsync(seat, stop);/"
@@ -98,6 +99,11 @@ for e in Breaks Closes Returns Jumps Falls Rings Gathers Peeks Picks Retries Nes
   detours+=("Detours.Desk.$e")
 done
 read_flow detours detours Detours.csproj "${detours[@]}" & pids+=($!)
+retakes=()
+for e in Passes Moves Posts Settles Keeps Each Both Once Either; do
+  retakes+=("Retakes.Desk.$e")
+done
+read_flow retakes retakes Retakes.csproj "${retakes[@]}" & pids+=($!)
 for c in "${changes[@]}"; do
   read_flow "trips.$c" trips Trips.csproj Trips.Desk.Books & pids+=($!)
 done
@@ -105,7 +111,7 @@ read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
-for name in accounts constructs layers parcels books trips detours "${changes[@]/#/trips.}"; do
+for name in accounts constructs layers parcels books trips detours retakes "${changes[@]/#/trips.}"; do
   if [ "${1:-}" = --update ]; then
     cp "$work/$name.effects.json" "$fixtures/$name.effects.json"
   fi

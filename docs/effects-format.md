@@ -9,7 +9,7 @@ dotnet run --project tools/csharp-effects -- <project.csproj> --entry <Namespace
            [--declared <file>] [--out <file>] [--framework <tfm>] [--commit <revision>]
            [--program <name>] [--max-calls <n>]
 keel sketch effects <sketch> <links> <effects> [<repository>] [--map <map>] [--json]
-keel sketch order <effects> [--pairs] [--json]
+keel sketch order <effects> [--method <name>] [--all] [--pairs] [--json]
 ```
 
 - **The reader** (`tools/csharp-effects`, .NET 10 SDK) reads the C# and writes the inventory. Keel
@@ -20,8 +20,8 @@ An example: the program in `tests/fixtures/effects/accounts/`, its inventory and
 and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, beside it, holds the
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
 `parcels/` holds calls whose code the reader cannot find, and `parcels.declared.json` where they lead.
-`books/` holds requests that a mediator takes to their handlers. `trips/` and `detours/` hold writes
-whose order is to be told (section 7).
+`books/` holds requests that a mediator takes to their handlers. `trips/`, `detours/` and `retakes/` hold
+writes whose order is to be told (section 7).
 
 ## 1. Reading a flow
 
@@ -308,12 +308,19 @@ that the step models the effect well.
 ## 7. Order, conditions and windows
 
 ```
-keel sketch order <effects> [--pairs] [--json]
+keel sketch order <effects> [--method <name>] [--all] [--pairs] [--json]
 ```
 
 Needs only the inventory. It looks at the **lasting writes**: what stays when the program stops. These
 are the kinds `http`, `db.write`, `message.publish`, `message.consume` and `file`, less the calls that
 only read by their name or their verb, and the jobs that Hangfire and Quartz keep.
+
+The method of each entry is told in full. Then each other method where a write may follow another takes
+one line: its file, the line of its first write, how many writes and windows. When no write follows
+another in the entry itself, the methods that its writes lead to are told in full instead, and the report
+says so.
+`--method <name>` tells one method, by its name or the end of it. `--all` tells every method and every
+window.
 
 ```
 Trips.Desk.Books  (Desk.cs)
@@ -347,12 +354,31 @@ Trips.Desk.Books  (Desk.cs)
   `{ get; set; }` property is neither). **The process can stop in every window**, and the second write
   can fail: neither is repeated on each line. A window is not a defect: whether what is left half done
   is repaired later is for the reader of the report to say.
-- **Marks on a window**: `after an exception`, `from one turn to the next`, `in the transaction opened
-  line n, if both writes use it`. The method opens that transaction before the first write and commits
+- **Marks on a window**: `after an exception`, `from one turn to the next`, `if both writes use it, in the
+  transaction opened line n`. The method opens that transaction before the first write and commits
   it after the second, on every way between the two: when a retry gives another way, the mark is not
   there. **Whether both writes use it is not checked**: another module may commit on its own.
 
-`--pairs` gives every two writes of each entry by their ids. Exit code: 0, or 1 on an input error.
+- **Windows counted, not told.** A library may run a function again when it fails (Polly, the execution
+  strategies of Entity Framework). When this function opens the transaction of the first write, and no
+  other way leads to the second, the window takes no line of its own: they share one, with their number
+  and their letters. **This does not say that they are harmless**: a write may commit on its own, and the
+  first run may have committed before it was run again. A retry without a transaction is told like any
+  window: a request sent twice is one of them.
+
+```
+Retakes.Desk.Moves  (Desk.cs)
+  A  line 19   Store.HoldAsync#1
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:112
+  B  line 20   Store.SellAsync#1
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:119
+  A then B, always; if both writes use it, in the transaction opened line 18
+  2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
+```
+
+`--pairs` gives every two writes of each entry by their ids. `--json` always gives everything: `retry` on a
+window is the line of the transaction that is run again, and `starts` says where each entry is told. Exit
+code: 0, or 1 on an input error or when no method has the name asked for.
 
 A method in `flows` has `of` (its name, and what it runs for when that changes what it calls), `place`
 (its name alone, when that differs), `source`, `leads` (the flow that each hop leads to), `points`,

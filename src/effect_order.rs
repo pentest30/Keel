@@ -213,6 +213,9 @@ pub struct Window {
     pub next_turn: bool,
     /// The line where the transaction around both is opened.
     pub transaction: Option<u32>,
+    /// Every way between them runs again the function that opens the transaction of the first
+    /// one: the line where it is opened. What commits on its own is kept all the same.
+    pub retry: Option<u32>,
     pub stops: Vec<Stop>,
 }
 
@@ -236,12 +239,22 @@ pub struct Method {
     pub overlaps: Vec<Overlap>,
 }
 
+/// Where to start reading for an entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Start {
+    pub entry: String,
+    /// The entry itself or, when no write follows another there, the methods that its writes
+    /// lead to, and so on down. None: no write follows another anywhere below.
+    pub methods: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub program: String,
     pub commit: String,
     pub sha256: String,
     pub entries: Vec<String>,
+    pub starts: Vec<Start>,
     /// The methods where a lasting write may follow another; callers before what they call.
     pub methods: Vec<Method>,
     /// The other methods that write: once, or one write or another.
@@ -275,6 +288,14 @@ impl States {
             _ => None,
         }
     }
+}
+
+/// The transactions of a method, point by point.
+struct Transactions {
+    /// The line that opened the one that is open here, whatever the way.
+    open: Vec<Option<u32>>,
+    opens: Vec<bool>,
+    closes: HashSet<usize>,
 }
 
 struct Body<'a> {
@@ -874,7 +895,7 @@ impl<'a> Orders<'a> {
     }
 
     /// The line of the transaction that is open on every way to a point.
-    fn transactions(&self, body: &Body<'a>) -> (Vec<Option<u32>>, HashSet<usize>) {
+    fn transactions(&self, body: &Body<'a>) -> Transactions {
         let points = body.points();
         let kind = |p: &Point, names: &[&str]| {
             p.hops()
@@ -919,12 +940,13 @@ impl<'a> Orders<'a> {
                     .map(|t| (*t, failed.0, failed.1)),
             );
         }
-        (
-            (0..points.len())
+        Transactions {
+            open: (0..points.len())
                 .map(|p| (at[p] == 2).then_some(line[p]))
                 .collect(),
+            opens,
             closes,
-        )
+        }
     }
 
     fn windows(&self, body: &Body<'a>, writers: &[&'a str]) -> Vec<Window> {
@@ -948,7 +970,14 @@ impl<'a> Orders<'a> {
         };
         let from_near = back(n, near);
         let from_all = back(n, |p| points[p].all().collect());
-        let (open, closes) = self.transactions(body);
+        let Transactions {
+            open,
+            opens,
+            closes,
+        } = self.transactions(body);
+        // Where a function starts again because it failed: a loop is not thrown into its next turn.
+        let thrown: HashSet<usize> = points.iter().flat_map(|p| &p.throws).copied().collect();
+        let retakes = |p: usize| points[p].again && thrown.contains(&p);
         let mut found = Vec::new();
         for a in writers {
             let start = over_exits(body, a);
@@ -1051,6 +1080,20 @@ impl<'a> Orders<'a> {
                     body.held(a).iter().all(|p| open[*p].is_some())
                         && !between.iter().any(|p| closes.contains(p))
                 });
+                // Without the points of `closed`, whether a way is left.
+                let left = |closed: &dyn Fn(usize) -> bool| {
+                    let free = |all: Vec<usize>| -> Vec<usize> {
+                        all.into_iter().filter(|p| !closed(*p)).collect()
+                    };
+                    let seen = reached(n, free(start.clone()), |p| free(near(p)));
+                    to.iter().any(|p| seen[*p])
+                };
+                let held = body.held(a);
+                let retry = held.first().and_then(|p| open[*p]).filter(|line| {
+                    held.iter().all(|p| open[*p] == Some(*line))
+                        && !left(&retakes)
+                        && !left(&|p| opens[p] && points[p].line == *line)
+                });
                 found.push(Window {
                     first: shown(a).into(),
                     then: shown(b).into(),
@@ -1058,6 +1101,7 @@ impl<'a> Orders<'a> {
                     after_exception,
                     next_turn,
                     transaction: opened,
+                    retry,
                     stops,
                 });
             }
@@ -1209,6 +1253,14 @@ impl<'a> Orders<'a> {
             .filter_map(|c| self.entry(&c.place))
             .map(|b| b.flow.of.as_str())
             .collect();
+        let mut entries: Vec<&str> = Vec::new();
+        for of in &next {
+            if !entries.contains(of) {
+                entries.push(of);
+            }
+        }
+        // Where the writes of the quiet methods lead.
+        let mut passes: HashMap<&str, Vec<&str>> = HashMap::new();
         next.reverse();
         while let Some(of) = next.pop() {
             if !seen.insert(of) {
@@ -1231,9 +1283,35 @@ impl<'a> Orders<'a> {
             {
                 methods.push(m);
             } else {
+                let to = m.writes.iter();
+                let to = to.filter_map(|w| leads.get(&format!(" > {}", w.call)));
+                passes.insert(of, to.map(String::as_str).collect());
                 quiet.push(m.method);
             }
         }
+        let starts = entries
+            .into_iter()
+            .map(|entry| {
+                let (mut next, mut seen) = (vec![entry], HashSet::new());
+                let mut first = Vec::new();
+                while let Some(at) = next.pop() {
+                    if !seen.insert(at) {
+                        continue;
+                    }
+                    match passes.get(at) {
+                        Some(to) => next.extend(to.iter().rev()),
+                        None if methods.iter().any(|m: &Method| m.method == at) => {
+                            first.push(at.to_string());
+                        }
+                        None => {}
+                    }
+                }
+                Start {
+                    entry: entry.into(),
+                    methods: first,
+                }
+            })
+            .collect();
         let unknown = self
             .inventory
             .calls
@@ -1244,6 +1322,7 @@ impl<'a> Orders<'a> {
             commit: self.inventory.commit.clone(),
             sha256: self.inventory.sha256.clone(),
             entries: self.inventory.entries.clone(),
+            starts,
             methods,
             quiet,
             may_write: unknown
@@ -1254,6 +1333,42 @@ impl<'a> Orders<'a> {
             scope: SCOPE,
         }
     }
+}
+
+impl Orders<'_> {
+    /// The methods of the report that have this name, whole or its last parts: one per class it
+    /// runs for.
+    pub fn named(&self, r: &Report, name: &str) -> Vec<Method> {
+        let is = |method: &str| {
+            let place = place(method);
+            [place, without_parameters(place)]
+                .iter()
+                .any(|p| *p == name || p.ends_with(&format!(".{name}")))
+                || method == name
+        };
+        let told = r.methods.iter().filter(|m| is(&m.method)).cloned();
+        let quiet = r.quiet.iter().filter(|m| is(m));
+        told.chain(quiet.filter_map(|m| self.method(m))).collect()
+    }
+}
+
+/// The name of a method, without the class it runs for.
+fn place(method: &str) -> &str {
+    let end = [" as ", " after "].iter().filter_map(|w| method.find(w));
+    &method[..end.min().unwrap_or(method.len())]
+}
+
+fn without_parameters(place: &str) -> &str {
+    &place[..place.find(['(', '<']).unwrap_or(place.len())]
+}
+
+/// Its class and its own name.
+fn class_and_name(method: &str) -> &str {
+    let place = place(method);
+    let dots = without_parameters(place)
+        .rmatch_indices('.')
+        .map(|(i, _)| i + 1);
+    &place[dots.take(2).last().unwrap_or(0)..]
 }
 
 /// Where the ways go on once the call is over.
@@ -1288,7 +1403,142 @@ fn short(test: &str) -> String {
     )
 }
 
-pub fn render(r: &Report) -> String {
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// One method in full. Without `all`, the windows that only a retry of the transaction gives
+/// are counted, not told.
+fn block(out: &mut String, m: &Method, all: bool) {
+    let _ = writeln!(out, "\n{}  ({})", m.method, m.source);
+    let name = |call: &str| {
+        m.writes
+            .iter()
+            .position(|w| w.call == call)
+            .map_or_else(|| call.into(), letter)
+    };
+    let shared =
+        |c: &&Condition| m.writes.len() > 1 && m.writes.iter().all(|w| w.conditions.contains(c));
+    for c in m
+        .writes
+        .iter()
+        .take(1)
+        .flat_map(|w| &w.conditions)
+        .filter(shared)
+    {
+        let _ = writeln!(
+            out,
+            "  if      {}: {} (line {})",
+            short(&c.test),
+            c.is,
+            c.line
+        );
+    }
+    for (i, w) in m.writes.iter().enumerate() {
+        let _ = writeln!(out, "  {}  line {:<4} {}", letter(i), w.line, w.call);
+        for e in w
+            .effects
+            .iter()
+            .filter(|e| !e.callee.ends_with(&bare(&w.call)))
+        {
+            let _ = writeln!(
+                out,
+                "       writes  {} [{}] {}:{}",
+                e.callee, e.kind, e.source, e.line
+            );
+        }
+        for c in w.conditions.iter().filter(|c| !shared(c)) {
+            let _ = writeln!(
+                out,
+                "       if      {}: {} (line {})",
+                short(&c.test),
+                c.is,
+                c.line
+            );
+        }
+    }
+    if let Some(why) = &m.unknown {
+        let _ = writeln!(out, "  The order is not known here: {why}");
+    }
+    for w in m.windows.iter().filter(|w| all || w.retry.is_none()) {
+        let mut marks = Vec::new();
+        if w.after_exception {
+            marks.push("after an exception");
+        }
+        if w.next_turn {
+            marks.push("from one turn to the next");
+        }
+        let mut marks: String = marks.iter().map(|m| format!(", {m}")).collect();
+        // The reserve comes first: nothing checks that they do.
+        if let Some(line) = w.transaction {
+            marks += &format!("; if both writes use it, in the transaction opened line {line}");
+        }
+        let when = if w.always { "always" } else { "maybe" };
+        let _ = writeln!(
+            out,
+            "  {} then {}, {when}{marks}",
+            name(&w.first),
+            name(&w.then)
+        );
+        let texts = |kind: StopKind| -> Vec<String> {
+            let of_kind = w.stops.iter().filter(move |s| s.kind == kind);
+            of_kind
+                .map(|s| {
+                    format!(
+                        "{}{}",
+                        s.what,
+                        if s.cancel { " (or is cancelled)" } else { "" }
+                    )
+                })
+                .collect()
+        };
+        for s in texts(StopKind::AfterWrite) {
+            let _ = writeln!(out, "       stops if {s} fails after it has written");
+        }
+        for s in texts(StopKind::Leaves) {
+            let (test, side) = s.rsplit_once(" | ").unwrap_or((&s, ""));
+            let _ = writeln!(out, "       stops if {}: {side}", short(test));
+        }
+        for s in texts(StopKind::Yields) {
+            let _ = writeln!(out, "       stops if no more is asked after {s}");
+        }
+        let throws = texts(StopKind::Throws);
+        if !throws.is_empty() {
+            let _ = writeln!(out, "       stops if one throws: {}", throws.join(", "));
+        }
+    }
+    let mut retries: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for w in m.windows.iter().filter(|_| !all) {
+        if let Some(line) = w.retry {
+            let both = format!("{} then {}", name(&w.first), name(&w.then));
+            retries.entry(line).or_default().push(both);
+        }
+    }
+    for (line, pairs) in &retries {
+        let _ = writeln!(
+            out,
+            "  {} only when the transaction opened line {line} is run again: {}. What the first run committed is kept, and a write may commit on its own. --all tells them",
+            count(pairs.len(), "more window"),
+            pairs.join(", ")
+        );
+    }
+    if m.windows.is_empty() && m.overlaps.is_empty() && m.unknown.is_none() {
+        let _ = writeln!(out, "  No write follows another here");
+    }
+    for o in &m.overlaps {
+        let _ = writeln!(
+            out,
+            "  {} and {}, order unknown: {}",
+            name(&o.first),
+            name(&o.then),
+            o.why
+        );
+    }
+}
+
+/// What the text tells: the methods where the entries start in full and a line for each other
+/// one, or the methods asked for. `all`: every method, and every window.
+pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -1297,127 +1547,76 @@ pub fn render(r: &Report) -> String {
         r.commit,
         r.entries.join(", ")
     );
-    let windows: usize = r.methods.iter().map(|m| m.windows.len()).sum();
+    let total: usize = r.methods.iter().map(|m| m.windows.len()).sum();
     let overlaps: usize = r.methods.iter().map(|m| m.overlaps.len()).sum();
     let _ = writeln!(
         out,
-        "{} methods with several writes, {windows} windows between two of them, {overlaps} orders unknown. {} other methods write, with no write after another.",
+        "{} methods with several writes, {total} windows between two of them, {overlaps} orders unknown. {} other methods write, with no write after another.",
         r.methods.len(),
         r.quiet.len()
     );
-    for m in &r.methods {
-        let _ = writeln!(out, "\n{}  ({})", m.method, m.source);
-        let name = |call: &str| {
-            m.writes
-                .iter()
-                .position(|w| w.call == call)
-                .map_or_else(|| call.into(), letter)
-        };
-        let shared = |c: &&Condition| {
-            m.writes.len() > 1 && m.writes.iter().all(|w| w.conditions.contains(c))
-        };
-        for c in m
-            .writes
-            .iter()
-            .take(1)
-            .flat_map(|w| &w.conditions)
-            .filter(shared)
-        {
+    let first = |m: &Method| r.starts.iter().any(|s| s.methods.contains(&m.method));
+    let (full, counted): (Vec<&Method>, Vec<&Method>) = match asked {
+        Some(asked) => (asked.iter().collect(), Vec::new()),
+        None => r.methods.iter().partition(|m| all || first(m)),
+    };
+    if asked.is_none() && !all {
+        let of_full = full.iter().flat_map(|m| &m.windows);
+        let told = of_full.filter(|w| w.retry.is_none()).count();
+        if told < total {
             let _ = writeln!(
                 out,
-                "  if      {}: {} (line {})",
-                short(&c.test),
-                c.is,
-                c.line
+                "Told here: {}. Only counted: {}. --all tells everything.",
+                count(told, "window"),
+                total - told
             );
         }
-        for (i, w) in m.writes.iter().enumerate() {
-            let _ = writeln!(out, "  {}  line {:<4} {}", letter(i), w.line, w.call);
-            for e in w
-                .effects
-                .iter()
-                .filter(|e| !e.callee.ends_with(&bare(&w.call)))
-            {
-                let _ = writeln!(
-                    out,
-                    "       writes  {} [{}] {}:{}",
-                    e.callee, e.kind, e.source, e.line
-                );
-            }
-            for c in w.conditions.iter().filter(|c| !shared(c)) {
-                let _ = writeln!(
-                    out,
-                    "       if      {}: {} (line {})",
-                    short(&c.test),
-                    c.is,
-                    c.line
-                );
-            }
+        for s in &r.starts {
+            let said = match &s.methods[..] {
+                [] => format!("{}, nor in what it calls.", s.entry),
+                [only] if *only == s.entry => continue,
+                below => format!("{} itself. It leads to {}.", s.entry, below.join(", ")),
+            };
+            let _ = writeln!(out, "No write follows another in {said}");
+        }
+    }
+    for m in full {
+        block(&mut out, m, all);
+    }
+    if !counted.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nBelow them, at the line of the first write (--method <name> tells one):"
+        );
+    }
+    for m in &counted {
+        let short = class_and_name(&m.method);
+        let alone = r
+            .methods
+            .iter()
+            .filter(|o| class_and_name(&o.method) == short);
+        let name = if alone.count() == 1 { short } else { &m.method };
+        let _ = write!(out, "  {name}  {}", m.source);
+        if let Some(line) = m.writes.first().map(|w| w.line).filter(|l| *l > 0) {
+            let _ = write!(out, ":{line}");
+        }
+        let _ = write!(
+            out,
+            "  {}, {}",
+            count(m.writes.len(), "write"),
+            count(m.windows.len(), "window")
+        );
+        let again = m.windows.iter().filter(|w| w.retry.is_some()).count();
+        if again > 0 {
+            let _ = write!(out, " ({again} only when a transaction is run again)");
+        }
+        if !m.overlaps.is_empty() {
+            let _ = write!(out, ", {} unknown", count(m.overlaps.len(), "order"));
         }
         if let Some(why) = &m.unknown {
-            let _ = writeln!(out, "  The order is not known here: {why}");
+            let _ = write!(out, ", order not known: {why}");
         }
-        for w in &m.windows {
-            let mut marks = Vec::new();
-            if w.after_exception {
-                marks.push("after an exception".to_string());
-            }
-            if w.next_turn {
-                marks.push("from one turn to the next".to_string());
-            }
-            if let Some(line) = w.transaction {
-                marks.push(format!(
-                    "in the transaction opened line {line}, if both writes use it"
-                ));
-            }
-            let marks = if marks.is_empty() {
-                String::new()
-            } else {
-                format!(", {}", marks.join(", "))
-            };
-            let when = if w.always { "always" } else { "maybe" };
-            let _ = writeln!(
-                out,
-                "  {} then {}, {when}{marks}",
-                name(&w.first),
-                name(&w.then)
-            );
-            let texts = |kind: StopKind| -> Vec<String> {
-                let of_kind = w.stops.iter().filter(move |s| s.kind == kind);
-                of_kind
-                    .map(|s| {
-                        format!(
-                            "{}{}",
-                            s.what,
-                            if s.cancel { " (or is cancelled)" } else { "" }
-                        )
-                    })
-                    .collect()
-            };
-            for s in texts(StopKind::AfterWrite) {
-                let _ = writeln!(out, "       stops if {s} fails after it has written");
-            }
-            for s in texts(StopKind::Leaves) {
-                let (test, side) = s.rsplit_once(" | ").unwrap_or((&s, ""));
-                let _ = writeln!(out, "       stops if {}: {side}", short(test));
-            }
-            for s in texts(StopKind::Yields) {
-                let _ = writeln!(out, "       stops if no more is asked after {s}");
-            }
-            let throws = texts(StopKind::Throws);
-            if !throws.is_empty() {
-                let _ = writeln!(out, "       stops if one throws: {}", throws.join(", "));
-            }
-        }
-        for o in &m.overlaps {
-            let _ = writeln!(
-                out,
-                "  {} and {}, order unknown: {}",
-                name(&o.first),
-                name(&o.then),
-                o.why
-            );
-        }
+        out.push('\n');
     }
     if !r.may_write.is_empty() {
         let _ = writeln!(
