@@ -474,12 +474,13 @@ fn late_retry(
     } else {
         t.durable[e].dup_entry = true;
         extra(&mut t.durable[e]);
+        let mut lost = t.clone();
         advance(&mut t, e, len);
-        emit(
-            format!("{what} retry after the dedup window: appended again [second record]"),
-            true,
-            t,
-        );
+        let label = format!("{what} retry after the dedup window: appended again [second record]");
+        emit(label.clone(), true, t);
+        // As for the first append, whose response can be lost whenever the window is modeled.
+        finish(&mut lost, e, HandlerStatus::Failed);
+        emit(format!("{label}, response to client lost"), false, lost);
     }
 }
 
@@ -908,6 +909,20 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     t,
                 );
             }
+            let (down, store) = match proto.authority {
+                Authority::Database => (p.failures.db_rollback, "database"),
+                Authority::Broker => (broker_down, "broker"),
+                Authority::Journal => (p.failures.journal_unavailable, "journal"),
+            };
+            if down {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit(
+                    format!("AUTHORIZE fails: the {store} does not answer"),
+                    false,
+                    t,
+                );
+            }
         }
         Step::DbCommit {
             check,
@@ -981,6 +996,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                         (t, done.join(", "), lost.join(", "))
                     };
                     let all: usize = (1 << writes.len()) - 1;
+                    let response_lost = !p.assumes(H::CommitOutcomeKnown);
                     let (t, done, _) = commit(all);
                     emit(format!("{replay}DB_COMMIT commits [{done}]"), true, t);
                     // Without `message_ids_unique`, the outbox row may get the id of
@@ -999,17 +1015,22 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                             if t.durable[e].outbox == Row::Absent {
                                 t.durable[e].collided = f as u8 + 1;
                             }
-                            emit(
-                                format!(
-                                    "{replay}DB_COMMIT commits [{done}]; its outbox row has {}'s id: the insert does nothing, no row",
-                                    op_name(f)
-                                ),
-                                false,
-                                t,
+                            let label = format!(
+                                "{replay}DB_COMMIT commits [{done}]; its outbox row has {}'s id: the insert does nothing, no row",
+                                op_name(f)
                             );
+                            emit(label.clone(), false, t.clone());
+                            if response_lost {
+                                finish(&mut t, e, HandlerStatus::Failed);
+                                emit(
+                                    format!("{label}; the handler sees a failure (response lost)"),
+                                    false,
+                                    t,
+                                );
+                            }
                         }
                     }
-                    if !p.assumes(H::CommitOutcomeKnown) {
+                    if response_lost {
                         let (mut t, done, _) = commit(all);
                         finish(&mut t, e, HandlerStatus::Failed);
                         emit(
@@ -1025,27 +1046,33 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                         // the writes made before it. Their order is not modeled, so any
                         // proper subset of them may be what was written before.
                         for kept in 0..all {
-                            let (t, done, lost) = commit(kept);
+                            let (mut t, done, lost) = commit(kept);
                             let done = if done.is_empty() {
                                 "nothing".to_string()
                             } else {
                                 format!("[{done}]")
                             };
-                            emit(
-                                format!(
-                                    "{replay}DB_COMMIT: a write fails, the error is swallowed and the transaction commits {done} without [{lost}]"
-                                ),
-                                false,
-                                t,
+                            let label = format!(
+                                "{replay}DB_COMMIT: a write fails, the error is swallowed and the transaction commits {done} without [{lost}]"
                             );
+                            emit(label.clone(), false, t.clone());
+                            if response_lost {
+                                finish(&mut t, e, HandlerStatus::Failed);
+                                emit(
+                                    format!("{label}; the handler sees a failure (response lost)"),
+                                    false,
+                                    t,
+                                );
+                            }
                         }
                     }
                 }
-                if p.failures.db_rollback {
-                    let mut t = s.clone();
-                    finish(&mut t, e, HandlerStatus::Failed);
-                    emit("DB_COMMIT rolls back (nothing persisted)".into(), false, t);
-                }
+            }
+            // Also when it would write nothing: the call can fail all the same.
+            if p.failures.db_rollback {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit("DB_COMMIT rolls back (nothing persisted)".into(), false, t);
             }
         }
         Step::Append { guard } => {
@@ -1095,7 +1122,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     );
                 }
             }
-            if broker_down && !d.log {
+            if broker_down {
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
                 emit("APPEND fails: broker unavailable".into(), false, t);
@@ -1150,7 +1177,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     );
                 }
             }
-            if p.failures.journal_unavailable && !d.journal {
+            if p.failures.journal_unavailable {
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
                 emit("JOURNAL append fails: journal unavailable".into(), false, t);
@@ -1212,6 +1239,15 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 if d.published > 0 {
                     advance(&mut t, e, len);
                     emit("RELEASE skipped: already released".into(), true, t);
+                    if broker_down {
+                        let mut t = s.clone();
+                        finish(&mut t, e, HandlerStatus::Failed);
+                        emit(
+                            "RELEASE fails: broker unavailable (event already released)".into(),
+                            false,
+                            t,
+                        );
+                    }
                 } else {
                     finish(&mut t, e, HandlerStatus::Failed);
                     emit(
@@ -1388,7 +1424,35 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
             let behind =
                 w.is_positional() && s.earlier_unconfirmed(p, e, |d| d.outbox != Row::Pending);
             if d.outbox == Row::Pending && !(behind && d.p()) {
+                // Without `relay_marks_only_sent_rows`, marking this row sent may mark
+                // another pending row too (a range, a batch, a watermark that a late commit
+                // fell behind), though that row was never sent. It does whether the broker
+                // took the message or dropped it: the mark is the same.
                 let mut ranged = Vec::new();
+                let mut mark_range = |sent: bool, what: &str| {
+                    if behind || p.assumes(H::RelayMarksOnlySentRows) {
+                        return;
+                    }
+                    for f in (0..s.durable.len()).filter(|&f| f != e) {
+                        if s.durable[f].outbox != Row::Pending {
+                            continue;
+                        }
+                        let mut t = s.clone();
+                        if sent {
+                            t.durable[e].publish();
+                        }
+                        t.durable[e].outbox = Row::Sent;
+                        t.durable[f].outbox = Row::Sent;
+                        ranged.push(Transition {
+                            label: format!(
+                                "{name}: RELAY outbox row -> broker, {what}; the range it marks sent also covers {}'s row, never sent",
+                                op_name(f)
+                            ),
+                            fair: false,
+                            next: t,
+                        });
+                    }
+                };
                 if behind {
                     // The recorded position cannot move past an unconfirmed earlier row:
                     // this row is re-sent with it when the relay replays.
@@ -1407,28 +1471,7 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                             d.outbox = Row::Sent;
                         },
                     );
-                    // Without `relay_marks_only_sent_rows`, marking this row sent may
-                    // mark another pending row too (a range, a batch, a watermark that a
-                    // late commit fell behind), though that row was never sent.
-                    if !p.assumes(H::RelayMarksOnlySentRows) {
-                        for f in (0..s.durable.len()).filter(|&f| f != e) {
-                            if s.durable[f].outbox != Row::Pending {
-                                continue;
-                            }
-                            let mut t = s.clone();
-                            t.durable[e].publish();
-                            t.durable[e].outbox = Row::Sent;
-                            t.durable[f].outbox = Row::Sent;
-                            ranged.push(Transition {
-                                label: format!(
-                                    "{name}: RELAY outbox row -> broker, ACK received [P]; the range it marks sent also covers {}'s row, never sent",
-                                    op_name(f)
-                                ),
-                                fair: false,
-                                next: t,
-                            });
-                        }
-                    }
+                    mark_range(true, "ACK received [P]");
                 }
                 // The weaker relays lose the row while the broker is down: one marks it
                 // sent though the broker dropped it, the other stops retrying it. Without
@@ -1441,6 +1484,10 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                                 .into(),
                             false,
                             &|d| d.outbox = Row::Sent,
+                        );
+                        mark_range(
+                            false,
+                            "no confirmation awaited: the broker drops it, row marked sent",
                         );
                     }
                     if gives_up && !p.excepts(Behavior::RelayGivesUp) {

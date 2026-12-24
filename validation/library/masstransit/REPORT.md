@@ -342,6 +342,11 @@ graph, so the rewrite leaves the counts as they were. After the branch's final r
 collision records which operation's row took the id, so the runs without `message_ids_unique`
 grow (the worst case is now 72,488 states); the verdicts and every premise are unchanged.
 
+Since the engine `model/4` (2026-12-24), a response can also be lost when a write was swallowed or an
+id collided: the worst case has 130,140 states, and the largest run with pairs, without
+`commit_outcome_known` and `commit_errors_propagate`, 9,799. The verdicts and every premise are
+unchanged.
+
 ### Limits of the re-run
 
 - The contradiction of `batch_read_isolated` was read, not run, and its trigger is narrower than

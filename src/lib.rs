@@ -46,7 +46,7 @@ pub mod verify;
 pub mod web;
 
 /// Engine and model version: results are reproducible for identical inputs and version.
-pub const ENGINE_VERSION: &str = concat!("keel-core/", env!("CARGO_PKG_VERSION"), " model/3");
+pub const ENGINE_VERSION: &str = concat!("keel-core/", env!("CARGO_PKG_VERSION"), " model/4");
 
 use serde::Serialize;
 

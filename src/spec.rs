@@ -179,11 +179,11 @@ pub struct FailureModel {
     /// records the send fails. A crash between a send and its record does the same even
     /// with this off, within `max_crashes`.
     pub lost_acks: bool,
-    /// A local database transaction can fail and roll back: the request's commit, or a
-    /// consumer's effect. A commit that swallows errors keeps the writes made before the
-    /// failure; a consumer that acknowledges failures drops the delivery.
+    /// A local database transaction can fail and roll back: the request's commit or its
+    /// read, or a consumer's effect. A commit that swallows errors keeps the writes made
+    /// before the failure; a consumer that acknowledges failures drops the delivery.
     pub db_rollback: bool,
-    /// The broker can be temporarily unavailable: a send on the request path fails, a
+    /// The broker can be temporarily unavailable: a call on the request path fails, a
     /// relay that gives up stops retrying a row, and a relay that does not wait for
     /// confirmation counts a dropped message as sent.
     pub broker_unavailable: bool,
