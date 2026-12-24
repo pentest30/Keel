@@ -635,11 +635,12 @@ impl<'a> Body<'a> {
     fn conditions(&self, hop: &str) -> Vec<Condition> {
         let points = self.points();
         let n = points.len();
-        // The first catch that an exception leads to from each point.
+        // The first catch that an exception leads to from each point. Where the next run starts,
+        // the exception is over: a catch met from there is the one of another exception.
         let caught: Vec<Option<usize>> = (0..n)
             .map(|p| {
                 let seen = reached(n, [p], |q| {
-                    if points[q].catch.is_some() {
+                    if points[q].catch.is_some() || points[q].again {
                         vec![]
                     } else {
                         points[q].all().collect()
@@ -649,75 +650,78 @@ impl<'a> Body<'a> {
             })
             .collect();
         let choices: Vec<_> = (0..n).map(|p| self.choices(p, &caught)).collect();
-        let from = back(n, |p| choices[p].iter().map(|c| c.0).collect());
+        // A call that fails goes elsewhere: this is told for the call. It does not make a condition
+        // of the tests before it. A `throw` is a way like another.
+        let fails = |p: usize, to: usize| {
+            let p = &points[p];
+            p.throws.contains(&to) && !p.next.is_empty() && !p.next.contains(&to)
+        };
+        let from = back(n, |p| {
+            let ways = choices[p].iter().map(|c| c.0);
+            ways.filter(|to| !fails(p, *to)).collect()
+        });
         let functions: HashSet<usize> =
             points.iter().flat_map(|p| &p.forks).map(|f| f.to).collect();
         let ends = |p: usize| {
             choices[p].is_empty()
                 || (points[p].again && choices[p].iter().all(|c| functions.contains(&c.0)))
         };
-        let mut found: BTreeMap<usize, Vec<Condition>> = BTreeMap::new();
-        let mut seen = HashSet::new();
-        let mut next: Vec<Vec<usize>> = vec![self.held(hop).to_vec()];
-        while let Some(set) = next.pop() {
-            let within = |p: usize| set.contains(&p);
+        // A test read only after them, as in the next turn of a loop, does not decide whether they run.
+        let before = reached(n, functions.iter().copied().chain([0]), |p| {
+            if self.held(hop).contains(&p) {
+                vec![]
+            } else {
+                choices[p].iter().map(|c| c.0).collect()
+            }
+        });
+        let mut found: BTreeMap<usize, Condition> = BTreeMap::new();
+        // The calls, then with them the points that decide whether they run: a test whose two sides
+        // lead to one of these decides nothing.
+        let mut set: HashSet<usize> = self.held(hop).iter().copied().collect();
+        loop {
             let leads = reached(n, set.iter().copied(), |p| from[p].clone());
             // A function that is only given on the way, and does not lead there, avoids nothing:
             // the way goes on without it.
             let given =
                 |p: usize, to: usize| !leads[to] && points[p].forks.iter().any(|f| f.to == to);
-            let avoids = reached(n, (0..n).filter(|p| ends(*p) && !within(*p)), |p| {
+            let avoids = reached(n, (0..n).filter(|p| ends(*p) && !set.contains(p)), |p| {
                 let on_way = from[p].iter().copied();
-                on_way.filter(|q| !within(*q) && !given(*q, p)).collect()
+                on_way
+                    .filter(|q| !set.contains(q) && !given(*q, p))
+                    .collect()
             });
-            // A test read only after them, as in the next turn of a loop, does not decide whether they run.
-            let before = reached(n, functions.iter().copied().chain([0]), |p| {
-                if within(p) {
-                    vec![]
-                } else {
-                    choices[p].iter().map(|c| c.0).collect()
-                }
-            });
-            for p in (0..n).filter(|p| before[*p] && !within(*p) && choices[*p].len() > 1) {
-                let sure = |to: usize| leads[to] && (within(to) || !avoids[to]);
-                if choices[p].iter().any(|c| sure(c.0))
-                    && choices[p].iter().any(|c| avoids[c.0] && !given(p, c.0))
-                    && seen.insert(p)
-                {
-                    next.push(vec![p]);
-                    let sides: Vec<_> = choices[p]
-                        .iter()
-                        .filter(|c| sure(c.0))
-                        .filter_map(|c| c.1.clone())
-                        .collect();
-                    // A call that did not throw is no condition worth telling.
-                    if let Some(first) = sides.first().cloned() {
-                        let is: Vec<_> = sides
-                            .iter()
-                            .filter(|s| s.test == first.test)
-                            .map(|s| s.is.as_str())
-                            .collect();
-                        found.entry(p).or_default().push(Condition {
-                            is: is.join(" or "),
-                            ..first
-                        });
-                    }
+            let sure = |to: usize| leads[to] && (set.contains(&to) || !avoids[to]);
+            let may_not = |p: usize, to: usize| avoids[to] && !given(p, to) && !fails(p, to);
+            let decide: Vec<usize> = (0..n)
+                .filter(|p| before[*p] && !set.contains(p))
+                .filter(|p| choices[*p].iter().any(|c| sure(c.0)))
+                .filter(|p| choices[*p].iter().any(|c| may_not(*p, c.0)))
+                .collect();
+            if decide.is_empty() {
+                break;
+            }
+            for p in &decide {
+                let sides = choices[*p].iter().filter(|c| sure(c.0));
+                let sides: Vec<_> = sides.filter_map(|c| c.1.clone()).collect();
+                // A way that no test chooses has no text.
+                if let Some(first) = sides.first().cloned() {
+                    let same = sides.iter().filter(|s| s.test == first.test);
+                    let is: Vec<_> = same.map(|s| s.is.as_str()).collect();
+                    let is = is.join(" or ");
+                    found.insert(*p, Condition { is, ..first });
                 }
             }
+            set.extend(decide);
         }
-        let mut all: Vec<Condition> = found.into_values().flatten().collect();
-        all.dedup();
-        for p in self
-            .held(hop)
-            .iter()
-            .map(|p| &points[*p])
-            .filter(|p| has(&p.one_of, hop))
-        {
-            let c = Condition {
-                test: p.quote.clone().unwrap_or_default(),
-                is: bare(hop),
-                line: p.line,
-            };
+        let held = self.held(hop).iter().map(|p| &points[*p]);
+        let chosen = held.filter(|p| has(&p.one_of, hop)).map(|p| Condition {
+            test: p.quote.clone().unwrap_or_default(),
+            is: bare(hop),
+            line: p.line,
+        });
+        // Several ways may lead to one catch: it is told once.
+        let mut all: Vec<Condition> = Vec::new();
+        for c in found.into_values().chain(chosen) {
             if !all.contains(&c) {
                 all.push(c);
             }

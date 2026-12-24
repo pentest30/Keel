@@ -23,16 +23,22 @@
     "Plots.Cached.Rests",
     "Plots.Cached.Labels",
     "Plots.Cached.Buys",
+    "Plots.Tries.Lends",
+    "Plots.Tries.Keeps",
+    "Plots.Tries.Rents",
+    "Plots.Tries.Buys",
+    "Plots.Tries.Sells",
+    "Plots.Tries.Starts",
     "Plots.Calls.Opens",
     "Plots.Calls.Saves",
     "Plots.Calls.Hands"
   ],
   "read": {
     "projects": 1,
-    "files": 4,
-    "methods_reached": 51,
-    "properties": 8,
-    "operators": 10,
+    "files": 5,
+    "methods_reached": 57,
+    "properties": 14,
+    "operators": 14,
     "compile_errors": 0
   },
   "calls": [
@@ -2183,6 +2189,523 @@
       "quote": "all.CommitAsync(stop)"
     },
     {
+      "id": "Tries.Lends",
+      "place": "Plots.Tries.Lends",
+      "form": "entry",
+      "callee": "Plots.Tries.Lends",
+      "source": "Tries.cs",
+      "line": 10,
+      "quote": "public async Task Lends(Guid id, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Lends > DatabaseFacade.CreateExecutionStrategy#1",
+      "place": "Plots.Tries.Lends > DatabaseFacade.CreateExecutionStrategy#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.CreateExecutionStrategy",
+      "source": "Tries.cs",
+      "line": 12,
+      "quote": "garden.Database.CreateExecutionStrategy()"
+    },
+    {
+      "id": "Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "place": "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync",
+      "source": "Tries.cs",
+      "line": 12,
+      "end_line": 23,
+      "quote": "ExecuteAsync(async () => { await using var all = await garden.Database.BeginTransactionAsync(stop); var plot = await garden.Plots.FirstOrDefaultAsync(p => p.Id",
+      "read_elsewhere": true
+    },
+    {
+      "id": "Tries.Lends > IDbContextTransaction.DisposeAsync#1",
+      "place": "Plots.Tries.Lends > IDbContextTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction.DisposeAsync",
+      "source": "Tries.cs",
+      "line": 14,
+      "quote": "all = await garden.Database.BeginTransactionAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > DatabaseFacade.BeginTransactionAsync#1",
+      "place": "Plots.Tries.Lends > DatabaseFacade.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.BeginTransactionAsync",
+      "source": "Tries.cs",
+      "line": 14,
+      "quote": "garden.Database.BeginTransactionAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1",
+      "place": "Plots.Tries.Lends > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync",
+      "source": "Tries.cs",
+      "line": 15,
+      "quote": "garden.Plots.FirstOrDefaultAsync(p => p.Id == id, stop)",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > KeyNotFoundException.new#1",
+      "place": "Plots.Tries.Lends > KeyNotFoundException.new#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.KeyNotFoundException.new",
+      "source": "Tries.cs",
+      "line": 15,
+      "quote": "new KeyNotFoundException()",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > InvalidOperationException.new#1",
+      "place": "Plots.Tries.Lends > InvalidOperationException.new#1",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 18,
+      "quote": "new InvalidOperationException(\"closed\")",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Lends > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 21,
+      "quote": "garden.SaveChangesAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > IDbContextTransaction.CommitAsync#1",
+      "place": "Plots.Tries.Lends > IDbContextTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction.CommitAsync",
+      "source": "Tries.cs",
+      "line": 22,
+      "quote": "all.CommitAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Lends > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Lends > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Lends > catch IOException#1",
+      "place": "Plots.Tries.Lends > catch IOException#1",
+      "form": "catch",
+      "callee": "System.IO.IOException",
+      "source": "Tries.cs",
+      "line": 28,
+      "quote": "catch (IOException e)"
+    },
+    {
+      "id": "Tries.Lends > LoggerExtensions.LogError#1",
+      "place": "Plots.Tries.Lends > LoggerExtensions.LogError#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Logging.LoggerExtensions.LogError",
+      "source": "Tries.cs",
+      "line": 30,
+      "quote": "log.LogError(e, \"{Id}\", id)"
+    },
+    {
+      "id": "Tries.Keeps",
+      "place": "Plots.Tries.Keeps",
+      "form": "entry",
+      "callee": "Plots.Tries.Keeps",
+      "source": "Tries.cs",
+      "line": 35,
+      "quote": "public async Task Keeps(Guid id, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Keeps > DatabaseFacade.CreateExecutionStrategy#1",
+      "place": "Plots.Tries.Keeps > DatabaseFacade.CreateExecutionStrategy#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.CreateExecutionStrategy",
+      "source": "Tries.cs",
+      "line": 39,
+      "quote": "garden.Database.CreateExecutionStrategy()"
+    },
+    {
+      "id": "Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "place": "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync",
+      "source": "Tries.cs",
+      "line": 39,
+      "end_line": 50,
+      "quote": "ExecuteAsync(async () => { await using var all = await garden.Database.BeginTransactionAsync(stop); var plot = await garden.Plots.FirstAsync(p => p.Id == id, st",
+      "read_elsewhere": true
+    },
+    {
+      "id": "Tries.Keeps > IDbContextTransaction.DisposeAsync#1",
+      "place": "Plots.Tries.Keeps > IDbContextTransaction.DisposeAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction.DisposeAsync",
+      "source": "Tries.cs",
+      "line": 41,
+      "quote": "all = await garden.Database.BeginTransactionAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > DatabaseFacade.BeginTransactionAsync#1",
+      "place": "Plots.Tries.Keeps > DatabaseFacade.BeginTransactionAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.BeginTransactionAsync",
+      "source": "Tries.cs",
+      "line": 41,
+      "quote": "garden.Database.BeginTransactionAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "place": "Plots.Tries.Keeps > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync",
+      "source": "Tries.cs",
+      "line": 42,
+      "quote": "garden.Plots.FirstAsync(p => p.Id == id, stop)",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > InvalidOperationException.new#1",
+      "place": "Plots.Tries.Keeps > InvalidOperationException.new#1",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 45,
+      "quote": "new InvalidOperationException(\"closed\")",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Keeps > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 48,
+      "quote": "garden.SaveChangesAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > IDbContextTransaction.CommitAsync#1",
+      "place": "Plots.Tries.Keeps > IDbContextTransaction.CommitAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction.CommitAsync",
+      "source": "Tries.cs",
+      "line": 49,
+      "quote": "all.CommitAsync(stop)",
+      "given_to": [
+        "Plots.Tries.Keeps > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Tries.Keeps > catch Exception#1",
+      "place": "Plots.Tries.Keeps > catch Exception#1",
+      "form": "catch",
+      "callee": "System.Exception",
+      "source": "Tries.cs",
+      "line": 52,
+      "quote": "catch (Exception e)"
+    },
+    {
+      "id": "Tries.Keeps > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Keeps > Journal.CloseAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Plots.Journal.CloseAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Units.cs",
+      "line": 30,
+      "quote": "File.WriteAllTextAsync(\"closed.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Rents",
+      "place": "Plots.Tries.Rents",
+      "form": "entry",
+      "callee": "Plots.Tries.Rents",
+      "source": "Tries.cs",
+      "line": 61,
+      "quote": "public async Task Rents(Guid id, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Rents > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Tries.Rents > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "place": "Plots.Tries.Rents > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync",
+      "source": "Tries.cs",
+      "line": 65,
+      "quote": "garden.Plots.FirstAsync(p => p.Id == id, stop)"
+    },
+    {
+      "id": "Tries.Rents > InvalidOperationException.new#1",
+      "place": "Plots.Tries.Rents > InvalidOperationException.new#1",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 68,
+      "quote": "new InvalidOperationException(\"held\")"
+    },
+    {
+      "id": "Tries.Rents > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Rents > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 71,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Rents > InvalidOperationException.new#2",
+      "place": "Plots.Tries.Rents > InvalidOperationException.new#2",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 74,
+      "quote": "new InvalidOperationException(\"closed\")"
+    },
+    {
+      "id": "Tries.Rents > DbContext.SaveChangesAsync#2",
+      "place": "Plots.Tries.Rents > DbContext.SaveChangesAsync#2",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 77,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Rents > catch Exception#1",
+      "place": "Plots.Tries.Rents > catch Exception#1",
+      "form": "catch",
+      "callee": "System.Exception",
+      "source": "Tries.cs",
+      "line": 79,
+      "quote": "catch (Exception e)"
+    },
+    {
+      "id": "Tries.Rents > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Buys",
+      "place": "Plots.Tries.Buys",
+      "form": "entry",
+      "callee": "Plots.Tries.Buys",
+      "source": "Tries.cs",
+      "line": 87,
+      "quote": "public async Task Buys(Plot plot, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Buys > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Buys > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 91,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Buys > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Buys > DbContext.SaveChangesAsync#2",
+      "place": "Plots.Tries.Buys > DbContext.SaveChangesAsync#2",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 97,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Buys > Journal.CloseAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Plots.Journal.CloseAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Units.cs",
+      "line": 30,
+      "quote": "File.WriteAllTextAsync(\"closed.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Buys > Journal.NoteAsync#2 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Sells",
+      "place": "Plots.Tries.Sells",
+      "form": "entry",
+      "callee": "Plots.Tries.Sells",
+      "source": "Tries.cs",
+      "line": 109,
+      "quote": "public async Task Sells(Plot plot, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Sells > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Sells > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Sells > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 119,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Sells > catch Exception#1",
+      "place": "Plots.Tries.Sells > catch Exception#1",
+      "form": "catch",
+      "callee": "System.Exception",
+      "source": "Tries.cs",
+      "line": 121,
+      "quote": "catch (Exception)"
+    },
+    {
+      "id": "Tries.Sells > Journal.CloseAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Plots.Journal.CloseAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Units.cs",
+      "line": 30,
+      "quote": "File.WriteAllTextAsync(\"closed.txt\", text, stop)"
+    },
+    {
+      "id": "Tries.Starts",
+      "place": "Plots.Tries.Starts",
+      "form": "entry",
+      "callee": "Plots.Tries.Starts",
+      "source": "Tries.cs",
+      "line": 128,
+      "quote": "public async Task Starts(Plot? plot, Guid id, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Starts > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Tries.Starts > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "place": "Plots.Tries.Starts > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync",
+      "source": "Tries.cs",
+      "line": 132,
+      "quote": "garden.Plots.FirstAsync(p => p.Id == id, stop)"
+    },
+    {
+      "id": "Tries.Starts > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Starts > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 133,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Starts > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
       "id": "Calls.Opens",
       "place": "Plots.Calls.Opens",
       "form": "entry",
@@ -3154,6 +3677,184 @@
         {},
         {},
         {"line":46,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Buys",
+      "source": "Tries.cs",
+      "leads": {
+        " > Journal.CloseAsync#1": "Plots.Journal.CloseAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > Journal.NoteAsync#2": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":91,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[4],"throws":[10]},
+        {"line":92,"calls":[" > Plot.Held.get#1"],"next":[5]},
+        {"line":92,"test":"plot.Held","is":["true","false"],"next":[6,8]},
+        {"line":94,"calls":[" > Plot.Name.get#1"],"next":[7]},
+        {"line":94,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[8],"throws":[10]},
+        {"line":97,"calls":[" > DbContext.SaveChangesAsync#2"],"cancel":true,"next":[9],"throws":[10]},
+        {"line":105,"calls":[" > Journal.NoteAsync#2"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":99,"catch":"catch (Exception)","next":[11]},
+        {"line":101,"calls":[" > Plot.Name.get#2"],"next":[12]},
+        {"line":101,"calls":[" > Journal.CloseAsync#1"],"cancel":true,"next":[13],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Keeps",
+      "source": "Tries.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.CloseAsync#1": "Plots.Journal.CloseAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":39,"calls":[" > DatabaseFacade.CreateExecutionStrategy#1"],"next":[4],"throws":[16]},
+        {"line":39,"calls":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"later":"it runs the function it is given","next":[5],"throws":[16]},
+        {"line":41,"calls":[" > DatabaseFacade.BeginTransactionAsync#1"],"cancel":true,"next":[6],"throws":[15,16]},
+        {"line":42,"calls":[" > Garden.Plots.get#1"],"next":[7],"throws":[13]},
+        {"line":42,"forks":[{"to":25,"why":"in a function given to EntityFrameworkQueryableExtensions.FirstAsync"}],"next":[8]},
+        {"line":42,"calls":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"],"cancel":true,"next":[9],"throws":[13]},
+        {"line":43,"calls":[" > Plot.Closed.get#1"],"next":[10]},
+        {"line":43,"test":"plot.Closed","is":["true","false"],"next":[11,20]},
+        {"line":45,"calls":[" > InvalidOperationException.new#1"],"next":[12],"throws":[13]},
+        {"throws":[13]},
+        {"line":41,"calls":[" > IDbContextTransaction.DisposeAsync#1"],"next":[14],"throws":[15,16]},
+        {"throws":[15,16]},
+        {"again":true,"next":[5]},
+        {"line":52,"catch":"catch (Exception e)","next":[17]},
+        {"line":52,"calls":[" > catch Exception#1"],"next":[18]},
+        {"line":54,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[19],"throws":[2]},
+        {"line":57,"calls":[" > Journal.CloseAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":48,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[21],"throws":[13]},
+        {"line":49,"calls":[" > IDbContextTransaction.CommitAsync#1"],"cancel":true,"next":[22],"throws":[13]},
+        {"line":41,"calls":[" > IDbContextTransaction.DisposeAsync#1"],"next":[23],"throws":[15,16]},
+        {"next":[24,15]},
+        {"line":39,"over":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"next":[19],"throws":[16]},
+        {"line":42,"calls":[" > Plot.Id.get#1"],"next":[26]},
+        {"again":true,"next":[25]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Lends",
+      "source": "Tries.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":12,"calls":[" > DatabaseFacade.CreateExecutionStrategy#1"],"next":[4],"throws":[2]},
+        {"line":12,"calls":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"later":"it runs the function it is given","next":[5],"throws":[2]},
+        {"line":14,"calls":[" > DatabaseFacade.BeginTransactionAsync#1"],"cancel":true,"next":[6],"throws":[16,2]},
+        {"line":15,"calls":[" > Garden.Plots.get#1"],"next":[7],"throws":[14]},
+        {"line":15,"forks":[{"to":28,"why":"in a function given to EntityFrameworkQueryableExtensions.FirstOrDefaultAsync"}],"next":[8]},
+        {"line":15,"calls":[" > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1"],"cancel":true,"next":[9],"throws":[14]},
+        {"line":15,"test":"await garden.Plots.FirstOrDefaultAsync(p => p.Id == id, stop) ??","is":["not null","null"],"next":[10,26]},
+        {"line":16,"calls":[" > Plot.Closed.get#1"],"next":[11]},
+        {"line":16,"test":"plot.Closed","is":["true","false"],"next":[12,17]},
+        {"line":18,"calls":[" > InvalidOperationException.new#1"],"next":[13],"throws":[14]},
+        {"throws":[14]},
+        {"line":14,"calls":[" > IDbContextTransaction.DisposeAsync#1"],"next":[15],"throws":[16,2]},
+        {"throws":[16,2]},
+        {"again":true,"next":[5]},
+        {"line":21,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[18],"throws":[14]},
+        {"line":22,"calls":[" > IDbContextTransaction.CommitAsync#1"],"cancel":true,"next":[19],"throws":[14]},
+        {"line":14,"calls":[" > IDbContextTransaction.DisposeAsync#1"],"next":[20],"throws":[16,2]},
+        {"next":[21,16]},
+        {"line":12,"over":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"next":[22],"throws":[2]},
+        {"line":26,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[23,2]},
+        {"line":28,"catch":"catch (IOException e)","next":[24]},
+        {"line":28,"calls":[" > catch IOException#1"],"next":[25]},
+        {"line":30,"calls":[" > LoggerExtensions.LogError#1"],"next":[1],"throws":[2]},
+        {"line":15,"calls":[" > KeyNotFoundException.new#1"],"next":[27],"throws":[14]},
+        {"throws":[14]},
+        {"line":15,"calls":[" > Plot.Id.get#1"],"next":[29]},
+        {"again":true,"next":[28]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Rents",
+      "source": "Tries.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":65,"calls":[" > Garden.Plots.get#1"],"next":[4],"throws":[10]},
+        {"line":65,"forks":[{"to":19,"why":"in a function given to EntityFrameworkQueryableExtensions.FirstAsync"}],"next":[5]},
+        {"line":65,"calls":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"],"cancel":true,"next":[6],"throws":[10]},
+        {"line":66,"calls":[" > Plot.Held.get#1"],"next":[7]},
+        {"line":66,"test":"plot.Held","is":["true","false"],"next":[8,13]},
+        {"line":68,"calls":[" > InvalidOperationException.new#1"],"next":[9],"throws":[10]},
+        {"throws":[10]},
+        {"line":79,"catch":"catch (Exception e)","next":[11]},
+        {"line":79,"calls":[" > catch Exception#1"],"next":[12]},
+        {"line":81,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":71,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[14],"throws":[10]},
+        {"line":72,"calls":[" > Plot.Closed.get#1"],"next":[15]},
+        {"line":72,"test":"plot.Closed","is":["true","false"],"next":[16,18]},
+        {"line":74,"calls":[" > InvalidOperationException.new#2"],"next":[17],"throws":[10]},
+        {"throws":[10]},
+        {"line":77,"calls":[" > DbContext.SaveChangesAsync#2"],"cancel":true,"next":[1],"throws":[10]},
+        {"line":65,"calls":[" > Plot.Id.get#1"],"next":[20]},
+        {"again":true,"next":[19]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Sells",
+      "source": "Tries.cs",
+      "leads": {
+        " > Journal.CloseAsync#1": "Plots.Journal.CloseAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":111,"calls":[" > Plot.Name.get#1"],"next":[4]},
+        {"line":111,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":114,"calls":[" > Plot.Held.get#1"],"next":[6]},
+        {"line":114,"test":"plot.Held","is":["true","false"],"next":[1,7]},
+        {"line":119,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[1],"throws":[8]},
+        {"line":121,"catch":"catch (Exception)","next":[9]},
+        {"line":121,"calls":[" > catch Exception#1"],"next":[10]},
+        {"line":123,"calls":[" > Plot.Name.get#2"],"next":[11]},
+        {"line":123,"calls":[" > Journal.CloseAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Starts",
+      "source": "Tries.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":130,"test":"plot is null","is":["true","false"],"next":[4,8]},
+        {"line":132,"calls":[" > Garden.Plots.get#1"],"next":[5],"throws":[2]},
+        {"line":132,"forks":[{"to":10,"why":"in a function given to EntityFrameworkQueryableExtensions.FirstAsync"}],"next":[6]},
+        {"line":132,"calls":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":133,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[8],"throws":[2]},
+        {"line":136,"calls":[" > Plot.Name.get#1"],"next":[9]},
+        {"line":136,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":132,"calls":[" > Plot.Id.get#1"],"next":[11]},
+        {"again":true,"next":[10]}
       ]
     },
     {

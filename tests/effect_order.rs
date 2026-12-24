@@ -792,6 +792,29 @@ fn a_condition_already_told_is_told_by_its_number() {
     assert_eq!(block(&plots(&[]), "Plots.Desk.Lends"), lends);
 }
 
+/// A test with two sides that go on is no condition, though a call of one side may fail; and what
+/// a catch writes depends on the tests before every call that may lead there.
+#[test]
+fn a_call_that_may_fail_makes_no_condition_of_the_tests_before_it() {
+    let caught = "catch (Exception): caught (line 99)";
+    depends(
+        "Plots.Tries.Buys",
+        &[
+            ("A", &[]),
+            ("B", &["plot.Held: true (line 92)"]),
+            ("C", &[]),
+            ("D", &[caught]),
+            ("E", &[]),
+        ],
+    );
+    let held = "plot.Held: false (line 114)";
+    let caught = "catch (Exception): caught (line 121)";
+    depends(
+        "Plots.Tries.Sells",
+        &[("A", &[]), ("B", &[held]), ("C", &[held, caught])],
+    );
+}
+
 type Conditions = BTreeMap<String, BTreeSet<String>>;
 
 /// What the text says that each write of a method depends on, following the numbers.
@@ -844,7 +867,9 @@ fn the_text_gives_back_every_condition_of_every_write() {
                 let letter = w["letter"].as_str().unwrap();
                 let alone = writes.iter().filter(|o| o["letter"] == letter).count() == 1;
                 let own = want.entry(letter.into()).or_default();
-                for c in w["conditions"].as_array().unwrap() {
+                let conditions = w["conditions"].as_array().unwrap();
+                for (i, c) in conditions.iter().enumerate() {
+                    assert!(!conditions[..i].contains(c), "{method}: {c} told twice");
                     if alone || c["test"] != w["quote"] {
                         let text = |k: &str| c[k].as_str().unwrap();
                         assert!(text("test").len() <= 100, "the text cuts it");
@@ -862,16 +887,44 @@ fn the_text_gives_back_every_condition_of_every_write() {
     }
 }
 
+/// What each write of a method depends on, whatever the numbers in the text.
+fn depends(method: &str, want: &[(&str, &[&str])]) {
+    let told = conditions_told(&block(&plots(&[]), method));
+    let own = |all: &[&str]| all.iter().map(|c| c.to_string()).collect();
+    let want: Conditions = want.iter().map(|w| (w.0.into(), own(w.1))).collect();
+    assert_eq!(told, want, "{method}");
+}
+
 /// A test before a query does not decide what comes after both of its sides.
 #[test]
 fn a_function_given_to_a_query_makes_no_condition() {
-    let starts = conditions_told(&block(&plots(&[]), "Plots.Cached.Starts"));
-    let tested = BTreeSet::from(["plot is null: true (line 76)".to_string()]);
-    let want = [
-        ("A".to_string(), tested),
-        ("B".to_string(), BTreeSet::new()),
+    depends(
+        "Plots.Tries.Starts",
+        &[("A", &["plot is null: true (line 130)"]), ("B", &[])],
+    );
+}
+
+/// What a function that may be run again throws leaves the method, or leads to a catch around it.
+/// It never leads to a catch that comes later, which only the next run could reach.
+#[test]
+fn an_exception_does_not_lead_to_a_catch_after_what_is_run_again() {
+    let both = [
+        "await garden.Plots.FirstOrDefaultAsync(p => p.Id == id, stop) ??: not null (line 15)",
+        "plot.Closed: false (line 16)",
     ];
-    assert_eq!(starts, BTreeMap::from(want));
+    depends("Plots.Tries.Lends", &[("A", &both), ("B", &both)]);
+    let caught = [
+        "plot.Closed: true (line 43)",
+        "catch (Exception e): caught (line 52)",
+    ];
+    depends(
+        "Plots.Tries.Keeps",
+        &[
+            ("A", &["plot.Closed: false (line 43)"]),
+            ("B", &caught),
+            ("C", &[]),
+        ],
+    );
 }
 
 /// One call that several classes answer is one letter, and one window with each other call.
@@ -1036,7 +1089,7 @@ fn the_first_names_are_worth_a_look() {
     // The compiler removes a call to a partial method that has no body: it is nowhere.
     assert!(!text("plots.effects.json").contains("Client.Configure"));
     for line in [
-        "2 methods called only log or print, and are not counted as unknown: Microsoft.Extensions.Logging.LoggerExtensions.LogInformation, System.Console.WriteLine".to_string(),
+        "3 methods called only log or print, and are not counted as unknown: Microsoft.Extensions.Logging.LoggerExtensions.LogError, Microsoft.Extensions.Logging.LoggerExtensions.LogInformation, System.Console.WriteLine".to_string(),
         format!("2 methods called run a function that is told where it is written, on some paths: {strategy}, System.Func.Invoke"),
     ] {
         assert!(said.lines().any(|l| l == line), "{line}\n{said}");

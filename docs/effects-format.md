@@ -400,7 +400,9 @@ Trips.Desk.Books  (Desk.cs)
   `switch`, `??`, `?.`, loops, early returns, `catch`. Those of all the writes of a method are said
   once, above them. One that several writes have, not all, is told in full with a number at the first
   of them, then by this number: `if      1 to 3 above`. Each is taken alone: **two tests on the same value are not tied**, so some ways
-  shown cannot happen.
+  shown cannot happen. A test inside a loop, a branch or the filter of a `catch` counts when it is read. A test whose
+  two sides go on is not told because a call of one side may fail: only the `catch` that writes says
+  `caught`. In a function that is run again, what is thrown leaves it, or leads to a `catch` around it.
 - **Windows.** Two writes with none in between, and what the code shows that can stop the program
   there: a side that leaves, a call that may throw or be cancelled (reading or setting a plain
   `{ get; set; }` property is neither). **The process can stop in every window**, and the second write
