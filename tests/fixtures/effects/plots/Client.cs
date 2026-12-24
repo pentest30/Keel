@@ -54,10 +54,11 @@ public sealed partial class Calls(Garden garden, Journal journal, ILogger<Calls>
     }
 
     // The function comes from elsewhere: nobody knows what it writes.
-    public async Task Hands(string name, CancellationToken stop)
+    public async Task Hands(string name, System.Reflection.MethodInfo how, CancellationToken stop)
     {
         await garden.Database.CreateExecutionStrategy().ExecuteAsync(kept);
         await RunAsync(kept);
+        how.Invoke(this, [name]);
         await journal.NoteAsync(name, stop);
     }
 

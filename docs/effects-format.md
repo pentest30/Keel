@@ -429,14 +429,17 @@ Retakes.Desk.Moves  (Desk.cs)
 ```
 
   Some writes only fill a cache: `x = Get(key); if (x is null) { x = query; Set(key, x); }`. Stopping
-  before or after them loses nothing that the database does not have. Their windows share one line too, and the
-  writes around them have the window that they would have without them. **This does not say that the cache is
-  right**: what it keeps may be out of date later, or never saved at all when the query ran in a transaction that
-  is undone, or gave an object that the code had already changed. Only this form counts, or the same with a way out when the cache
-  held something: the same cache and the same key, never assigned again; a test on nothing else; a value that a query of
-  Entity Framework gives, with no computation, no constant and nothing from the caller, and that nothing
-  touches before it is kept. A value read, changed and written back, a mark that something was done, a counter, a
-  query made by another method of the code: these are writes like any other.
+  before or after them loses nothing that the database does not have. Their windows share one line too,
+  and the writes around them have the window that they would have without them. **This does not say that
+  the cache is right**: what it keeps may be out of date later. In a transaction that the method opens, the
+  cache may keep what is never saved: such a window is told like any other. In one opened elsewhere, this
+  does not show. Only this form counts, or the same with a way out when the cache held something:
+  the same cache and the same key, never assigned again; a test on nothing else; what a query of Entity
+  Framework gives, copies of rows (`AsNoTracking`), plain columns or a count, with nothing computed, no constant and
+  nothing from the caller, and that nothing touches before it is kept. An object that the context follows is
+  refused, `Find` too: the code may have changed it without saving it. So are a value read, changed and
+  written back, a mark that something was done, a counter, a query made by another method of the code: these
+  are writes like any other.
 
 ```
 Plots.Cached.Moves  (Cached.cs)

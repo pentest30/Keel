@@ -982,7 +982,7 @@ fn a_cache_filled_after_a_miss_is_counted_apart() {
     }
     let json: Value = serde_json::from_str(&plots(&["--json"])).unwrap();
     let methods = json["methods"].as_array().unwrap();
-    let filled: Vec<&Value> = methods
+    let filled: Vec<&str> = methods
         .iter()
         .filter(|m| {
             m["writes"]
@@ -991,14 +991,24 @@ fn a_cache_filled_after_a_miss_is_counted_apart() {
                 .iter()
                 .any(|w| w["fill"] == true)
         })
-        .map(|m| &m["method"])
+        .map(|m| m["method"].as_str().unwrap())
         .collect();
-    assert_eq!(filled, ["Plots.Cached.Moves", "Plots.Cached.Reads"]);
+    assert_eq!(
+        filled,
+        ["Moves", "Reads", "Rests", "Labels", "Buys"].map(|m| format!("Plots.Cached.{m}"))
+    );
+    // In a transaction, the cache may keep what is never saved: this window is told.
+    let buys = block(&said, "Plots.Cached.Buys");
+    let told = "  A then B, always; if both writes use it, in the transaction opened line ";
+    assert!(
+        buys.contains(told) && !buys.contains("more window"),
+        "{buys}"
+    );
 
     // In doubt, a write like another: changed and written back, a mark, what the caller asked for,
-    // a cache that held something, another key.
+    // a cache that held something, another key, an object that may be changed and not saved.
     for method in [
-        "Takes", "Marks", "Starts", "Holds", "Forces", "Mixes", "Slips",
+        "Takes", "Marks", "Starts", "Holds", "Forces", "Mixes", "Slips", "Grows", "Finds", "Picks",
     ] {
         let told = block(&said, &format!("Plots.Cached.{method}"));
         let order = if method == "Marks" { "always" } else { "maybe" };
@@ -1020,7 +1030,7 @@ fn the_first_names_are_worth_a_look() {
         cannot,
         [
             "Cannot conclude for Plots.Calls.Opens: no write is known to follow another, but 2 calls on its paths are unknown and may write: Plots.Calls.Opened, Plots.Sign.Changed.".to_string(),
-            format!("Cannot conclude for Plots.Calls.Hands: no write is known to follow another, but 3 calls on its paths are unknown and may write: {strategy}, System.Func.Invoke."),
+            format!("Cannot conclude for Plots.Calls.Hands: no write is known to follow another, but 4 calls on its paths are unknown and may write: {strategy}, System.Func.Invoke, System.Reflection.MethodBase.Invoke."),
         ]
     );
     // The compiler removes a call to a partial method that has no body: it is nowhere.

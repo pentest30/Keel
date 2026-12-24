@@ -258,7 +258,8 @@ impl Window {
     fn apart(&self) -> Option<Apart> {
         match self {
             w if w.retry.is_some() => Some(Apart::Retry),
-            w if w.fill => Some(Apart::Fill),
+            // In a transaction that is undone, the cache would keep what was never saved.
+            w if w.fill && w.transaction.is_none() => Some(Apart::Fill),
             _ => None,
         }
     }

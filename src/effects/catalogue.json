@@ -208,8 +208,6 @@
     "StackExchange.Redis.RedisValue.ToString",
     "FluentValidation.Results.ValidationFailure.new", "FluentValidation.Results.ValidationResult.new",
     "System.ComponentModel.DataAnnotations.ValidationResult.new",
-    "System.Collections.IDictionary.Item.get", "System.Collections.IDictionary.Item.set",
-    "System.Linq.IGrouping.GetEnumerator", "System.Linq.IOrderedEnumerable.GetEnumerator",
     "System.TimeZoneInfo.ConvertTime", "System.TimeZoneInfo.ConvertTimeFromUtc",
     "System.TimeZoneInfo.ConvertTimeToUtc", "System.TimeZoneInfo.FindSystemTimeZoneById",
     "System.TimeZoneInfo.GetUtcOffset",

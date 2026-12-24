@@ -11,8 +11,9 @@ public sealed record Fill(IOperation Read, IOperation From);
 /// The calls that keep in a cache what a query has just read, because the cache held nothing:
 /// <c>x = Get(key); if (x is null) { x = query; Set(key, x); }</c>, or the same with a way out when
 /// it held something. Only these two forms are recognised, and in doubt a call is not one of them:
-/// a value that is changed, made here or given by the caller, another key, another test. What the
-/// two calls do is not known here: the reader of the inventory checks that they use a cache.
+/// a value that is changed, made here or given by the caller, an object that the context follows,
+/// another key, another test. What the two calls do is not known here: the reader of the inventory
+/// checks that they use a cache.
 /// </summary>
 public sealed class Fills(Functions functions, IOperation root)
 {
@@ -23,7 +24,7 @@ public sealed class Fills(Functions functions, IOperation root)
 
     private static readonly HashSet<string> Keep = [
         "Select", "SelectMany", "Sum", "Min", "Max", "Average", "ToList", "ToArray", "ToHashSet", "ToDictionary",
-        "AsNoTracking", "AsNoTrackingWithIdentityResolution", "AsTracking", "AsSplitQuery", "AsSingleQuery", "AsQueryable",
+        "AsNoTracking", "AsNoTrackingWithIdentityResolution", "AsSplitQuery", "AsSingleQuery", "AsQueryable",
         "IgnoreQueryFilters", "IgnoreAutoIncludes", "TagWith", "TagWithCallSite", "Skip", "Take", "Distinct"];
 
     private static readonly HashSet<string> Texts = [
@@ -230,9 +231,12 @@ public sealed class Fills(Functions functions, IOperation root)
 
     // ------------------------------------------------------------ the query
 
-    // A query of Entity Framework on a table, that gives what the database holds.
+    // A query of Entity Framework on a table, that gives what the database holds: copies of the
+    // rows, columns or a count. An object that the context follows may have been changed here and
+    // not saved, and the query gives this object back. `Find` does not even ask the database.
     private bool IsQuery(IOperation? o)
     {
+        var copies = false;
         while (o is IInvocationOperation i)
         {
             var name = i.TargetMethod.Name;
@@ -240,10 +244,8 @@ public sealed class Fills(Functions functions, IOperation root)
             switch (Names.FullType(i.TargetMethod.ContainingType))
             {
                 case "Microsoft.EntityFrameworkCore.DbContext" when name == "Set":
-                    return true;
-                case "Microsoft.EntityFrameworkCore.DbContext" when name == "Find":
-                    return true;
-                case "Microsoft.EntityFrameworkCore.DbSet" when name is "Find" or "AsQueryable":
+                    return copies;
+                case "Microsoft.EntityFrameworkCore.DbSet" when name == "AsQueryable":
                 case "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions" or "Microsoft.EntityFrameworkCore.RelationalQueryableExtensions"
                     or "System.Linq.Queryable" when Choose.Contains(name) || Keep.Contains(name):
                     break;
@@ -258,16 +260,18 @@ public sealed class Fills(Functions functions, IOperation root)
                 return false;
             }
 
+            copies |= name is "AsNoTracking" or "AsNoTrackingWithIdentityResolution" or "Any" or "All" or "Count" or "LongCount"
+                || name is "Select" or "Sum" or "Min" or "Max" or "Average" && given.Count > 0 && IsFlat(given[0]);
             o = table is null ? null : functions.Traced(table);
         }
 
-        return o is IPropertyReferenceOperation or IFieldReferenceOperation && Names.FullType(o.Type) == "Microsoft.EntityFrameworkCore.DbSet";
+        return copies && o is IPropertyReferenceOperation or IFieldReferenceOperation && Names.FullType(o.Type) == "Microsoft.EntityFrameworkCore.DbSet";
     }
 
     // A function that only picks columns. What it takes from around it is not in the database.
-    private bool IsProjection(IOperation given)
+    private static bool IsProjection(IOperation given)
     {
-        var function = given is IDelegateCreationOperation d ? d.Target : given;
+        var function = Function(given);
         return function is not IAnonymousFunctionOperation f
             ? function is not IMethodReferenceOperation && !IsFunction(function.Type)
             : f.Body.DescendantsAndSelf().All(o => o switch
@@ -284,6 +288,33 @@ public sealed class Fills(Functions functions, IOperation root)
                     or "System.Linq.Enumerable.ToList" or "System.Linq.Enumerable.ToArray",
                 _ => false,
             });
+    }
+
+    private static IOperation Function(IOperation given) => given is IDelegateCreationOperation d ? d.Target : given;
+
+    // Whether all that a projection takes from a row is plain values: no row is in what it gives.
+    private static bool IsFlat(IOperation given)
+    {
+        static bool Inside(IOperation o)
+        {
+            while (o.Parent is IConversionOperation)
+            {
+                o = o.Parent;
+            }
+
+            return o.Parent switch
+            {
+                IPropertyReferenceOperation p => p.Instance == o,
+                ISimpleAssignmentOperation a => a.Target == o,
+                IMemberInitializerOperation m => m.InitializedMember == o,
+                IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation i } =>
+                    Names.Full(Code.Definition(i.TargetMethod)) == "System.Linq.Enumerable.Select",
+                _ => false,
+            };
+        }
+
+        return Function(given) is IAnonymousFunctionOperation f && f.Body.DescendantsAndSelf().All(o =>
+            o is not (IParameterReferenceOperation or IPropertyReferenceOperation) || IsPlain(o.Type) || Inside(o));
     }
 
     private static bool IsFunction(ITypeSymbol? t) =>

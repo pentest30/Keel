@@ -135,4 +135,85 @@ public sealed class Cached(Garden garden, Journal journal, ICache cache, IDistri
 
         await journal.NoteAsync(key, stop);
     }
+
+    // The query gives back the object that is followed here: it may be changed and not saved.
+    public async Task Grows(string key, Guid id, CancellationToken stop)
+    {
+        var plot = await cache.GetAsync<Plot>(key, stop);
+        if (plot is null)
+        {
+            plot = await garden.Plots.FirstAsync(p => p.Id == id, stop);
+            await cache.SetAsync(key, plot, stop);
+        }
+
+        await journal.NoteAsync(key, stop);
+    }
+
+    // The same, without a request when the object is already followed.
+    public async Task Finds(string key, Guid id, CancellationToken stop)
+    {
+        var plot = await cache.GetAsync<Plot>(key, stop);
+        if (plot is null)
+        {
+            plot = await garden.Plots.FindAsync([id], stop);
+            await cache.SetAsync(key, plot, stop);
+        }
+
+        await journal.NoteAsync(key, stop);
+    }
+
+    // The projection gives the object itself.
+    public async Task Picks(string key, Guid id, CancellationToken stop)
+    {
+        var plot = await cache.GetAsync<Plot>(key, stop);
+        if (plot is null)
+        {
+            plot = await garden.Plots.Where(p => p.Id == id).Select(p => p).FirstAsync(stop);
+            await cache.SetAsync(key, plot, stop);
+        }
+
+        await journal.NoteAsync(key, stop);
+    }
+
+    // A copy of the row: nothing here has changed it.
+    public async Task Rests(string key, Guid id, CancellationToken stop)
+    {
+        var plot = await cache.GetAsync<Plot>(key, stop);
+        if (plot is null)
+        {
+            plot = await garden.Plots.AsNoTracking().FirstAsync(p => p.Id == id, stop);
+            await cache.SetAsync(key, plot, stop);
+        }
+
+        await journal.NoteAsync(key, stop);
+    }
+
+    // Columns of the row, put in an object of their own.
+    public async Task Labels(string key, Guid id, CancellationToken stop)
+    {
+        var label = await cache.GetAsync<Label>(key, stop);
+        if (label is null)
+        {
+            label = await garden.Plots.Where(p => p.Id == id).Select(p => new Label { Name = p.Name, Size = p.Size }).FirstAsync(stop);
+            await cache.SetAsync(key, label, stop);
+        }
+
+        await journal.NoteAsync(key, stop);
+    }
+
+    // If the transaction is undone, the cache keeps what was never saved.
+    public async Task Buys(string name, CancellationToken stop)
+    {
+        await using var all = await garden.Database.BeginTransactionAsync(stop);
+        await garden.SaveChangesAsync(stop);
+        await IdOf(name, stop);
+        await all.CommitAsync(stop);
+    }
+}
+
+public sealed class Label
+{
+    public required string Name { get; init; }
+
+    public int Size { get; init; }
 }
