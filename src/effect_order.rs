@@ -640,7 +640,8 @@ fn may_write(c: &Call) -> bool {
 }
 
 /// Which unknown calls to name first: a send to code that was not found, then what may reach
-/// another program, and last what mostly turns text and streams into values.
+/// another program or runs a function from elsewhere, and last what is named like a read or mostly
+/// turns text and streams into values.
 fn weight(c: &Call) -> usize {
     let mut parts = c.callee.rsplit('.');
     let name = parts.next().unwrap_or_default();
@@ -648,22 +649,32 @@ fn weight(c: &Call) -> usize {
     let class = &class[..class.find('<').unwrap_or(class.len())];
     let name = name.strip_suffix("Async").unwrap_or(name);
     let starts = |of: &[&str]| of.iter().any(|l| c.callee.starts_with(l));
+    // `IsIn` asks, `Issue` does.
+    let asks = [
+        "Get", "Find", "Read", "Exists", "Is", "Has", "Contains", "Try",
+    ]
+    .iter()
+    .filter_map(|a| name.strip_prefix(a))
+    .any(|left| !left.starts_with(char::is_lowercase));
     if ["Send", "Publish", "Dispatch"].contains(&name) {
         0
     } else if c.unresolved.is_some()
+        || name == "Invoke"
         || starts(&["System.Net."])
         || ["Client", "Channel", "Proxy"]
             .iter()
             .any(|e| class.ends_with(e))
     {
         1
-    } else if starts(&[
-        "System.IO.",
-        "System.Text.",
-        "System.Xml.",
-        "Newtonsoft.Json.",
-        "Microsoft.Extensions.Logging.",
-    ]) {
+    } else if asks
+        || starts(&[
+            "System.IO.",
+            "System.Text.",
+            "System.Xml.",
+            "Newtonsoft.Json.",
+            "Microsoft.Extensions.Logging.",
+        ])
+    {
         3
     } else {
         2
@@ -680,9 +691,8 @@ fn stays_in_cache(callee: &str, name: &str) -> bool {
             .any(|l| callee.starts_with(&format!("Microsoft.Extensions.Caching.{l}")));
         return shared && !name.starts_with("Get") && name != "Refresh";
     }
-    // In doubt a command writes: only these leave everything as it is. A lock goes away.
+    // In doubt a command writes: only these leave everything as it is.
     let begins = [
-        "Lock",
         "HashScan",
         "HashRandomField",
         "SetRandomMember",
@@ -756,6 +766,7 @@ fn stays_in_cache(callee: &str, name: &str) -> bool {
         "GeoSearch",
         "HyperLogLogLength",
         "Sort",
+        "LockQuery",
         "ScriptEvaluateReadOnly",
         "DebugObject",
         "IdentifyEndpoint",
@@ -839,9 +850,8 @@ impl<'a> Orders<'a> {
                 .calls
                 .iter()
                 // One place may send what is handled on one path, and what is not on another.
-                .filter(|c| !c.handled)
-                .chain(inventory.calls.iter().filter(|c| c.handled))
-                .rev()
+                .filter(|c| c.handled)
+                .chain(inventory.calls.iter().filter(|c| !c.handled))
                 .map(|c| (c.place.as_str(), c))
                 .collect(),
         })

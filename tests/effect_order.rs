@@ -250,6 +250,8 @@ fn a_redis_call_is_a_read_only_when_its_name_says_so() {
         "StreamReadGroup",
         "StreamAcknowledge",
         "ScriptEvaluate",
+        "LockTake",
+        "LockRelease",
         "Execute",
         "Publish",
         "SomethingNew",
@@ -277,8 +279,7 @@ fn a_redis_call_is_a_read_only_when_its_name_says_so() {
         "StreamRead",
         "ScriptEvaluateReadOnly",
         "CreateBatch",
-        "LockTake",
-        "LockRelease",
+        "LockQuery",
     ] {
         assert!(!writes(name), "{name} keeps nothing");
     }
@@ -313,6 +314,34 @@ fn unknown_calls_leave_the_report_without_a_conclusion() {
         all.contains("Cannot conclude for Buses.Flow.Loses"),
         "{all}"
     );
+
+    assert!(
+        std::fs::read_to_string("docs/effects-format.md")
+            .unwrap()
+            .contains(said.lines().nth(line).unwrap())
+    );
+
+    // What is named like a read comes last, a function received from elsewhere before it.
+    let named = |from: &str, to: &str| {
+        let json = text("buses.effects.json").replace(from, to);
+        let inventory = Inventory::parse(&json).unwrap();
+        let r = Orders::new(&inventory).unwrap().report();
+        let loses = r.starts.iter().find(|s| s.entry == "Buses.Flow.Loses");
+        loses.unwrap().may_write.clone()
+    };
+    let flush = "System.IO.Stream.Flush";
+    let last = |names: &[String]| names.last().unwrap().clone();
+    for read in [
+        "Users.Store.FindByIdAsync",
+        "Users.Store.GetRoles",
+        "Users.Store.IsIn",
+    ] {
+        assert_eq!(last(&named(flush, read)), read);
+    }
+    for write in ["Users.Store.IssueAsync", "Users.Store.Settle"] {
+        assert_eq!(named(flush, write)[2], write);
+    }
+    assert_eq!(named(flush, "System.Func.Invoke")[1], "System.Func.Invoke");
 
     // A send whose handler is followed is known: each command has written its own file.
     assert!(

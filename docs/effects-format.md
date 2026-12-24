@@ -336,7 +336,7 @@ only read by their name or their verb, and the jobs that Hangfire and Quartz kee
 - **A database lock does not last.** `SELECT pg_advisory_xact_lock({0})` has the name of a write, and
   keeps nothing. This holds only for a constant text given to the call, that does nothing but call `pg_advisory_*`,
   `sp_getapplock` or `sp_releaseapplock`. Any other text counts, a `SELECT` too: it may call a function
-  that writes. The locks of Redis (`LockTake`) do not count either.
+  that writes. A lock kept in Redis (`LockTake`) counts: it stays until it expires.
 
 **The report starts with what it cannot say.** A call that the catalogue does not know may write, so the
 absence of a window proves nothing on a path that has one:
@@ -346,8 +346,8 @@ Cannot conclude for Buses.Flow.Loses: no write is known to follow another, but 4
 ```
 
 The number counts places in the code. Five methods are named at most: first the sends to a handler that
-was not found, then what is not resolved and the network clients, last the JSON, the streams and the
-logs. The list of all of them ends the report. A send that is `handled`, or declared, is not one.
+was not found, then what is not resolved, the functions received and the network clients, last what is
+named like a read, the JSON, the streams and the logs. The list of all of them ends the report. A send that is `handled`, or declared, is not one.
 
 The method of each entry is told in full. Then each other method where a write may follow another takes
 one line: its file, the line of its first write, how many writes and windows. When no write is known to
