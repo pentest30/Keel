@@ -59,7 +59,10 @@ fn same_verdicts(p: &Problem) -> (usize, usize) {
     (compared, settled)
 }
 
+/// Every authority, and a budget below the default: some of the products exceed the default
+/// too, and exploring them that far takes minutes.
 fn all_authorities(mut p: Problem) -> Problem {
+    p.limits.max_states = 500_000;
     p.allowed_authorities = Authority::ALL.to_vec();
     p
 }

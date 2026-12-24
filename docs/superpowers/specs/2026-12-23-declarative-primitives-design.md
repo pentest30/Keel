@@ -426,9 +426,9 @@ before, still pass that budget, and so do two pairs of hypotheses on
 states come from the first two lines of the table; the last two add transitions only. The last two do
 add a few states elsewhere: 468 of the 3,636 candidates of the `db-first` synthesis grow, 0.2 % in all.
 
-By these sizes, a default of 1,200,000 states would finish again every graph that finished before, with
-a margin of 3 %. This is deduced, not run. The default is not changed here: it would be a change of its
-own, since it also decides what the budget cuts today, and it is the user's decision. With the budget of 1,200,000 instead of 500,000, on a shared PC:
+By these sizes, a default of 1,200,000 states finishes again every graph that finished before, with a
+margin of 3 %. **The user chose it on 2026-12-24,** in a change of its own, since it also decides what
+the budget cut until now. With the budget of 1,200,000 instead of 500,000, on a shared PC:
 
 | Command | Time | Peak memory |
 |---|---|---|
@@ -438,11 +438,11 @@ own, since it also decides what the budget cuts today, and it is the user's deci
 | `synthesize`, `db-first` | no graph reaches the budget | 0.2 GB |
 | `synthesize`, `ordered-db-first` | 51 s to 84 s | 1.5 to 1.6 GB |
 
-The last one then decides the 8 candidates that it leaves inconclusive today: 104 distinct models
+The last one then decides the 8 candidates that 500,000 states left inconclusive: 104 distinct models
 verified instead of 101.
 
 **On the 17 library and benchmark models,** no verdict and no premise moved, and one worst case no longer
-finishes (`c32`). The state counts that moved are updated in their reports.
+finishes (`c32`; it does again with 1,200,000 states). The state counts that moved are updated in their reports.
 
 **The syntheses keep their answers.** Time after / before, the two binaries by turns on a shared PC:
 

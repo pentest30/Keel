@@ -35,7 +35,7 @@
     "broker_unavailable": true
   },
   "limits": {
-    "max_states": 500000
+    "max_states": 1200000
   },
   "assumes": [
     "commit_replay_is_noop",
