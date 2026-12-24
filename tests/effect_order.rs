@@ -1,5 +1,5 @@
 //! The order of the effects against answers written by hand (`trips.expected.json`, frozen, and
-//! `detours.expected.json` in tests/fixtures/effects): the inventories are the ones the reader
+//! `detours.expected.json` and `retakes.expected.json` in tests/fixtures/effects): the inventories are the ones the reader
 //! wrote, no .NET needed.
 
 use keel::effect_order::{Before, Orders};
@@ -89,6 +89,9 @@ fn answers(inventory: &Inventory, entry: &str, names: &BTreeMap<String, String>)
                 if w.transaction.is_some() {
                     key += ", in a transaction";
                 }
+                if w.retry.is_some() {
+                    key += ", run again";
+                }
                 let stops: Vec<String> = w.stops.iter().map(|s| s.what.clone()).collect();
                 assert!(
                     windows.insert(key.clone(), stops).is_none(),
@@ -152,6 +155,11 @@ fn every_entry_gets_the_answer_written_by_hand() {
 #[test]
 fn the_ways_that_are_less_straight_too() {
     every_entry("detours", 12);
+}
+
+#[test]
+fn a_function_that_is_run_again_too() {
+    every_entry("retakes", 8);
 }
 
 #[test]
@@ -260,12 +268,139 @@ Trips.Desk.Books  (Desk.cs)
 
     for (args, why) in [
         (vec![], "takes an inventory"),
-        (vec![file.as_str(), "--all"], "unknown option --all"),
+        (vec![file.as_str(), "--every"], "unknown option --every"),
+        (
+            vec![file.as_str(), "--method"],
+            "takes the name of a method",
+        ),
+        (
+            vec![file.as_str(), "--method", "--all"],
+            "takes the name of a method",
+        ),
+        (
+            vec![file.as_str(), "--json", "--all"],
+            "--json always gives everything",
+        ),
+        (
+            vec![file.as_str(), "--method", "No.Such"],
+            "no method that writes has the name No.Such",
+        ),
     ] {
         let (code, _, said) = keel(&args);
         assert_eq!(code, 1);
         assert!(said.lines().next().unwrap().contains(why), "{said}");
     }
+}
+
+/// The windows of a text: told one by one, counted in a block, counted on the line of a method.
+fn counted(said: &str) -> (usize, usize, usize) {
+    let number = |s: &str| {
+        s.split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let (mut told, mut again, mut below) = (0, 0, 0);
+    for line in said.lines() {
+        if line.contains(" only when the transaction opened line ") {
+            again += number(line);
+        } else if !line.starts_with("  ") {
+            continue;
+        } else if let Some((_, rest)) = line.split_once(" writes, ") {
+            below += number(rest);
+        } else if line.contains(" then ") {
+            told += 1;
+        }
+    }
+    (told, again, below)
+}
+
+#[test]
+fn the_short_report_tells_or_counts_every_window() {
+    // By hand from the expected answers; the three of Swaps, which is not an entry, are below.
+    for (program, want) in [
+        ("retakes", (8, 3, 3)),
+        ("trips", (32, 0, 0)),
+        ("detours", (26, 0, 0)),
+    ] {
+        let file = format!("{DIR}/{program}.effects.json");
+        let (_, json, _) = keel(&[&file, "--json"]);
+        let json: Value = serde_json::from_str(&json).unwrap();
+        let methods = json["methods"].as_array().unwrap();
+        let windows = methods
+            .iter()
+            .map(|m| m["windows"].as_array().unwrap().len());
+        let total: usize = windows.sum();
+        let (told, again, below) = counted(&keel(&[&file]).1);
+        assert_eq!((told, again, below), want, "{program}");
+        assert_eq!(told + again + below, total, "{program}");
+        let (_, all, _) = keel(&[&file, "--all"]);
+        assert_eq!(
+            counted(&all),
+            (total, 0, 0),
+            "{program}: --all counts nothing apart"
+        );
+    }
+}
+
+#[test]
+fn a_retry_of_a_transaction_is_one_line_that_does_not_say_it_is_safe() {
+    let file = format!("{DIR}/retakes.effects.json");
+    let (_, said, _) = keel(&[&file]);
+    // The block that docs/effects-format.md shows.
+    let moves = "\
+Retakes.Desk.Moves  (Desk.cs)
+  A  line 19   Store.HoldAsync#1
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:93
+  B  line 20   Store.SellAsync#1
+       writes  System.Data.Common.DbCommand.ExecuteNonQueryAsync [db.write] Desk.cs:100
+  A then B, always; if both writes use it, in the transaction opened line 18
+  2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
+";
+    assert!(said.contains(moves), "{said}");
+    let docs = std::fs::read_to_string("docs/effects-format.md").unwrap();
+    assert!(docs.replace("\r\n", "\n").contains(moves));
+    for line in [
+        "Told here: 8 windows. Only counted: 6. --all tells everything.",
+        "Retakes.Desk.Passes only leads to Retakes.Desk.Moves.",
+        "In Retakes.Desk.Once, no write follows another.",
+        "  Desk.Swaps  Desk.cs:80  2 writes, 3 windows (2 only when a transaction is run again)",
+    ] {
+        assert!(said.lines().any(|l| l == line), "{line}\n{said}");
+    }
+    // Without a transaction to undo the first run, nothing is put aside: a request sent twice,
+    // a write after the commit, a retry inside the transaction, a turn of a loop.
+    let shown = |method: &str, windows: &[&str]| {
+        let (code, said, _) = keel(&[&file, "--method", method]);
+        assert_eq!(code, 0);
+        let told: Vec<&str> = said.lines().filter(|l| l.contains(" then ")).collect();
+        assert_eq!(told, windows, "{method}");
+    };
+    shown(
+        "Desk.Posts",
+        &[
+            "  A then A, maybe, from one turn to the next",
+            "  A then B, maybe",
+        ],
+    );
+    shown(
+        "Retakes.Desk.Keeps",
+        &[
+            "  A then A, maybe, from one turn to the next; if both writes use it, in the transaction opened line 50",
+        ],
+    );
+    shown("Each", &["  A then A, maybe, from one turn to the next"]);
+
+    // One method, asked for by the end of its name; with --all, every window of it.
+    let (_, said, _) = keel(&[&file, "--method", "Desk.Swaps"]);
+    assert_eq!(counted(&said), (1, 2, 0), "{said}");
+    assert_eq!(said.matches("(Desk.cs)").count(), 1);
+    let (_, said, _) = keel(&[&file, "--method", "Desk.Swaps", "--all"]);
+    assert_eq!(counted(&said), (3, 0, 0), "{said}");
+    // One that has nothing to tell is still found.
+    let (_, said, _) = keel(&[&file, "--method", "Once"]);
+    assert!(said.contains("  No write follows another here\n"), "{said}");
 }
 
 /// Several writes that never follow one another are not a method with something to tell.

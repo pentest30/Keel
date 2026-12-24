@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "note": "Known answers, written by hand from Desk.cs before the reader was run on it, in the form of trips.expected.json. 'run again': only when the transaction of the first write is opened again. One way out was forgotten by the hand and added after the first run: in Settles, between charge and hold, the hold of the second run may fail and the end of its transaction too.",
+  "writes": {
+    "hold": "Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "sell": "Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "charge": "Bank.ChargeAsync#1 > HttpClient.PostAsync#1",
+    "moved hold": "Desk.Moves#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "moved sell": "Desk.Moves#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "swapped hold": "Desk.Swaps#1 > Store.HoldAsync#1 > DbCommand.ExecuteNonQueryAsync#1",
+    "swapped sell": "Desk.Swaps#1 > Store.SellAsync#1 > DbCommand.ExecuteNonQueryAsync#1"
+  },
+  "entries": {
+    "Passes": {
+      "order": ["moved hold always moved sell", "moved sell maybe moved hold"],
+      "windows": {}
+    },
+    "Moves": {
+      "order": ["hold always sell", "sell maybe hold"],
+      "windows": {
+        "hold always sell, in a transaction": [],
+        "hold maybe hold, after an exception, next turn, run again": [
+          "DbConnection.BeginTransactionAsync#1", "DbTransaction.DisposeAsync#1"],
+        "sell maybe hold, next turn, run again": [
+          "DbConnection.BeginTransactionAsync#1", "DbTransaction.DisposeAsync#1"]
+      }
+    },
+    "Posts": {
+      "order": ["charge maybe sell"],
+      "windows": {
+        "charge maybe charge, next turn": [],
+        "charge maybe sell": ["ResiliencePipeline.ExecuteAsync#1"]
+      }
+    },
+    "Settles": {
+      "order": ["hold always charge", "charge maybe hold"],
+      "windows": {
+        "hold always charge": ["DbTransaction.DisposeAsync#1"],
+        "hold maybe hold, after an exception, next turn, run again": [
+          "DbConnection.BeginTransactionAsync#1", "DbTransaction.DisposeAsync#1", "Bank.ChargeAsync#1"],
+        "charge maybe hold, next turn": [
+          "DbConnection.BeginTransactionAsync#1", "DbTransaction.DisposeAsync#1"]
+      }
+    },
+    "Keeps": {
+      "order": [],
+      "windows": { "hold maybe hold, next turn, in a transaction": [] }
+    },
+    "Each": {
+      "order": [],
+      "conditions": { "hold": ["foreach (var seat in seats) | an item"] },
+      "windows": {
+        "hold maybe hold, next turn": [
+          "DbConnection.BeginTransactionAsync#1", "DbTransaction.CommitAsync#1", "DbTransaction.DisposeAsync#1"]
+      }
+    },
+    "Both": {
+      "order": ["swapped sell always swapped hold", "swapped hold maybe swapped sell",
+                "swapped sell maybe charge", "swapped hold maybe charge"],
+      "windows": {
+        "swapped sell maybe charge": ["Desk.Swaps#1"],
+        "swapped hold maybe charge": ["Desk.Swaps#1"]
+      }
+    },
+    "Once": { "order": [], "windows": {} }
+  }
+}

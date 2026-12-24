@@ -641,7 +641,8 @@ the .NET 10 SDK; Keel does not.
 
 `keel sketch order order.effects.json` needs no sketch: among the writes that stay when the program
 stops, it tells what runs before what, on which conditions, and what can stop the program between two
-of them. It reads the ways through the code, not a run: a window it shows is not a defect.
+of them. It reads the ways through the code, not a run: a window it shows is not a defect. The method of
+the entry is told in full, the others take one line each: `--method <name>` tells one, `--all` everything.
 
 ## Simulation and comparison (M4)
 
