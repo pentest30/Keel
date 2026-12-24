@@ -214,9 +214,9 @@ These are all the rules. They name no primitive.
   can. Nothing is written, and the program sees an error.
 - **F2, cut.** A step with several operations may stop after any of them but the last. With
   `lost_acks` this is free. Otherwise it costs one crash.
-- **F3, unknown outcome.** The last operation may be done while the handler sees an error. The
-  store's hypothesis excludes it. (An append gives its own condition: it also loses its response when
-  the deduplication window is modelled.)
+- **F3, unknown outcome.** The last operation may be done while the handler sees an error, when it
+  changed its store. The store's hypothesis excludes it. (An append gives its own condition: it also
+  loses its response when the deduplication window is modelled.)
 - **F4, crash.** A process loses its memory and its runs in progress. It costs one crash, and is
   offered when there is something to lose.
 - **F5, crash inside a step.** F2 and F4 together, for a process that has memory.
@@ -237,12 +237,18 @@ Some failures would add nothing. They are left out by these rules, which `model.
 follows case by case:
 
 - a worker that stops after a refusal wrote nothing and keeps nothing: no step;
-- F3 followed by `leave` or `ignore` is the success itself: no step;
+- a failure that reaches the same state as the outcome it replaces is that outcome: no step. F3
+  followed by `leave` or `ignore` is one case, a `RELEASE` refused for lack of evidence another;
 - with `lost_acks`, F2 has no crash variant for a process without memory: it would reach the same
   state for one more crash;
 - two steps with the same label and the same next state are one.
 
 The rules apply to every outcome of a step, worst cases included.
+
+**A known limit.** The answer of a call that wrote nothing can be lost too. That gives the state of
+F1: the handler failed, the stores unchanged. When the store cannot refuse and F3 is not excluded,
+this trace exists in a real system and the model leaves it out. The outcome hypotheses speak of what
+was committed or accepted, so none of them covers it.
 
 ### 4. Hypotheses and settings are values
 
