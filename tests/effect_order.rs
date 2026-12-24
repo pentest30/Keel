@@ -794,6 +794,7 @@ fn a_condition_already_told_is_told_by_its_number() {
 fn a_call_that_may_fail_makes_no_condition_of_the_tests_before_it() {
     let caught = "catch (Exception): caught (line 99)";
     depends(
+        "plots",
         "Plots.Tries.Buys",
         &[
             ("A", &[]),
@@ -806,8 +807,40 @@ fn a_call_that_may_fail_makes_no_condition_of_the_tests_before_it() {
     let held = "plot.Held: false (line 114)";
     let caught = "catch (Exception): caught (line 121)";
     depends(
+        "plots",
         "Plots.Tries.Sells",
         &[("A", &[]), ("B", &[held]), ("C", &[held, caught])],
+    );
+}
+
+/// A guard inside a branch or a loop counts, whatever comes after it. A test with a guard on each
+/// side decides nothing.
+#[test]
+fn the_guards_of_a_branch_or_a_loop_are_told() {
+    let known = "id is null: false (line 9)";
+    let clear = "answer.Conflict: false (line 12)";
+    let found = "id is null: false (line 19)";
+    let lost = "id is null: true (line 9)";
+    let none = "answer.Id ??: null (line 18)";
+    let saved = "!await store.SaveAsync(id, stop): false (line 25)";
+    let want: &[(&str, &[&str])] = &[
+        ("A", &[]),
+        ("B", &[lost]),
+        ("C", &[lost, clear, none]),
+        ("D", &[known, clear, found]),
+        ("E", &[known, clear, found, saved]),
+    ];
+    depends("accounts", "Accounts.AccountHandler.CreateAsync", want);
+    let guards = [
+        "foreach (var plot in plots): no more (line 142)",
+        "plot.Closed: false (line 144)",
+        "plots.Count > 9: false (line 152)",
+        "plots.Count > 99: false (line 157)",
+    ];
+    depends(
+        "plots",
+        "Plots.Tries.Counts",
+        &[("A", &guards), ("B", &guards)],
     );
 }
 
@@ -884,8 +917,10 @@ fn the_text_gives_back_every_condition_of_every_write() {
 }
 
 /// What each write of a method depends on, whatever the numbers in the text.
-fn depends(method: &str, want: &[(&str, &[&str])]) {
-    let told = conditions_told(&block(&plots(&[]), method));
+fn depends(program: &str, method: &str, want: &[(&str, &[&str])]) {
+    let (code, said, wrong) = keel(&[&format!("{DIR}/{program}.effects.json")]);
+    assert_eq!(code, 0, "{wrong}");
+    let told = conditions_told(&block(&said, method));
     let own = |all: &[&str]| all.iter().map(|c| c.to_string()).collect();
     let want: Conditions = want.iter().map(|w| (w.0.into(), own(w.1))).collect();
     assert_eq!(told, want, "{method}");
@@ -895,6 +930,7 @@ fn depends(method: &str, want: &[(&str, &[&str])]) {
 #[test]
 fn a_function_given_to_a_query_makes_no_condition() {
     depends(
+        "plots",
         "Plots.Tries.Starts",
         &[("A", &["plot is null: true (line 130)"]), ("B", &[])],
     );
@@ -908,12 +944,13 @@ fn an_exception_does_not_lead_to_a_catch_after_what_is_run_again() {
         "await garden.Plots.FirstOrDefaultAsync(p => p.Id == id, stop) ??: not null (line 15)",
         "plot.Closed: false (line 16)",
     ];
-    depends("Plots.Tries.Lends", &[("A", &both), ("B", &both)]);
+    depends("plots", "Plots.Tries.Lends", &[("A", &both), ("B", &both)]);
     let caught = [
         "plot.Closed: true (line 43)",
         "catch (Exception e): caught (line 52)",
     ];
     depends(
+        "plots",
         "Plots.Tries.Keeps",
         &[
             ("A", &["plot.Closed: false (line 43)"]),

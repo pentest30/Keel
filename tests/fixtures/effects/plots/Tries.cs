@@ -135,4 +135,31 @@ public sealed class Tries(Garden garden, Journal journal, ILogger<Tries> log)
 
         await journal.NoteAsync(plot.Name, stop);
     }
+
+    // A guard in a loop, then one on each side of a test: the test itself decides nothing.
+    public async Task Counts(IReadOnlyList<Plot> plots, bool strict, CancellationToken stop)
+    {
+        foreach (var plot in plots)
+        {
+            if (plot.Closed)
+            {
+                throw new InvalidOperationException("closed");
+            }
+        }
+
+        if (strict)
+        {
+            if (plots.Count > 9)
+            {
+                throw new InvalidOperationException("many");
+            }
+        }
+        else if (plots.Count > 99)
+        {
+            throw new InvalidOperationException("too many");
+        }
+
+        await garden.SaveChangesAsync(stop);
+        await journal.NoteAsync("counted", stop);
+    }
 }

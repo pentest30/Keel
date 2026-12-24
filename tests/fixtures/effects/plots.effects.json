@@ -14,6 +14,7 @@
     "Plots.Tries.Buys",
     "Plots.Tries.Sells",
     "Plots.Tries.Starts",
+    "Plots.Tries.Counts",
     "Plots.Calls.Opens",
     "Plots.Calls.Saves",
     "Plots.Calls.Hands"
@@ -21,8 +22,8 @@
   "read": {
     "projects": 1,
     "files": 4,
-    "methods_reached": 33,
-    "properties": 12,
+    "methods_reached": 34,
+    "properties": 14,
     "operators": 4,
     "compile_errors": 0
   },
@@ -826,6 +827,70 @@
       "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
     },
     {
+      "id": "Tries.Counts",
+      "place": "Plots.Tries.Counts",
+      "form": "entry",
+      "callee": "Plots.Tries.Counts",
+      "source": "Tries.cs",
+      "line": 140,
+      "quote": "public async Task Counts(IReadOnlyList<Plot> plots, bool strict, CancellationToken stop)"
+    },
+    {
+      "id": "Tries.Counts > IReadOnlyList.GetEnumerator#1",
+      "place": "Plots.Tries.Counts > IReadOnlyList.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.IReadOnlyList.GetEnumerator",
+      "source": "Tries.cs",
+      "line": 142,
+      "quote": "plots"
+    },
+    {
+      "id": "Tries.Counts > InvalidOperationException.new#1",
+      "place": "Plots.Tries.Counts > InvalidOperationException.new#1",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 146,
+      "quote": "new InvalidOperationException(\"closed\")",
+      "loop": true
+    },
+    {
+      "id": "Tries.Counts > InvalidOperationException.new#2",
+      "place": "Plots.Tries.Counts > InvalidOperationException.new#2",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 154,
+      "quote": "new InvalidOperationException(\"many\")"
+    },
+    {
+      "id": "Tries.Counts > InvalidOperationException.new#3",
+      "place": "Plots.Tries.Counts > InvalidOperationException.new#3",
+      "form": "call",
+      "callee": "System.InvalidOperationException.new",
+      "source": "Tries.cs",
+      "line": 159,
+      "quote": "new InvalidOperationException(\"too many\")"
+    },
+    {
+      "id": "Tries.Counts > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tries.Counts > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Tries.cs",
+      "line": 162,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Tries.Counts > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 25,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
       "id": "Calls.Opens",
       "place": "Plots.Calls.Opens",
       "form": "entry",
@@ -1373,6 +1438,34 @@
         {"line":99,"catch":"catch (Exception)","next":[11]},
         {"line":101,"calls":[" > Plot.Name.get#2"],"next":[12]},
         {"line":101,"calls":[" > Journal.CloseAsync#1"],"cancel":true,"next":[13],"throws":[2]},
+        {"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Tries.Counts",
+      "source": "Tries.cs",
+      "leads": {
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":142,"calls":[" > IReadOnlyList.GetEnumerator#1"],"next":[4],"throws":[2]},
+        {"line":142,"test":"foreach (var plot in plots)","is":["an item","no more"],"loop":true,"next":[5,10]},
+        {"line":144,"calls":[" > Plot.Closed.get#1"],"next":[6]},
+        {"line":144,"test":"plot.Closed","is":["true","false"],"next":[7,9]},
+        {"line":146,"calls":[" > InvalidOperationException.new#1"],"next":[8],"throws":[2]},
+        {"throws":[2]},
+        {"again":true,"next":[4]},
+        {"line":150,"test":"strict","is":["true","false"],"next":[11,16]},
+        {"line":152,"test":"plots.Count > 9","is":["true","false"],"next":[12,14]},
+        {"line":154,"calls":[" > InvalidOperationException.new#2"],"next":[13],"throws":[2]},
+        {"throws":[2]},
+        {"line":162,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[15],"throws":[2]},
+        {"line":163,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":157,"test":"plots.Count > 99","is":["true","false"],"next":[17,14]},
+        {"line":159,"calls":[" > InvalidOperationException.new#3"],"next":[18],"throws":[2]},
         {"throws":[2]}
       ]
     },

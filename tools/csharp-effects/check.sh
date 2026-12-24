@@ -101,7 +101,7 @@ read_flow stocks stocks Stocks.csproj Stocks.Desk.Reserves Stocks.Desk.Looks Sto
   Stocks.Desk.Doubts & pids+=($!)
 plots=()
 for e in Desk.Lends Desk.Keeps Desk.Rings Desk.Repeats Desk.Turns Tries.Lends Tries.Keeps \
-  Tries.Rents Tries.Buys Tries.Sells Tries.Starts Calls.Opens Calls.Saves Calls.Hands; do
+  Tries.Rents Tries.Buys Tries.Sells Tries.Starts Tries.Counts Calls.Opens Calls.Saves Calls.Hands; do
   plots+=("Plots.$e")
 done
 read_flow plots plots Plots.csproj "${plots[@]}" & pids+=($!)
