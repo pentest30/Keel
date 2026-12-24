@@ -1,6 +1,7 @@
 //! The failures of a step follow the same rules for every step (slice 0b of
 //! `docs/superpowers/specs/2026-12-23-declarative-primitives-design.md`):
 //!
+//! - a call can fail whenever its store can, even when it would write nothing;
 //! - the response of what a commit or a send wrote can be lost, whatever it wrote;
 //! - a relay that does not look at the broker's answer marks what it would have marked.
 //!
@@ -11,7 +12,7 @@ use keel::explore::explore;
 use keel::hypotheses::Hypothesis;
 use keel::model::{HandlerStatus, Row, State, Transition, successors};
 use keel::protocol::{Dedup, Protocol, Step, Worker};
-use keel::spec::Problem;
+use keel::spec::{Authority, Problem};
 
 /// How many states of each graph are read, breadth first.
 const STATES: usize = 1_500;
@@ -88,6 +89,93 @@ fn failed_like(t: &State, like: &State, e: usize) -> bool {
     let failed = t.volatile[e].status == HandlerStatus::Failed;
     t.volatile[e] = like.volatile[e];
     failed && t == *like
+}
+
+#[test]
+fn a_call_can_fail_whenever_its_store_can() {
+    // Without the hypotheses a response can be lost, so a retry finds its entry already there.
+    for (scenario, assumed) in ["db-first", "journal", "ordered-db-first"]
+        .into_iter()
+        .flat_map(|s| [(s, true), (s, false)])
+    {
+        let p = worst(scenario, assumed);
+        let (checked, found) = on_every_step(&p, &designs(), &|_, s, e, step, own| {
+            // A DISPATCH that fails goes on, which its own test covers.
+            if step == Step::Dispatch || own.iter().any(|t| failed_like(&t.next, s, e)) {
+                return None;
+            }
+            let labels: Vec<&str> = own.iter().map(|t| t.label.as_str()).collect();
+            Some(format!("{step:?} cannot fail: {labels:?}"))
+        });
+        assert!(checked > 1_000, "{checked}");
+        assert!(
+            found.is_empty(),
+            "{scenario}, assumed {assumed}:\n{}",
+            found.join("\n")
+        );
+    }
+}
+
+/// The store a step calls.
+fn store(d: &Protocol, step: Step) -> Authority {
+    match step {
+        Step::ReadCheck => d.authority,
+        Step::DbCommit { .. } => Authority::Database,
+        Step::Journal { .. } => Authority::Journal,
+        Step::Append { .. } | Step::Publish | Step::Stage | Step::Release | Step::Dispatch => {
+            Authority::Broker
+        }
+    }
+}
+
+#[test]
+fn a_call_does_not_fail_when_its_store_cannot() {
+    for on in [
+        None,
+        Some(Authority::Database),
+        Some(Authority::Broker),
+        Some(Authority::Journal),
+    ] {
+        let mut p = worst("journal", true);
+        p.failures.db_rollback = on == Some(Authority::Database);
+        p.failures.broker_unavailable = on == Some(Authority::Broker);
+        p.failures.journal_unavailable = on == Some(Authority::Journal);
+        let (checked, found) = on_every_step(&p, &designs(), &|d, s, e, step, own| {
+            own.iter()
+                .find(|t| !t.fair && failed_like(&t.next, s, e) && Some(store(d, step)) != on)
+                .map(|t| format!("{step:?}: {}", t.label))
+        });
+        assert!(checked > 1_000, "{checked}");
+        assert!(found.is_empty(), "{on:?} down:\n{}", found.join("\n"));
+    }
+}
+
+/// Each store fails with its own switch: the database for a commit, the authority for a
+/// read, the broker for a send, the journal for its appends.
+#[test]
+fn a_read_fails_with_the_store_of_the_authority() {
+    let reads = |p: &Problem, d: &Protocol| {
+        let s = State::initial(p);
+        successors(p, d, &s)
+            .iter()
+            .any(|t| t.label.starts_with("op1: AUTHORIZE fails"))
+    };
+    let mut d = catalog::get("outbox").unwrap();
+    d.steps.insert(0, Step::ReadCheck);
+    for authority in [Authority::Database, Authority::Broker, Authority::Journal] {
+        d.authority = authority;
+        for on in [Authority::Database, Authority::Broker, Authority::Journal] {
+            let mut p = catalog::scenario("db-first").unwrap();
+            p.failures.db_rollback = on == Authority::Database;
+            p.failures.broker_unavailable = on == Authority::Broker;
+            p.failures.journal_unavailable = on == Authority::Journal;
+            assert_eq!(
+                reads(&p, &d),
+                on == authority,
+                "{authority:?} read, {on:?} down"
+            );
+        }
+    }
 }
 
 #[test]

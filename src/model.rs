@@ -909,6 +909,20 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     t,
                 );
             }
+            let (down, store) = match proto.authority {
+                Authority::Database => (p.failures.db_rollback, "database"),
+                Authority::Broker => (broker_down, "broker"),
+                Authority::Journal => (p.failures.journal_unavailable, "journal"),
+            };
+            if down {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit(
+                    format!("AUTHORIZE fails: the {store} does not answer"),
+                    false,
+                    t,
+                );
+            }
         }
         Step::DbCommit {
             check,
@@ -1053,11 +1067,12 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                         }
                     }
                 }
-                if p.failures.db_rollback {
-                    let mut t = s.clone();
-                    finish(&mut t, e, HandlerStatus::Failed);
-                    emit("DB_COMMIT rolls back (nothing persisted)".into(), false, t);
-                }
+            }
+            // Also when it would write nothing: the call can fail all the same.
+            if p.failures.db_rollback {
+                let mut t = s.clone();
+                finish(&mut t, e, HandlerStatus::Failed);
+                emit("DB_COMMIT rolls back (nothing persisted)".into(), false, t);
             }
         }
         Step::Append { guard } => {
@@ -1107,7 +1122,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     );
                 }
             }
-            if broker_down && !d.log {
+            if broker_down {
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
                 emit("APPEND fails: broker unavailable".into(), false, t);
@@ -1162,7 +1177,7 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                     );
                 }
             }
-            if p.failures.journal_unavailable && !d.journal {
+            if p.failures.journal_unavailable {
                 let mut t = s.clone();
                 finish(&mut t, e, HandlerStatus::Failed);
                 emit("JOURNAL append fails: journal unavailable".into(), false, t);
@@ -1224,6 +1239,15 @@ fn handler(p: &Problem, proto: &Protocol, s: &State, e: usize, out: &mut Vec<Tra
                 if d.published > 0 {
                     advance(&mut t, e, len);
                     emit("RELEASE skipped: already released".into(), true, t);
+                    if broker_down {
+                        let mut t = s.clone();
+                        finish(&mut t, e, HandlerStatus::Failed);
+                        emit(
+                            "RELEASE fails: broker unavailable (event already released)".into(),
+                            false,
+                            t,
+                        );
+                    }
                 } else {
                     finish(&mut t, e, HandlerStatus::Failed);
                     emit(
