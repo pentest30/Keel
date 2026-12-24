@@ -297,7 +297,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
                 [.. site.Functions.Where(f => f.From is not { } p || way.Functions.Contains(p)).Select(f => f.Parameter)]);
             if (site.Follow is null)
             {
-                List(site, id, here + hop, site.Form, next, site.Runs is { } p && way.Functions.Contains(p));
+                List(site, id, here + hop, site.Form, next, site.Runs is { } runs && runs.All(way.Functions.Contains));
             }
             else if (To(node, site) is var to && (_onPath.Contains(to.Key) || _circles.Contains(to.Key)))
             {

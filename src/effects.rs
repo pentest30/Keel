@@ -88,7 +88,7 @@ pub(crate) struct Call {
     given_to: Vec<String>,
     /// What it runs is a function written where the caller hands it over, and listed there.
     #[serde(default)]
-    read_elsewhere: bool,
+    pub(crate) read_elsewhere: bool,
     /// Why the path may be wrong.
     approximate: Option<String>,
     /// The class that handles what a mediator is given is known, and followed.

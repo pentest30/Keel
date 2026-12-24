@@ -9,6 +9,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const DIR: &str = "tests/fixtures/effects";
 
+const PROGRAMS: [&str; 12] = [
+    "accounts",
+    "books",
+    "buses",
+    "constructs",
+    "couriers",
+    "detours",
+    "layers",
+    "parcels",
+    "plots",
+    "retakes",
+    "stocks",
+    "trips",
+];
+
 fn text(name: &str) -> String {
     std::fs::read_to_string(format!("{DIR}/{name}")).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
@@ -531,7 +546,11 @@ fn counted(said: &str) -> (usize, usize, usize) {
     };
     let (mut told, mut again, mut below) = (0, 0, 0);
     for line in said.lines() {
-        if line.contains(" only when the transaction opened line ") {
+        let apart = [
+            " only when the transaction opened line ",
+            " with a cache filled after a miss: ",
+        ];
+        if apart.iter().any(|a| line.contains(a)) {
             again += number(line);
         } else if !line.starts_with("  ") {
             continue;
@@ -545,24 +564,46 @@ fn counted(said: &str) -> (usize, usize, usize) {
     (told, again, below)
 }
 
+/// The windows of `--json` as the text names them: once for two calls, whatever the number of
+/// classes that answer them. A write that fails after it has written adds its line to the same one.
+fn by_call(json: &Value) -> usize {
+    let mut all = BTreeSet::new();
+    for m in json["methods"].as_array().unwrap() {
+        let letter = |call: &Value| {
+            let writes = m["writes"].as_array().unwrap();
+            let w = writes.iter().find(|w| w["call"] == *call).unwrap();
+            w["letter"].clone()
+        };
+        for w in m["windows"].as_array().unwrap() {
+            let mut w = w.clone();
+            w["first"] = letter(&w["first"]);
+            w["then"] = letter(&w["then"]);
+            let stops = w["stops"].as_array_mut().unwrap();
+            stops.retain(|s| s["kind"] != "after_write");
+            w.as_object_mut().unwrap().remove("always");
+            all.insert(format!("{} {w}", m["method"]));
+        }
+    }
+    all.len()
+}
+
 #[test]
 fn the_short_report_tells_or_counts_every_window() {
     // By hand from the expected answers; the three of Swaps, which is not an entry, are below.
-    for (program, want) in [
+    // Those of trips have 32: two of them are for the second class that answers `Sends`.
+    let by_hand = BTreeMap::from([
         ("retakes", (9, 3, 3)),
-        ("trips", (32, 0, 0)),
+        ("trips", (30, 0, 0)),
         ("detours", (26, 0, 0)),
-    ] {
+    ]);
+    for program in PROGRAMS {
         let file = format!("{DIR}/{program}.effects.json");
         let (_, json, _) = keel(&[&file, "--json"]);
-        let json: Value = serde_json::from_str(&json).unwrap();
-        let methods = json["methods"].as_array().unwrap();
-        let windows = methods
-            .iter()
-            .map(|m| m["windows"].as_array().unwrap().len());
-        let total: usize = windows.sum();
+        let total = by_call(&serde_json::from_str(&json).unwrap());
         let (told, again, below) = counted(&keel(&[&file]).1);
-        assert_eq!((told, again, below), want, "{program}");
+        if let Some(want) = by_hand.get(program) {
+            assert_eq!((told, again, below), *want, "{program}");
+        }
         assert_eq!(told + again + below, total, "{program}");
         let (_, all, _) = keel(&[&file, "--all"]);
         assert_eq!(
@@ -692,6 +733,304 @@ fn alternatives_are_not_told() {
             .all(|m| m.method != "Detours.Desk.Picks")
     );
     assert!(report.quiet.contains(&"Detours.Desk.Picks".to_string()));
+}
+
+// ---------------------------------------------------------------- a report that stays short
+
+/// The block of one method in a text, without its first line.
+fn block(said: &str, method: &str) -> String {
+    let said = format!("\n{said}");
+    let (_, rest) = said
+        .split_once(&format!("\n{method}  ("))
+        .unwrap_or_else(|| panic!("{method} is not told in\n{said}"));
+    let (_, rest) = rest.split_once('\n').unwrap();
+    let end = rest.find("\n\n").map_or(rest.len(), |i| i + 1);
+    rest[..end].to_string()
+}
+
+fn plots(args: &[&str]) -> String {
+    let file = format!("{DIR}/plots.effects.json");
+    let (code, said, wrong) = keel(&[&[file.as_str()], args].concat());
+    assert_eq!(code, 0, "{wrong}");
+    said
+}
+
+const SAVE: &str = "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync [db.write]";
+const NOTE: &str = "       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:28\n";
+const CLOSE: &str = "       writes  System.IO.File.WriteAllTextAsync [file] Units.cs:30\n";
+
+/// A condition that several writes have is told once, then by its number.
+#[test]
+fn a_condition_already_told_is_told_by_its_number() {
+    let lends = format!(
+        "  A  line 10   Journal.NoteAsync#1
+{NOTE}  B  line 26   DbContext.SaveChangesAsync#1
+       if 1    plot.Closed: false (line 11)
+       if 2    plot.Held: false (line 16)
+       if 3    plot.Size > 9: false (line 21)
+  C  line 29   unit.SaveAsync(stop)
+       one of  Seeds.SaveAsync#1, Tools.SaveAsync#1, Water.SaveAsync#1
+       writes  {SAVE} in 3 places, first Units.cs:41
+       if      1 to 3 above
+       if      dry: true (line 27)
+  D  line 37   Journal.CloseAsync#1
+{CLOSE}       if      1 to 3 above
+       if      plot.Name.Length == 0: false (line 32)
+  A then B, always
+       stops if plot.Closed: true
+       stops if plot.Held: true
+       stops if plot.Size > 9: true
+  B then C, always
+       stops if dry: false
+  B then D, always
+       stops if plot.Name.Length == 0: true
+  C then D, maybe
+       stops if Water.SaveAsync#1 fails after it has written
+       stops if plot.Name.Length == 0: true
+"
+    );
+    assert_eq!(block(&plots(&[]), "Plots.Desk.Lends"), lends);
+}
+
+type Conditions = BTreeMap<String, BTreeSet<String>>;
+
+/// What the text says that each write of a method depends on, following the numbers.
+fn conditions_told(block: &str) -> Conditions {
+    let mut all: Conditions = BTreeMap::new();
+    let mut shared: BTreeSet<String> = BTreeSet::new();
+    let mut numbered: BTreeMap<usize, String> = BTreeMap::new();
+    let mut at = String::new();
+    for line in block.lines() {
+        if let Some(c) = line.strip_prefix("  if      ") {
+            shared.insert(c.to_string());
+        } else if let Some((letter, _)) = line.trim_start().split_once("  line ") {
+            at = letter.to_string();
+            all.insert(at.clone(), shared.clone());
+        } else if let Some(said) = line.strip_prefix("       if ") {
+            let own = all.get_mut(&at).unwrap();
+            let (number, c) = (said[..5].trim(), &said[5..]);
+            if let Some(list) = c.strip_suffix(" above") {
+                for part in list.split(", ") {
+                    let (from, to) = part.split_once(" to ").unwrap_or((part, part));
+                    for n in from.parse::<usize>().unwrap()..=to.parse().unwrap() {
+                        own.insert(numbered[&n].clone());
+                    }
+                }
+            } else {
+                own.insert(c.to_string());
+                if !number.is_empty() {
+                    numbered.insert(number.parse().unwrap(), c.to_string());
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Whatever the program, the text alone gives back the conditions of each write, no more and no
+/// less. Which class answers a call is said by the names under its letter.
+#[test]
+fn the_text_gives_back_every_condition_of_every_write() {
+    for program in PROGRAMS {
+        let file = format!("{DIR}/{program}.effects.json");
+        let (_, json, _) = keel(&[&file, "--json"]);
+        let json: Value = serde_json::from_str(&json).unwrap();
+        let (_, all, _) = keel(&[&file, "--all"]);
+        for m in json["methods"].as_array().unwrap() {
+            let method = m["method"].as_str().unwrap();
+            let writes = m["writes"].as_array().unwrap();
+            let mut want: Conditions = BTreeMap::new();
+            for w in writes {
+                let letter = w["letter"].as_str().unwrap();
+                let alone = writes.iter().filter(|o| o["letter"] == letter).count() == 1;
+                let own = want.entry(letter.into()).or_default();
+                for c in w["conditions"].as_array().unwrap() {
+                    if alone || c["test"] != w["quote"] {
+                        let text = |k: &str| c[k].as_str().unwrap();
+                        assert!(text("test").len() <= 100, "the text cuts it");
+                        own.insert(format!(
+                            "{}: {} (line {})",
+                            text("test"),
+                            text("is"),
+                            c["line"]
+                        ));
+                    }
+                }
+            }
+            assert_eq!(conditions_told(&block(&all, method)), want, "{method}");
+        }
+    }
+}
+
+/// A test before a query does not decide what comes after both of its sides.
+#[test]
+fn a_function_given_to_a_query_makes_no_condition() {
+    let starts = conditions_told(&block(&plots(&[]), "Plots.Cached.Starts"));
+    let tested = BTreeSet::from(["plot is null: true (line 76)".to_string()]);
+    let want = [
+        ("A".to_string(), tested),
+        ("B".to_string(), BTreeSet::new()),
+    ];
+    assert_eq!(starts, BTreeMap::from(want));
+}
+
+/// One call that several classes answer is one letter, and one window with each other call.
+#[test]
+fn a_call_is_one_write_whatever_the_number_of_its_classes() {
+    let said = plots(&[]);
+    let keeps = format!(
+        "  A  line 44   unit.SaveAsync(stop)
+       one of  Seeds.SaveAsync#1, Tools.SaveAsync#1, Water.SaveAsync#1
+       writes  {SAVE} in 3 places, first Units.cs:41
+  B  line 45   Journal.NoteAsync#1
+{NOTE}  A then B, always
+       stops if Water.SaveAsync#1 fails after it has written
+"
+    );
+    assert_eq!(block(&said, "Plots.Desk.Keeps"), keeps);
+    // `always` needs every class to write.
+    let rings = format!(
+        "  A  line 51   bell.RingAsync(name, stop)
+       one of  Paper.RingAsync#1, Radio.RingAsync#1 (1 more has no known write)
+       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:67
+       writes  System.Net.Http.HttpClient.PostAsync [http] Units.cs:72
+  B  line 52   Journal.NoteAsync#1
+{NOTE}  A then B, maybe
+"
+    );
+    assert_eq!(block(&said, "Plots.Desk.Rings"), rings);
+    // Two calls on one line are two writes.
+    let save = |letter: &str, n: usize| {
+        format!(
+            "  {letter}  line 58   unit.SaveAsync(stop)
+       one of  Seeds.SaveAsync#{n}, Tools.SaveAsync#{n}, Water.SaveAsync#{n}
+       writes  {SAVE} in 3 places, first Units.cs:41
+"
+        )
+    };
+    let repeats = format!(
+        "{}{}  A then B, always\n       stops if Water.SaveAsync#1 fails after it has written\n",
+        save("A", 1),
+        save("B", 2)
+    );
+    assert_eq!(block(&said, "Plots.Desk.Repeats"), repeats);
+    // Its classes follow each other from one turn to the next only.
+    let turns = block(&said, "Plots.Desk.Turns");
+    let windows: Vec<&str> = turns.lines().filter(|l| l.contains(" then ")).collect();
+    assert_eq!(windows, ["  A then A, maybe, from one turn to the next"]);
+
+    // --all tells each class with what it writes, and --json has a window for each.
+    let all = block(&plots(&["--all"]), "Plots.Desk.Rings");
+    let each = "  A  line 51   bell.RingAsync(name, stop)
+       one of  Paper.RingAsync#1
+       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:67
+       one of  Radio.RingAsync#1
+       writes  System.Net.Http.HttpClient.PostAsync [http] Units.cs:72
+       1 more has no known write
+";
+    assert!(all.starts_with(each), "{all}");
+    let json: Value = serde_json::from_str(&plots(&["--json"])).unwrap();
+    let methods = json["methods"].as_array().unwrap();
+    let repeats = methods.iter().find(|m| m["method"] == "Plots.Desk.Repeats");
+    assert_eq!(repeats.unwrap()["windows"].as_array().unwrap().len(), 9);
+
+    // A call that goes to another program or to a class of the code is one too.
+    let couriers = format!("{DIR}/couriers.effects.json");
+    let (_, keep, _) = keel(&[&couriers, "--method", "Depot.KeepAsync"]);
+    assert!(
+        keep.contains("       one of  IStock.PutAsync#1, StoredStock.PutAsync#1\n"),
+        "{keep}"
+    );
+    assert!(!keep.contains("order unknown"), "{keep}");
+}
+
+/// Keeping in a cache what the database says, because the cache held nothing: these windows are
+/// counted with their reason. The writes on each side still follow each other.
+#[test]
+fn a_cache_filled_after_a_miss_is_counted_apart() {
+    let said = plots(&[]);
+    let moves = format!(
+        "  A  line 26   Journal.NoteAsync#1
+{NOTE}  B  line 27   Cached.IdOf#1
+       writes  StackExchange.Redis.IDatabaseAsync.StringSetAsync [cache] Units.cs:97, after a miss
+       writes  Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync [cache] Units.cs:109, after a miss
+  C  line 28   Journal.CloseAsync#1
+{CLOSE}  A then C, always
+       stops if one throws: Cached.IdOf#1 (or is cancelled)
+  2 more windows with a cache filled after a miss: A then B, B then C. It keeps what a query read, which may be out of date later. --all tells them
+"
+    );
+    assert_eq!(block(&said, "Plots.Cached.Moves"), moves);
+    let docs = std::fs::read_to_string("docs/effects-format.md").unwrap();
+    assert!(docs.replace("\r\n", "\n").contains(&moves));
+    let reads = block(&said, "Plots.Cached.Reads");
+    let last = "  1 more window with a cache filled after a miss: A then B. ";
+    assert!(
+        reads.contains(last) && !reads.contains("maybe") && !reads.contains("always"),
+        "{reads}"
+    );
+    let all = plots(&["--all"]);
+    for window in [
+        "  A then B, always\n",
+        "  B then C, maybe\n",
+        "  A then C, always\n",
+    ] {
+        assert!(
+            block(&all, "Plots.Cached.Moves").contains(window),
+            "{window}"
+        );
+    }
+    let json: Value = serde_json::from_str(&plots(&["--json"])).unwrap();
+    let methods = json["methods"].as_array().unwrap();
+    let filled: Vec<&Value> = methods
+        .iter()
+        .filter(|m| {
+            m["writes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["fill"] == true)
+        })
+        .map(|m| &m["method"])
+        .collect();
+    assert_eq!(filled, ["Plots.Cached.Moves", "Plots.Cached.Reads"]);
+
+    // In doubt, a write like another: changed and written back, a mark, what the caller asked for,
+    // a cache that held something, another key.
+    for method in [
+        "Takes", "Marks", "Starts", "Holds", "Forces", "Mixes", "Slips",
+    ] {
+        let told = block(&said, &format!("Plots.Cached.{method}"));
+        let order = if method == "Marks" { "always" } else { "maybe" };
+        assert!(told.contains(&format!("\n  A then B, {order}\n")), "{told}");
+        assert!(!told.contains("a miss"), "{told}");
+    }
+}
+
+/// The names that open the report are those worth a look; what is left out is counted at the end.
+#[test]
+fn the_first_names_are_worth_a_look() {
+    let said = plots(&[]);
+    let cannot: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("Cannot conclude"))
+        .collect();
+    let strategy = "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync";
+    assert_eq!(
+        cannot,
+        [
+            "Cannot conclude for Plots.Calls.Opens: no write is known to follow another, but 2 calls on its paths are unknown and may write: Plots.Calls.Opened, Plots.Sign.Changed.".to_string(),
+            format!("Cannot conclude for Plots.Calls.Hands: no write is known to follow another, but 3 calls on its paths are unknown and may write: {strategy}, System.Func.Invoke."),
+        ]
+    );
+    // The compiler removes a call to a partial method that has no body: it is nowhere.
+    assert!(!text("plots.effects.json").contains("Client.Configure"));
+    for line in [
+        "2 methods called only log or print, and are not counted as unknown: Microsoft.Extensions.Logging.LoggerExtensions.LogInformation, System.Console.WriteLine".to_string(),
+        format!("2 methods called run a function that is told where it is written, on some paths: {strategy}, System.Func.Invoke"),
+    ] {
+        assert!(said.lines().any(|l| l == line), "{line}\n{said}");
+    }
 }
 
 #[test]

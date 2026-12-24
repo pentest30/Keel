@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the reader on the eleven test programs and compares with the inventories in the repository.
+# Runs the reader on the twelve test programs and compares with the inventories in the repository.
 # Each program is copied to a repository of its own, tagged v1: the inventory names that revision.
 # Then changes the accounts program: moved lines keep the ids, a removed call loses its own only.
 # And changes one method of the trips program in five ways: the order read there must change
@@ -47,6 +47,7 @@ copy books books
 copy couriers couriers
 copy buses buses
 copy stocks stocks
+copy plots plots
 copy accounts moved
 find "$work/moved" -name '*.cs' -exec sed -i '1i // One line more.\n' {} +
 copy accounts shorter
@@ -98,6 +99,12 @@ read_flow buses buses Buses.csproj Buses.Flow.Sends Buses.Flow.Buys Buses.Flow.H
   Buses.Flow.Loses & pids+=($!)
 read_flow stocks stocks Stocks.csproj Stocks.Desk.Reserves Stocks.Desk.Looks Stocks.Desk.Locks \
   Stocks.Desk.Doubts & pids+=($!)
+plots=()
+for e in Desk.Lends Desk.Keeps Desk.Rings Desk.Repeats Desk.Turns Cached.Moves Cached.Reads Cached.Takes \
+  Cached.Marks Cached.Starts Cached.Holds Cached.Forces Cached.Mixes Cached.Slips Calls.Opens Calls.Saves Calls.Hands; do
+  plots+=("Plots.$e")
+done
+read_flow plots plots Plots.csproj "${plots[@]}" & pids+=($!)
 trips=()
 for e in Books Chooses Cleans Repeats Together Forgets Waits Hands Reads Commits Sends Twice; do
   trips+=("Trips.Desk.$e")
@@ -120,7 +127,7 @@ read_flow moved accounts "$app" "$entry" & pids+=($!)
 read_flow shorter accounts "$app" "$entry" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
-for name in accounts constructs layers parcels books couriers buses stocks trips detours retakes "${changes[@]/#/trips.}"; do
+for name in accounts constructs layers parcels books couriers buses stocks plots trips detours retakes "${changes[@]/#/trips.}"; do
   if [ "${1:-}" = --update ]; then
     cp "$work/$name.effects.json" "$fixtures/$name.effects.json"
   fi

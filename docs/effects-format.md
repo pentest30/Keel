@@ -21,7 +21,7 @@ and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, b
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
 `parcels/` holds calls whose code the reader cannot find, and `parcels.declared.json` where they lead.
 `books/` holds requests that a mediator takes to their handlers. `trips/`, `detours/` and `retakes/` hold
-writes whose order is to be told (section 7).
+writes whose order is to be told (section 7), and `plots/` what would make that report long.
 
 ## 1. Reading a flow
 
@@ -176,7 +176,7 @@ Written by the reader, never by hand.
 | `loop` | true when a loop repeats the path. A hand-written retry is not recognized as one |
 | `unresolved` | why the reader does not know what is called |
 | `given_to` | the places of the library calls that receive the function this call is written in |
-| `read_elsewhere` | true when what the call runs is a function that the caller hands over, listed there |
+| `read_elsewhere` | true when what the call runs is a function that the caller hands over, listed there. For an execution strategy of Entity Framework, a function written at the call too |
 | `approximate` | why the path may be wrong |
 | `handled` | true on a mediator's send when the class that handles the message is known and followed |
 | `leads_to` | the methods that the file of declared calls gives for this call, on this path |
@@ -209,6 +209,9 @@ Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
   library only (`System.*`). Elsewhere it names one method at a time.
 - **What works on something already listed is `none`**: reading the body of a reply, the rows of a
   reader, a call marked `read_elsewhere`.
+- **Some `none` may do a little more.** `DbSet.AddAsync` may ask the database for the next number
+  of a sequence, as `Add` may. `ClaimsPrincipal.FindFirst` runs the function it is given, as LINQ does. `IMapper.Map`
+  stays `unknown`: it runs the converters of the code.
 - **An effect is "retried by" a call** when `given_to` leads to one whose kind is `retry`.
 - **The kind comes from the name**, except for a call that has a `request`: it is `http`, so a
   `callee` of the links does not set it aside. `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
@@ -306,7 +309,9 @@ lines for a replay, and the report lists the events of the map that no effect gi
 - **A WCF proxy received from outside**, as a parameter or from injection, looks like any interface: the
   classes of the code that implement it are followed.
 - **Generated code**: source generators are not run. Their methods are listed as not resolved, except
-  Refit's requests. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
+  Refit's requests. A `partial void` method that nobody wrote is not listed: the compiler removes its
+  calls. This holds when neither the method nor its class has an attribute that could ask a generator
+  to write it, `System.*` aside; a generator that needs none would be missed. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
   or headers set elsewhere (`[PathPrefix]`, the client's base address) are not in `request`.
 - **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
   over, not where it is read. A collection that the code writes itself and reads through
@@ -347,7 +352,14 @@ Cannot conclude for Buses.Flow.Loses: no write is known to follow another, but 4
 
 The number counts places in the code. Five methods are named at most: first the sends to a handler that
 was not found, then what is not resolved, the functions received and the network clients, last what is
-named like a read, the JSON, the streams and the logs. The list of all of them ends the report. A send that is `handled`, or declared, is not one.
+named like a read, the JSON, the streams and the object mappers. The list of all of them ends the report. A send that is `handled`, or declared, is not one.
+Two more lists follow it, so that nothing is left out in silence:
+
+- **The calls that only log or print** (`ILogger`, Serilog, NLog, log4net, `Console.WriteLine`), by class and
+  method. They are `unknown` for section 3, and are not counted here: a line of a log is not a state of the program.
+- **The calls that run a function told where it is written.** `Func.Invoke` and the execution strategies of Entity
+  Framework do nothing else that lasts. Where the function comes from elsewhere, a field for example, the
+  same call is unknown, and named among the first.
 
 The method of each entry is told in full. Then each other method where a write may follow another takes
 one line: its file, the line of its first write, how many writes and windows. When no write is known to
@@ -375,13 +387,19 @@ Trips.Desk.Books  (Desk.cs)
 
 - **Per method.** A letter is a call of the method that writes, itself or further down. Two writes
   are told in the method where their paths part, once, whatever the number of paths to it.
+- **One letter per call.** When several classes may answer a call, it keeps one letter, and has one window
+  with each other call. `one of` names the classes that write and counts the others. The windows say
+  `always` only if each class always writes. What only some classes do is said with their name. Two calls on one
+  line are two letters. Several places that call the same method take one line, with their number:
+  `--all` gives each class and each place, `--json` each class with its own windows.
 - **Order.** `always`: no way reaches the second without the first being over. `maybe`: some way has
   the first, then the second. `order unknown`, with the reason: the second may start while the first
   runs (`Task.WhenAll`, a call not awaited), or the reader does not know when one runs (a function given
   to a library, a sequence read later, a declared call, a method it refuses to follow).
 - **Conditions.** The tests with a side that leads to the write and another that may not: `if`,
   `switch`, `??`, `?.`, loops, early returns, `catch`. Those of all the writes of a method are said
-  once, above them. Each is taken alone: **two tests on the same value are not tied**, so some ways
+  once, above them. One that several writes have, not all, is told in full with a number at the first
+  of them, then by this number: `if      1 to 3 above`. Each is taken alone: **two tests on the same value are not tied**, so some ways
   shown cannot happen.
 - **Windows.** Two writes with none in between, and what the code shows that can stop the program
   there: a side that leaves, a call that may throw or be cancelled (reading or setting a plain
@@ -410,9 +428,35 @@ Retakes.Desk.Moves  (Desk.cs)
   2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
 ```
 
+  Some writes only fill a cache: `x = Get(key); if (x is null) { x = query; Set(key, x); }`. Stopping
+  before or after them loses nothing that the database does not have. Their windows share one line too, and the
+  writes around them have the window that they would have without them. **This does not say that the cache is
+  right**: what it keeps may be out of date later, or never saved at all when the query ran in a transaction that
+  is undone, or gave an object that the code had already changed. Only this form counts, or the same with a way out when the cache
+  held something: the same cache and the same key, never assigned again; a test on nothing else; a value that a query of
+  Entity Framework gives, with no computation, no constant and nothing from the caller, and that nothing
+  touches before it is kept. A value read, changed and written back, a mark that something was done, a counter, a
+  query made by another method of the code: these are writes like any other.
+
+```
+Plots.Cached.Moves  (Cached.cs)
+  A  line 26   Journal.NoteAsync#1
+       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:28
+  B  line 27   Cached.IdOf#1
+       writes  StackExchange.Redis.IDatabaseAsync.StringSetAsync [cache] Units.cs:97, after a miss
+       writes  Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync [cache] Units.cs:109, after a miss
+  C  line 28   Journal.CloseAsync#1
+       writes  System.IO.File.WriteAllTextAsync [file] Units.cs:30
+  A then C, always
+       stops if one throws: Cached.IdOf#1 (or is cancelled)
+  2 more windows with a cache filled after a miss: A then B, B then C. It keeps what a query read, which may be out of date later. --all tells them
+```
+
 `--pairs` gives every two writes of each entry by their ids. `--json` always gives everything: `retry` on a
-window is the line of the transaction that is run again, and `starts` says where each entry is told, how
-many calls on its paths are `unknown`, and what they call (`may_write`), in the order above. Exit
+window is the line of the transaction that is run again, `fill` marks a cache filled after a miss, `letter` on a write
+is its name in the text (`quote` and `one_of`: the call and how many classes may answer it), and `starts` says where each entry is told, how
+many calls on its paths are `unknown`, and what they call (`may_write`), in the order above; `only_say` and
+`told_elsewhere` are the two last lists. Exit
 code: 0, or 1 on an input error or when no method has the name asked for.
 
 A method in `flows` has `of` (its name, and what it runs for when that changes what it calls), `place`
@@ -423,6 +467,7 @@ Point 0 is the start, 1 the end, 2 the end by an exception. The fields of a poin
 | Field | Content |
 |---|---|
 | `calls`, `one_of`, `maybe` | the hops that run here: all, one of them, perhaps. `quote` is the call, for `one_of` |
+| `fills` | these calls put in a cache what a query gave: `read` are the hops that found nothing there, `from` those of the query |
 | `later` | why these calls may still run when the point is left; without it, they are over |
 | `over` | the hops of earlier calls that are over once this point is passed: it awaits them |
 | `waits` | the text of an `await` that is not on the call itself: a variable, `Task.WhenAll`, something not listed |

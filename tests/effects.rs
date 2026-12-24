@@ -756,6 +756,34 @@ fn the_most_precise_pattern_wins() {
             None,
         ),
         ("MediatR.ISender.Send".into(), None),
+        // It begins to follow a new row; saving is another call.
+        (
+            "Microsoft.EntityFrameworkCore.DbSet.AddAsync".into(),
+            Some("none"),
+        ),
+        (
+            "FluentValidation.Results.ValidationFailure.new".into(),
+            Some("none"),
+        ),
+        (
+            "Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryExtensions.SetAbsoluteExpiration".into(),
+            Some("none"),
+        ),
+        // They run code that is not read there.
+        (
+            "Microsoft.Extensions.Caching.Memory.MemoryCacheEntryExtensions.RegisterPostEvictionCallback".into(),
+            None,
+        ),
+        (
+            "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync".into(),
+            None,
+        ),
+        ("System.Reflection.MethodBase.Invoke".into(), None),
+        ("AutoMapper.IMapperBase.Map".into(), None),
+        (
+            "Microsoft.AspNetCore.Identity.UserManager.FindByIdAsync".into(),
+            None,
+        ),
         (
             "System.ArgumentNullException.ThrowIfNull".into(),
             Some("none"),

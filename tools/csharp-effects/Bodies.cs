@@ -61,8 +61,9 @@ public sealed record Site(
     /// written here, or the one that a parameter of this body received.</summary>
     public IReadOnlyList<(int Parameter, int? From)> Functions { get; init; } = [];
 
-    /// <summary>The parameter whose function this call runs.</summary>
-    public int? Runs { get; init; }
+    /// <summary>For a call that only runs functions told elsewhere: the parameters that must have
+    /// received one. The others are written in this body.</summary>
+    public IReadOnlyList<int>? Runs { get; init; }
 
     /// <summary>The request to another program that the method called is known to be.</summary>
     public string? Request { get; init; }
@@ -291,7 +292,7 @@ public sealed class Bodies(Code code)
                         break;
                     case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } i:
                         Outside(i.TargetMethod, i.Syntax, null);
-                        Sites[^1] = Sites[^1] with { Runs = _functions.Parameter(i.Instance) };
+                        Sites[^1] = Sites[^1] with { Runs = _functions.Parameter(i.Instance) is { } run ? [run] : null };
                         break;
                     case IInvocationOperation i:
                         var first = Sites.Count;
@@ -301,7 +302,7 @@ public sealed class Bodies(Code code)
                             break;
                         }
 
-                        Sites[first] = Sites[first] with { Lock = Locks.In(i, _functions) };
+                        Sites[first] = Sites[first] with { Lock = Locks.In(i, _functions), Runs = Strategies.Runs(i, _functions) };
                         if (Mediator.Sends(i.TargetMethod) is { } channel)
                         {
                             var sent = i.Arguments.First(a => a.Parameter?.Ordinal == 0).Value;
@@ -470,6 +471,11 @@ public sealed class Bodies(Code code)
             }
             else if (t is { IsPartialDefinition: true, PartialImplementationPart: null })
             {
+                if (NotCompiled(t))
+                {
+                    return;
+                }
+
                 Outside(t, syntax, "no body in the sources: generated code is not read");
             }
             else
@@ -478,6 +484,15 @@ public sealed class Bodies(Code code)
                 Sites[^1] = Sites[^1] with { As = itself, Functions = _functions.Given(_now), Gives = _functions.Messages(_now) };
             }
         }
+
+        // The compiler removes the calls to an optional partial method that nobody wrote. A generator
+        // could write it, since none is run here: it would be told what to do by an attribute.
+        private static bool NotCompiled(IMethodSymbol t) =>
+            t.ReturnsVoid && t.Parameters.All(p => p.RefKind != RefKind.Out) && t.GetAttributes().IsEmpty
+            && t.DeclaringSyntaxReferences.All(r => r.GetSyntax() is MethodDeclarationSyntax m
+                && !m.Modifiers.Any(k => k.IsKind(SyntaxKind.PrivateKeyword) || k.IsKind(SyntaxKind.PublicKeyword)
+                    || k.IsKind(SyntaxKind.InternalKeyword) || k.IsKind(SyntaxKind.ProtectedKeyword)))
+            && t.ContainingType.GetAttributes().All(a => a.AttributeClass is { } c && Names.FullType(c).StartsWith("System.", StringComparison.Ordinal));
 
         private static IOperation? Instance(IOperation o) => o switch
         {

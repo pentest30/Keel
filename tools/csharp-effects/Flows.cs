@@ -24,6 +24,9 @@ public sealed record Flow(
 /// <summary>A function that runs from a point on: nobody knows when, or whether.</summary>
 public sealed record Fork(int To, string Why);
 
+/// <summary>The calls that found nothing in a cache, and those that gave what is put there.</summary>
+public sealed record Filled(IReadOnlyList<string> Read, IReadOnlyList<string> From);
+
 /// <summary>
 /// One point of a flow. The first three are the start, the normal end and the end by an exception.
 /// docs/effects-format.md says what each field means.
@@ -40,6 +43,8 @@ public sealed class Point
     public List<string>? Maybe { get; set; }
 
     public string? Quote { get; set; }
+
+    public Filled? Fills { get; set; }
 
     public string? Later { get; set; }
 
@@ -118,6 +123,7 @@ public sealed class FlowBuilder
     private readonly HashSet<IOperation> _matters = [];
     private readonly Dictionary<IOperation, List<string>> _over = [];
     private readonly Dictionary<IOperation, Fate> _fates = [];
+    private readonly Dictionary<IOperation, Fills> _fills = [];
     private readonly Dictionary<ISymbol, (int To, Scope Scope)> _labels = new(SymbolEqualityComparer.Default);
     private readonly HashSet<ISymbol> _inlined = new(SymbolEqualityComparer.Default);
     private readonly List<Point> _points = [];
@@ -439,6 +445,31 @@ public sealed class FlowBuilder
             : Called(op, group, next);
     }
 
+    // The hops of the two calls that make this one the filling of a cache.
+    private Filled? Filling(IInvocationOperation set)
+    {
+        IOperation root = set;
+        while (root.Parent is { } p)
+        {
+            root = p;
+        }
+
+        var i = _body.Roots.ToList().IndexOf(root);
+        if (i < 0)
+        {
+            return null;
+        }
+
+        if (!_fills.TryGetValue(root, out var fills))
+        {
+            _fills[root] = fills = new Fills(_body.Functions[i], root);
+        }
+
+        List<string> Hops(IOperation o) => [.. _sites.GetValueOrDefault((o, Role.Call))?.Select(s => s.Hop) ?? []];
+        return fills.Of(set) is { } fill && Hops(fill.Read) is { Count: > 0 } read && Hops(fill.From) is { Count: > 0 } from
+            ? new Filled(read, from) : null;
+    }
+
     private int Called(IOperation? op, List<(Site Site, string Hop)> group, int next)
     {
         var first = group[0].Site;
@@ -455,6 +486,7 @@ public sealed class FlowBuilder
         }
 
         point.Quote = point.OneOf is null ? null : quote;
+        point.Fills = first.Role == Role.Call && op is IInvocationOperation set ? Filling(set) : null;
         if (first.Role is Role.Catch)
         {
             return New(point);
@@ -1006,9 +1038,7 @@ public sealed class FlowBuilder
         return name switch
         {
             "System.Threading.Tasks.Task.Run" => new(false, false),
-            _ when name.StartsWith("Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.Execute", StringComparison.Ordinal)
-                || name.StartsWith("Microsoft.EntityFrameworkCore.Storage.IExecutionStrategy.Execute", StringComparison.Ordinal) =>
-                new(true, false),
+            _ when Strategies.Is(i.TargetMethod) => new(true, false),
             _ when name.StartsWith("Polly.", StringComparison.Ordinal)
                 && i.TargetMethod.Name.StartsWith("Execute", StringComparison.Ordinal) => new(true, true),
             _ => null,

@@ -1,0 +1,2191 @@
+{
+  "format": 1,
+  "program": "plots",
+  "commit": "v1",
+  "entries": [
+    "Plots.Desk.Lends",
+    "Plots.Desk.Keeps",
+    "Plots.Desk.Rings",
+    "Plots.Desk.Repeats",
+    "Plots.Desk.Turns",
+    "Plots.Cached.Moves",
+    "Plots.Cached.Reads",
+    "Plots.Cached.Takes",
+    "Plots.Cached.Marks",
+    "Plots.Cached.Starts",
+    "Plots.Cached.Holds",
+    "Plots.Cached.Forces",
+    "Plots.Cached.Mixes",
+    "Plots.Cached.Slips",
+    "Plots.Calls.Opens",
+    "Plots.Calls.Saves",
+    "Plots.Calls.Hands"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 4,
+    "methods_reached": 42,
+    "properties": 7,
+    "operators": 6,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Desk.Lends",
+      "place": "Plots.Desk.Lends",
+      "form": "entry",
+      "callee": "Plots.Desk.Lends",
+      "source": "Desk.cs",
+      "line": 8,
+      "quote": "public async Task<string> Lends(Plot plot, bool dry, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Lends > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Desk.Lends > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Desk.Lends > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Desk.cs",
+      "line": 26,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Lends > Seeds.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Seeds.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 41,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Lends > Tools.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tools.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 46,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Lends > Water.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Water.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 54,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Lends > Water.SaveAsync#1 > HttpClient.GetAsync#1",
+      "place": "Plots.Water.SaveAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "Units.cs",
+      "line": 55,
+      "quote": "http.GetAsync(\"https://water.example/level\", stop)"
+    },
+    {
+      "id": "Desk.Lends > Journal.CloseAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Plots.Journal.CloseAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Units.cs",
+      "line": 30,
+      "quote": "File.WriteAllTextAsync(\"closed.txt\", text, stop)"
+    },
+    {
+      "id": "Desk.Keeps",
+      "place": "Plots.Desk.Keeps",
+      "form": "entry",
+      "callee": "Plots.Desk.Keeps",
+      "source": "Desk.cs",
+      "line": 42,
+      "quote": "public async Task Keeps(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Keeps > Seeds.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Seeds.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 41,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Keeps > Tools.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tools.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 46,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Keeps > Water.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Water.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 54,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Keeps > Water.SaveAsync#1 > HttpClient.GetAsync#1",
+      "place": "Plots.Water.SaveAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "Units.cs",
+      "line": 55,
+      "quote": "http.GetAsync(\"https://water.example/level\", stop)"
+    },
+    {
+      "id": "Desk.Keeps > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Desk.Rings",
+      "place": "Plots.Desk.Rings",
+      "form": "entry",
+      "callee": "Plots.Desk.Rings",
+      "source": "Desk.cs",
+      "line": 49,
+      "quote": "public async Task Rings(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Rings > Paper.RingAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Paper.RingAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 67,
+      "quote": "File.AppendAllTextAsync(\"bell.txt\", name, stop)"
+    },
+    {
+      "id": "Desk.Rings > Radio.RingAsync#1 > HttpClient.PostAsync#1",
+      "place": "Plots.Radio.RingAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Units.cs",
+      "line": 72,
+      "quote": "http.PostAsync(\"https://radio.example/ring\", null, stop)"
+    },
+    {
+      "id": "Desk.Rings > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Desk.Repeats",
+      "place": "Plots.Desk.Repeats",
+      "form": "entry",
+      "callee": "Plots.Desk.Repeats",
+      "source": "Desk.cs",
+      "line": 56,
+      "quote": "public async Task Repeats(CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Repeats > Seeds.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Seeds.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 41,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Repeats > Tools.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tools.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 46,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Repeats > Water.SaveAsync#1 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Water.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 54,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Repeats > Water.SaveAsync#1 > HttpClient.GetAsync#1",
+      "place": "Plots.Water.SaveAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "Units.cs",
+      "line": 55,
+      "quote": "http.GetAsync(\"https://water.example/level\", stop)"
+    },
+    {
+      "id": "Desk.Repeats > Seeds.SaveAsync#2 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Seeds.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 41,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Repeats > Tools.SaveAsync#2 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Tools.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 46,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Repeats > Water.SaveAsync#2 > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Water.SaveAsync > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Units.cs",
+      "line": 54,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Repeats > Water.SaveAsync#2 > HttpClient.GetAsync#1",
+      "place": "Plots.Water.SaveAsync > HttpClient.GetAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.GetAsync",
+      "source": "Units.cs",
+      "line": 55,
+      "quote": "http.GetAsync(\"https://water.example/level\", stop)"
+    },
+    {
+      "id": "Desk.Turns",
+      "place": "Plots.Desk.Turns",
+      "form": "entry",
+      "callee": "Plots.Desk.Turns",
+      "source": "Desk.cs",
+      "line": 62,
+      "quote": "public async Task Turns(IReadOnlyList<string> names, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Turns > IReadOnlyList.GetEnumerator#1",
+      "place": "Plots.Desk.Turns > IReadOnlyList.GetEnumerator#1",
+      "form": "call",
+      "callee": "System.Collections.Generic.IReadOnlyList.GetEnumerator",
+      "source": "Desk.cs",
+      "line": 64,
+      "quote": "names"
+    },
+    {
+      "id": "Desk.Turns > Paper.RingAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Paper.RingAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 67,
+      "quote": "File.AppendAllTextAsync(\"bell.txt\", name, stop)",
+      "loop": true
+    },
+    {
+      "id": "Desk.Turns > Radio.RingAsync#1 > HttpClient.PostAsync#1",
+      "place": "Plots.Radio.RingAsync > HttpClient.PostAsync#1",
+      "form": "call",
+      "callee": "System.Net.Http.HttpClient.PostAsync",
+      "source": "Units.cs",
+      "line": 72,
+      "quote": "http.PostAsync(\"https://radio.example/ring\", null, stop)",
+      "loop": true
+    },
+    {
+      "id": "Cached.Moves",
+      "place": "Plots.Cached.Moves",
+      "form": "entry",
+      "callee": "Plots.Cached.Moves",
+      "source": "Cached.cs",
+      "line": 24,
+      "quote": "public async Task Moves(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Moves > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > Queryable.Where#1",
+      "place": "Plots.Cached.IdOf > Queryable.Where#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Where",
+      "source": "Cached.cs",
+      "line": 16,
+      "quote": "garden.Plots.Where(p => p.Name == name)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > Queryable.Select#1",
+      "place": "Plots.Cached.IdOf > Queryable.Select#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Select",
+      "source": "Cached.cs",
+      "line": 16,
+      "quote": "garden.Plots.Where(p => p.Name == name).Select(p => (Guid?)p.Id)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1",
+      "place": "Plots.Cached.IdOf > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync",
+      "source": "Cached.cs",
+      "line": 16,
+      "quote": "garden.Plots.Where(p => p.Name == name).Select(p => (Guid?)p.Id).FirstOrDefaultAsync(stop)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Moves > Cached.IdOf#1 > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Moves > Journal.CloseAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Plots.Journal.CloseAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Units.cs",
+      "line": 30,
+      "quote": "File.WriteAllTextAsync(\"closed.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Reads",
+      "place": "Plots.Cached.Reads",
+      "form": "entry",
+      "callee": "Plots.Cached.Reads",
+      "source": "Cached.cs",
+      "line": 32,
+      "quote": "public async Task<string?> Reads(Guid id, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Reads > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.Cached.Reads > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Cached.cs",
+      "line": 35,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Reads > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Reads > Queryable.Where#1",
+      "place": "Plots.Cached.Reads > Queryable.Where#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Where",
+      "source": "Cached.cs",
+      "line": 41,
+      "quote": "garden.Plots.Where(p => p.Id == id)"
+    },
+    {
+      "id": "Cached.Reads > Queryable.Select#1",
+      "place": "Plots.Cached.Reads > Queryable.Select#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Select",
+      "source": "Cached.cs",
+      "line": 41,
+      "quote": "garden.Plots.Where(p => p.Id == id).Select(p => p.Name)"
+    },
+    {
+      "id": "Cached.Reads > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "place": "Plots.Cached.Reads > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync",
+      "source": "Cached.cs",
+      "line": 41,
+      "quote": "garden.Plots.Where(p => p.Id == id).Select(p => p.Name).FirstAsync(stop)"
+    },
+    {
+      "id": "Cached.Reads > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.Cached.Reads > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Cached.cs",
+      "line": 42,
+      "quote": "shared.SetStringAsync(key, name, stop)"
+    },
+    {
+      "id": "Cached.Reads > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Takes",
+      "place": "Plots.Cached.Takes",
+      "form": "entry",
+      "callee": "Plots.Cached.Takes",
+      "source": "Cached.cs",
+      "line": 48,
+      "quote": "public async Task Takes(string key, int size, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Takes > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Takes > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Takes > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Takes > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Takes > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Takes > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Takes > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Takes > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Takes > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Takes > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Marks",
+      "place": "Plots.Cached.Marks",
+      "form": "entry",
+      "callee": "Plots.Cached.Marks",
+      "source": "Cached.cs",
+      "line": 61,
+      "quote": "public async Task Marks(string key, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Marks > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Marks > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Marks > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Marks > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Marks > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Marks > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Marks > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Marks > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Marks > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Marks > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Starts",
+      "place": "Plots.Cached.Starts",
+      "form": "entry",
+      "callee": "Plots.Cached.Starts",
+      "source": "Cached.cs",
+      "line": 73,
+      "quote": "public async Task Starts(string key, Guid id, int size, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Starts > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Starts > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Starts > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Starts > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Starts > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Starts > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Starts > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "place": "Plots.Cached.Starts > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync",
+      "source": "Cached.cs",
+      "line": 78,
+      "quote": "garden.Plots.FirstAsync(p => p.Id == id, stop)"
+    },
+    {
+      "id": "Cached.Starts > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Starts > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Starts > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Starts > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Starts > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Holds",
+      "place": "Plots.Cached.Holds",
+      "form": "entry",
+      "callee": "Plots.Cached.Holds",
+      "source": "Cached.cs",
+      "line": 87,
+      "quote": "public async Task Holds(string key, Guid id, int size, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Holds > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Holds > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Holds > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Holds > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Holds > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Holds > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Holds > Queryable.Where#1",
+      "place": "Plots.Cached.Holds > Queryable.Where#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Where",
+      "source": "Cached.cs",
+      "line": 92,
+      "quote": "garden.Plots.Where(p => p.Id == id)"
+    },
+    {
+      "id": "Cached.Holds > Queryable.Select#1",
+      "place": "Plots.Cached.Holds > Queryable.Select#1",
+      "form": "call",
+      "callee": "System.Linq.Queryable.Select",
+      "source": "Cached.cs",
+      "line": 92,
+      "quote": "garden.Plots.Where(p => p.Id == id).Select(p => p.Size - size)"
+    },
+    {
+      "id": "Cached.Holds > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "place": "Plots.Cached.Holds > EntityFrameworkQueryableExtensions.FirstAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync",
+      "source": "Cached.cs",
+      "line": 92,
+      "quote": "garden.Plots.Where(p => p.Id == id).Select(p => p.Size - size).FirstAsync(stop)"
+    },
+    {
+      "id": "Cached.Holds > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Holds > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Holds > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Holds > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Holds > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Forces",
+      "place": "Plots.Cached.Forces",
+      "form": "entry",
+      "callee": "Plots.Cached.Forces",
+      "source": "Cached.cs",
+      "line": 100,
+      "quote": "public async Task Forces(string key, bool again, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Forces > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Forces > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Forces > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Forces > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Forces > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Forces > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Forces > EntityFrameworkQueryableExtensions.CountAsync#1",
+      "place": "Plots.Cached.Forces > EntityFrameworkQueryableExtensions.CountAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync",
+      "source": "Cached.cs",
+      "line": 105,
+      "quote": "garden.Plots.CountAsync(stop)"
+    },
+    {
+      "id": "Cached.Forces > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Forces > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Forces > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Forces > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Forces > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Mixes",
+      "place": "Plots.Cached.Mixes",
+      "form": "entry",
+      "callee": "Plots.Cached.Mixes",
+      "source": "Cached.cs",
+      "line": 113,
+      "quote": "public async Task Mixes(string key, string other, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Mixes > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Mixes > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Mixes > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Mixes > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Mixes > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Mixes > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Mixes > EntityFrameworkQueryableExtensions.CountAsync#1",
+      "place": "Plots.Cached.Mixes > EntityFrameworkQueryableExtensions.CountAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync",
+      "source": "Cached.cs",
+      "line": 118,
+      "quote": "garden.Plots.CountAsync(stop)"
+    },
+    {
+      "id": "Cached.Mixes > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Mixes > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Mixes > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Mixes > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Mixes > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Cached.Slips",
+      "place": "Plots.Cached.Slips",
+      "form": "entry",
+      "callee": "Plots.Cached.Slips",
+      "source": "Cached.cs",
+      "line": 126,
+      "quote": "public async Task Slips(string key, CancellationToken stop)"
+    },
+    {
+      "id": "Cached.Slips > RedisCache.GetAsync#1 > IDatabaseAsync.StringGetAsync#1",
+      "place": "Plots.RedisCache.GetAsync > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Units.cs",
+      "line": 92,
+      "quote": "redis.StringGetAsync(key)"
+    },
+    {
+      "id": "Cached.Slips > RedisCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.RedisCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "JsonSerializer.Deserialize<T>(held.ToString())"
+    },
+    {
+      "id": "Cached.Slips > RedisCache.GetAsync#1 > RedisValue.ToString#1",
+      "place": "Plots.RedisCache.GetAsync > RedisValue.ToString#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.RedisValue.ToString",
+      "overrides": [
+        "System.ValueType.ToString",
+        "System.Object.ToString"
+      ],
+      "source": "Units.cs",
+      "line": 93,
+      "quote": "held.ToString()"
+    },
+    {
+      "id": "Cached.Slips > SharedCache.GetAsync#1 > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Plots.SharedCache.GetAsync > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Units.cs",
+      "line": 104,
+      "quote": "shared.GetStringAsync(key, stop)"
+    },
+    {
+      "id": "Cached.Slips > SharedCache.GetAsync#1 > JsonSerializer.Deserialize#1",
+      "place": "Plots.SharedCache.GetAsync > JsonSerializer.Deserialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Deserialize",
+      "source": "Units.cs",
+      "line": 105,
+      "quote": "JsonSerializer.Deserialize<T>(held)"
+    },
+    {
+      "id": "Cached.Slips > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Cached.Slips > EntityFrameworkQueryableExtensions.CountAsync#1",
+      "place": "Plots.Cached.Slips > EntityFrameworkQueryableExtensions.CountAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync",
+      "source": "Cached.cs",
+      "line": 132,
+      "quote": "garden.Plots.CountAsync(stop)"
+    },
+    {
+      "id": "Cached.Slips > RedisCache.SetAsync#1 > IDatabaseAsync.StringSetAsync#1",
+      "place": "Plots.RedisCache.SetAsync > IDatabaseAsync.StringSetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringSetAsync",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "redis.StringSetAsync(key, JsonSerializer.Serialize(value))"
+    },
+    {
+      "id": "Cached.Slips > RedisCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.RedisCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 97,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Slips > SharedCache.SetAsync#1 > DistributedCacheExtensions.SetStringAsync#1",
+      "place": "Plots.SharedCache.SetAsync > DistributedCacheExtensions.SetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop)"
+    },
+    {
+      "id": "Cached.Slips > SharedCache.SetAsync#1 > JsonSerializer.Serialize#1",
+      "place": "Plots.SharedCache.SetAsync > JsonSerializer.Serialize#1",
+      "form": "call",
+      "callee": "System.Text.Json.JsonSerializer.Serialize",
+      "source": "Units.cs",
+      "line": 109,
+      "quote": "JsonSerializer.Serialize(value)"
+    },
+    {
+      "id": "Cached.Slips > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    },
+    {
+      "id": "Calls.Opens",
+      "place": "Plots.Calls.Opens",
+      "form": "entry",
+      "callee": "Plots.Calls.Opens",
+      "source": "Client.cs",
+      "line": 37,
+      "quote": "public async Task Opens(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Calls.Opens > Client.new#1 > Object.new#1",
+      "place": "Plots.Client.new > Object.new#1",
+      "form": "call",
+      "callee": "System.Object.new",
+      "source": "Client.cs",
+      "line": 13,
+      "quote": "public Client() => Configure(\"desk\");"
+    },
+    {
+      "id": "Calls.Opens > Sign.new#1 > Object.new#1",
+      "place": "Plots.Sign.new > Object.new#1",
+      "form": "call",
+      "callee": "System.Object.new",
+      "source": "Client.cs",
+      "line": 25,
+      "quote": "public Sign() => Changed();"
+    },
+    {
+      "id": "Calls.Opens > Sign.new#1 > Sign.Changed#1",
+      "place": "Plots.Sign.new > Sign.Changed#1",
+      "form": "call",
+      "callee": "Plots.Sign.Changed",
+      "source": "Client.cs",
+      "line": 25,
+      "quote": "Changed()",
+      "unresolved": "no body in the sources: generated code is not read"
+    },
+    {
+      "id": "Calls.Opens > Calls.Opened#1",
+      "place": "Plots.Calls.Opens > Calls.Opened#1",
+      "form": "call",
+      "callee": "Plots.Calls.Opened",
+      "source": "Client.cs",
+      "line": 41,
+      "quote": "Opened(log, name)",
+      "unresolved": "no body in the sources: generated code is not read"
+    },
+    {
+      "id": "Calls.Opens > LoggerExtensions.LogInformation#1",
+      "place": "Plots.Calls.Opens > LoggerExtensions.LogInformation#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Logging.LoggerExtensions.LogInformation",
+      "source": "Client.cs",
+      "line": 42,
+      "quote": "log.LogInformation(\"{Name}\", name)"
+    },
+    {
+      "id": "Calls.Opens > Console.WriteLine#1",
+      "place": "Plots.Calls.Opens > Console.WriteLine#1",
+      "form": "call",
+      "callee": "System.Console.WriteLine",
+      "source": "Client.cs",
+      "line": 43,
+      "quote": "Console.WriteLine(name)"
+    },
+    {
+      "id": "Calls.Opens > ChangeTracker.Clear#1",
+      "place": "Plots.Calls.Opens > ChangeTracker.Clear#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ChangeTracking.ChangeTracker.Clear",
+      "source": "Client.cs",
+      "line": 44,
+      "quote": "garden.ChangeTracker.Clear()"
+    },
+    {
+      "id": "Calls.Opens > Garden.Plots.get#1 > DbContext.Set#1",
+      "place": "Plots.Garden.Plots.get > DbContext.Set#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.Set",
+      "source": "Units.cs",
+      "line": 23,
+      "quote": "Set<Plot>()"
+    },
+    {
+      "id": "Calls.Opens > DbSet.AddAsync#1",
+      "place": "Plots.Calls.Opens > DbSet.AddAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbSet.AddAsync",
+      "source": "Client.cs",
+      "line": 45,
+      "quote": "garden.Plots.AddAsync(new Plot { Name = name }, stop)"
+    },
+    {
+      "id": "Calls.Opens > DbContext.SaveChangesAsync#1",
+      "place": "Plots.Calls.Opens > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Client.cs",
+      "line": 46,
+      "quote": "garden.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Calls.Saves",
+      "place": "Plots.Calls.Saves",
+      "form": "entry",
+      "callee": "Plots.Calls.Saves",
+      "source": "Client.cs",
+      "line": 50,
+      "quote": "public async Task Saves(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Calls.Saves > DatabaseFacade.CreateExecutionStrategy#1",
+      "place": "Plots.Calls.Saves > DatabaseFacade.CreateExecutionStrategy#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.CreateExecutionStrategy",
+      "source": "Client.cs",
+      "line": 52,
+      "quote": "garden.Database.CreateExecutionStrategy()"
+    },
+    {
+      "id": "Calls.Saves > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "place": "Plots.Calls.Saves > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync",
+      "source": "Client.cs",
+      "line": 52,
+      "quote": "garden.Database.CreateExecutionStrategy().ExecuteAsync(() => journal.NoteAsync(name, stop))",
+      "read_elsewhere": true
+    },
+    {
+      "id": "Calls.Saves > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)",
+      "given_to": [
+        "Plots.Calls.Saves > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Calls.Saves > Calls.RunAsync#1 > DatabaseFacade.CreateExecutionStrategy#1",
+      "place": "Plots.Calls.RunAsync > DatabaseFacade.CreateExecutionStrategy#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.CreateExecutionStrategy",
+      "source": "Client.cs",
+      "line": 66,
+      "quote": "garden.Database.CreateExecutionStrategy()"
+    },
+    {
+      "id": "Calls.Saves > Calls.RunAsync#1 > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "place": "Plots.Calls.RunAsync > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync",
+      "source": "Client.cs",
+      "line": 66,
+      "quote": "garden.Database.CreateExecutionStrategy().ExecuteAsync(work)",
+      "read_elsewhere": true
+    },
+    {
+      "id": "Calls.Saves > Calls.RunAsync#1 > Func.Invoke#1",
+      "place": "Plots.Calls.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "Client.cs",
+      "line": 67,
+      "quote": "work()",
+      "read_elsewhere": true
+    },
+    {
+      "id": "Calls.Saves > Journal.CloseAsync#1 > File.WriteAllTextAsync#1",
+      "place": "Plots.Journal.CloseAsync > File.WriteAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.WriteAllTextAsync",
+      "source": "Units.cs",
+      "line": 30,
+      "quote": "File.WriteAllTextAsync(\"closed.txt\", text, stop)",
+      "given_to": [
+        "Plots.Calls.RunAsync > ExecutionStrategyExtensions.ExecuteAsync#1"
+      ]
+    },
+    {
+      "id": "Calls.Hands",
+      "place": "Plots.Calls.Hands",
+      "form": "entry",
+      "callee": "Plots.Calls.Hands",
+      "source": "Client.cs",
+      "line": 57,
+      "quote": "public async Task Hands(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Calls.Hands > DatabaseFacade.CreateExecutionStrategy#1",
+      "place": "Plots.Calls.Hands > DatabaseFacade.CreateExecutionStrategy#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.CreateExecutionStrategy",
+      "source": "Client.cs",
+      "line": 59,
+      "quote": "garden.Database.CreateExecutionStrategy()"
+    },
+    {
+      "id": "Calls.Hands > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "place": "Plots.Calls.Hands > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync",
+      "source": "Client.cs",
+      "line": 59,
+      "quote": "garden.Database.CreateExecutionStrategy().ExecuteAsync(kept)"
+    },
+    {
+      "id": "Calls.Hands > Calls.RunAsync#1 > DatabaseFacade.CreateExecutionStrategy#1",
+      "place": "Plots.Calls.RunAsync > DatabaseFacade.CreateExecutionStrategy#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade.CreateExecutionStrategy",
+      "source": "Client.cs",
+      "line": 66,
+      "quote": "garden.Database.CreateExecutionStrategy()"
+    },
+    {
+      "id": "Calls.Hands > Calls.RunAsync#1 > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "place": "Plots.Calls.RunAsync > ExecutionStrategyExtensions.ExecuteAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync",
+      "source": "Client.cs",
+      "line": 66,
+      "quote": "garden.Database.CreateExecutionStrategy().ExecuteAsync(work)"
+    },
+    {
+      "id": "Calls.Hands > Calls.RunAsync#1 > Func.Invoke#1",
+      "place": "Plots.Calls.RunAsync > Func.Invoke#1",
+      "form": "call",
+      "callee": "System.Func.Invoke",
+      "source": "Client.cs",
+      "line": 67,
+      "quote": "work()"
+    },
+    {
+      "id": "Calls.Hands > Journal.NoteAsync#1 > File.AppendAllTextAsync#1",
+      "place": "Plots.Journal.NoteAsync > File.AppendAllTextAsync#1",
+      "form": "call",
+      "callee": "System.IO.File.AppendAllTextAsync",
+      "source": "Units.cs",
+      "line": 28,
+      "quote": "File.AppendAllTextAsync(\"notes.txt\", text, stop)"
+    }
+  ],
+  "flows": [
+    {
+      "of": "Plots.Cached.Forces",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":102,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<int?>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":103,"test":"size is null || again","is":["true","false"],"next":[5,8]},
+        {"line":105,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":105,"calls":[" > EntityFrameworkQueryableExtensions.CountAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":106,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, size, stop)","cancel":true,"next":[8],"throws":[2]},
+        {"line":109,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Holds",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":89,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<int?>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":90,"test":"left is null","is":["true","false"],"next":[5,12]},
+        {"line":92,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":92,"forks":[{"to":15,"why":"in a function given to Queryable.Where"}],"next":[7]},
+        {"line":92,"calls":[" > Queryable.Where#1"],"next":[8],"throws":[2]},
+        {"line":92,"forks":[{"to":13,"why":"in a function given to Queryable.Select"}],"next":[9]},
+        {"line":92,"calls":[" > Queryable.Select#1"],"next":[10],"throws":[2]},
+        {"line":92,"calls":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"],"cancel":true,"next":[11],"throws":[2]},
+        {"line":93,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, left, stop)","cancel":true,"next":[12],"throws":[2]},
+        {"line":96,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":92,"calls":[" > Plot.Size.get#1"],"next":[14]},
+        {"again":true,"next":[13]},
+        {"line":92,"calls":[" > Plot.Id.get#1"],"next":[16]},
+        {"again":true,"next":[15]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.IdOf",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":13,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<Guid?>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":14,"test":"id is null","is":["true","false"],"next":[5,1]},
+        {"line":16,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":16,"forks":[{"to":14,"why":"in a function given to Queryable.Where"}],"next":[7]},
+        {"line":16,"calls":[" > Queryable.Where#1"],"next":[8],"throws":[2]},
+        {"line":16,"forks":[{"to":12,"why":"in a function given to Queryable.Select"}],"next":[9]},
+        {"line":16,"calls":[" > Queryable.Select#1"],"next":[10],"throws":[2]},
+        {"line":16,"calls":[" > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1"],"cancel":true,"next":[11],"throws":[2]},
+        {"line":17,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, id, stop)","fills":{"read":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"from":[" > EntityFrameworkQueryableExtensions.FirstOrDefaultAsync#1"]},"cancel":true,"next":[1],"throws":[2]},
+        {"line":16,"calls":[" > Plot.Id.get#1"],"next":[13]},
+        {"again":true,"next":[12]},
+        {"line":16,"calls":[" > Plot.Name.get#1"],"next":[15]},
+        {"again":true,"next":[14]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Marks",
+      "source": "Cached.cs",
+      "leads": {
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":63,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<string>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":64,"test":"done is null","is":["true","false"],"next":[5,1]},
+        {"line":67,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, done, stop)","cancel":true,"next":[6],"throws":[2]},
+        {"line":68,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Mixes",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":115,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<int?>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":116,"test":"size is null","is":["true","false"],"next":[5,8]},
+        {"line":118,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":118,"calls":[" > EntityFrameworkQueryableExtensions.CountAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":119,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(other, size, stop)","cancel":true,"next":[8],"throws":[2]},
+        {"line":122,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Moves",
+      "source": "Cached.cs",
+      "leads": {
+        " > Cached.IdOf#1": "Plots.Cached.IdOf",
+        " > Journal.CloseAsync#1": "Plots.Journal.CloseAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":26,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":27,"calls":[" > Cached.IdOf#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":28,"calls":[" > Journal.CloseAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Reads",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":35,"calls":[" > DistributedCacheExtensions.GetStringAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":36,"test":"held is not null","is":["true","false"],"next":[1,5]},
+        {"line":41,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":41,"forks":[{"to":15,"why":"in a function given to Queryable.Where"}],"next":[7]},
+        {"line":41,"calls":[" > Queryable.Where#1"],"next":[8],"throws":[2]},
+        {"line":41,"forks":[{"to":13,"why":"in a function given to Queryable.Select"}],"next":[9]},
+        {"line":41,"calls":[" > Queryable.Select#1"],"next":[10],"throws":[2]},
+        {"line":41,"calls":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"],"cancel":true,"next":[11],"throws":[2]},
+        {"line":42,"calls":[" > DistributedCacheExtensions.SetStringAsync#1"],"fills":{"read":[" > DistributedCacheExtensions.GetStringAsync#1"],"from":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"]},"cancel":true,"next":[12],"throws":[2]},
+        {"line":43,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":41,"calls":[" > Plot.Name.get#1"],"next":[14]},
+        {"again":true,"next":[13]},
+        {"line":41,"calls":[" > Plot.Id.get#1"],"next":[16]},
+        {"again":true,"next":[15]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Slips",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":128,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<int?>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":129,"test":"size is null","is":["true","false"],"next":[5,8]},
+        {"line":132,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":132,"calls":[" > EntityFrameworkQueryableExtensions.CountAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":133,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, size, stop)","cancel":true,"next":[8],"throws":[2]},
+        {"line":136,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Starts",
+      "source": "Cached.cs",
+      "leads": {
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":75,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<Plot>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":76,"test":"plot is null","is":["true","false"],"next":[5,11]},
+        {"line":78,"calls":[" > Garden.Plots.get#1"],"next":[6],"throws":[2]},
+        {"line":78,"forks":[{"to":12,"why":"in a function given to EntityFrameworkQueryableExtensions.FirstAsync"}],"next":[7]},
+        {"line":78,"calls":[" > EntityFrameworkQueryableExtensions.FirstAsync#1"],"cancel":true,"next":[8],"throws":[2]},
+        {"line":79,"calls":[" > Plot.Size.get#1"],"next":[9]},
+        {"line":79,"calls":[" > Plot.Size.set#1"],"next":[10]},
+        {"line":80,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, plot, stop)","cancel":true,"next":[11],"throws":[2]},
+        {"line":83,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]},
+        {"line":78,"calls":[" > Plot.Id.get#1"],"next":[13]},
+        {"again":true,"next":[12]}
+      ]
+    },
+    {
+      "of": "Plots.Cached.Takes",
+      "source": "Cached.cs",
+      "leads": {
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > RedisCache.GetAsync#1": "Plots.RedisCache.GetAsync",
+        " > RedisCache.SetAsync#1": "Plots.RedisCache.SetAsync",
+        " > SharedCache.GetAsync#1": "Plots.SharedCache.GetAsync",
+        " > SharedCache.SetAsync#1": "Plots.SharedCache.SetAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":50,"one_of":[" > RedisCache.GetAsync#1"," > SharedCache.GetAsync#1"],"quote":"cache.GetAsync<Plot>(key, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":51,"test":"plot != null","is":["true","false"],"next":[5,8]},
+        {"line":53,"calls":[" > Plot.Size.get#1"],"next":[6]},
+        {"line":53,"calls":[" > Plot.Size.set#1"],"next":[7]},
+        {"line":54,"one_of":[" > RedisCache.SetAsync#1"," > SharedCache.SetAsync#1"],"quote":"cache.SetAsync(key, plot, stop)","cancel":true,"next":[8],"throws":[2]},
+        {"line":57,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Calls.Hands",
+      "source": "Client.cs",
+      "leads": {
+        " > Calls.RunAsync#1": "Plots.Calls.RunAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":59,"calls":[" > DatabaseFacade.CreateExecutionStrategy#1"],"next":[4],"throws":[2]},
+        {"line":59,"calls":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"next":[5],"throws":[2]},
+        {"line":60,"calls":[" > Calls.RunAsync#1"],"next":[6],"throws":[2]},
+        {"line":61,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Calls.Opens",
+      "source": "Client.cs",
+      "leads": {
+        " > Client.new#1": "Plots.Client.new",
+        " > Garden.Plots.get#1": "Plots.Garden.Plots.get",
+        " > Sign.new#1": "Plots.Sign.new"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":39,"calls":[" > Client.new#1"],"next":[4],"throws":[2]},
+        {"line":40,"calls":[" > Sign.new#1"],"next":[5],"throws":[2]},
+        {"line":41,"calls":[" > Calls.Opened#1"],"next":[6],"throws":[2]},
+        {"line":42,"calls":[" > LoggerExtensions.LogInformation#1"],"next":[7],"throws":[2]},
+        {"line":43,"calls":[" > Console.WriteLine#1"],"next":[8],"throws":[2]},
+        {"line":44,"calls":[" > ChangeTracker.Clear#1"],"next":[9],"throws":[2]},
+        {"line":45,"calls":[" > Garden.Plots.get#1"],"next":[10],"throws":[2]},
+        {"line":45,"calls":[" > Plot.new#1"],"next":[11],"throws":[2]},
+        {"line":45,"calls":[" > Plot.Name.set#1"],"next":[12]},
+        {"line":45,"calls":[" > DbSet.AddAsync#1"],"cancel":true,"next":[13],"throws":[2]},
+        {"line":46,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Calls.RunAsync",
+      "source": "Client.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":66,"calls":[" > DatabaseFacade.CreateExecutionStrategy#1"],"next":[4],"throws":[2]},
+        {"line":66,"calls":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"next":[5],"throws":[2]},
+        {"line":67,"calls":[" > Func.Invoke#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Calls.Saves",
+      "source": "Client.cs",
+      "leads": {
+        " > Calls.RunAsync#1": "Plots.Calls.RunAsync",
+        " > Journal.CloseAsync#1": "Plots.Journal.CloseAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":52,"calls":[" > DatabaseFacade.CreateExecutionStrategy#1"],"next":[4],"throws":[2]},
+        {"line":52,"calls":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"later":"it runs the function it is given","next":[5],"throws":[2]},
+        {"line":52,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[6],"throws":[12,2]},
+        {"next":[7,12]},
+        {"line":52,"over":[" > ExecutionStrategyExtensions.ExecuteAsync#1"],"next":[8],"throws":[2]},
+        {"line":53,"forks":[{"to":10,"why":"in a function given to Calls.RunAsync"}],"next":[9]},
+        {"line":53,"calls":[" > Calls.RunAsync#1"],"next":[1],"throws":[2]},
+        {"line":53,"calls":[" > Journal.CloseAsync#1"],"later":"not awaited here","cancel":true,"next":[11],"throws":[2]},
+        {"again":true},
+        {"again":true,"next":[5]}
+      ]
+    },
+    {
+      "of": "Plots.Client.new",
+      "source": "Client.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":13,"calls":[" > Object.new#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Desk.Keeps",
+      "source": "Desk.cs",
+      "leads": {
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > Seeds.SaveAsync#1": "Plots.Seeds.SaveAsync",
+        " > Tools.SaveAsync#1": "Plots.Tools.SaveAsync",
+        " > Water.SaveAsync#1": "Plots.Water.SaveAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":44,"one_of":[" > Seeds.SaveAsync#1"," > Tools.SaveAsync#1"," > Water.SaveAsync#1"],"quote":"unit.SaveAsync(stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":45,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Desk.Lends",
+      "source": "Desk.cs",
+      "leads": {
+        " > Journal.CloseAsync#1": "Plots.Journal.CloseAsync",
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > Seeds.SaveAsync#1": "Plots.Seeds.SaveAsync",
+        " > Tools.SaveAsync#1": "Plots.Tools.SaveAsync",
+        " > Water.SaveAsync#1": "Plots.Water.SaveAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":10,"calls":[" > Plot.Name.get#1"],"next":[4]},
+        {"line":10,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":11,"calls":[" > Plot.Closed.get#1"],"next":[6]},
+        {"line":11,"test":"plot.Closed","is":["true","false"],"next":[1,7]},
+        {"line":16,"calls":[" > Plot.Held.get#1"],"next":[8]},
+        {"line":16,"test":"plot.Held","is":["true","false"],"next":[1,9]},
+        {"line":21,"calls":[" > Plot.Size.get#1"],"next":[10]},
+        {"line":21,"test":"plot.Size > 9","is":["true","false"],"next":[1,11]},
+        {"line":26,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[12],"throws":[2]},
+        {"line":27,"test":"dry","is":["true","false"],"next":[13,14]},
+        {"line":29,"one_of":[" > Seeds.SaveAsync#1"," > Tools.SaveAsync#1"," > Water.SaveAsync#1"],"quote":"unit.SaveAsync(stop)","cancel":true,"next":[14],"throws":[2]},
+        {"line":32,"calls":[" > Plot.Name.get#2"],"next":[15]},
+        {"line":32,"test":"plot.Name.Length == 0","is":["true","false"],"next":[1,16]},
+        {"line":37,"calls":[" > Plot.Name.get#3"],"next":[17]},
+        {"line":37,"calls":[" > Journal.CloseAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Desk.Repeats",
+      "source": "Desk.cs",
+      "leads": {
+        " > Seeds.SaveAsync#1": "Plots.Seeds.SaveAsync",
+        " > Seeds.SaveAsync#2": "Plots.Seeds.SaveAsync",
+        " > Tools.SaveAsync#1": "Plots.Tools.SaveAsync",
+        " > Tools.SaveAsync#2": "Plots.Tools.SaveAsync",
+        " > Water.SaveAsync#1": "Plots.Water.SaveAsync",
+        " > Water.SaveAsync#2": "Plots.Water.SaveAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":58,"one_of":[" > Seeds.SaveAsync#1"," > Tools.SaveAsync#1"," > Water.SaveAsync#1"],"quote":"unit.SaveAsync(stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":58,"one_of":[" > Seeds.SaveAsync#2"," > Tools.SaveAsync#2"," > Water.SaveAsync#2"],"quote":"unit.SaveAsync(stop)","cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Desk.Rings",
+      "source": "Desk.cs",
+      "leads": {
+        " > Journal.NoteAsync#1": "Plots.Journal.NoteAsync",
+        " > Paper.RingAsync#1": "Plots.Paper.RingAsync",
+        " > Radio.RingAsync#1": "Plots.Radio.RingAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":51,"one_of":[" > Paper.RingAsync#1"," > Radio.RingAsync#1"," > Silence.RingAsync#1"],"quote":"bell.RingAsync(name, stop)","cancel":true,"next":[4],"throws":[2]},
+        {"line":52,"calls":[" > Journal.NoteAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Desk.Turns",
+      "source": "Desk.cs",
+      "leads": {
+        " > Paper.RingAsync#1": "Plots.Paper.RingAsync",
+        " > Radio.RingAsync#1": "Plots.Radio.RingAsync"
+      },
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":64,"calls":[" > IReadOnlyList.GetEnumerator#1"],"next":[4],"throws":[2]},
+        {"line":64,"test":"foreach (var name in names)","is":["an item","no more"],"loop":true,"next":[5,1]},
+        {"line":66,"one_of":[" > Paper.RingAsync#1"," > Radio.RingAsync#1"," > Silence.RingAsync#1"],"quote":"bell.RingAsync(name, stop)","cancel":true,"next":[6],"throws":[2]},
+        {"again":true,"next":[4]}
+      ]
+    },
+    {
+      "of": "Plots.Garden.Plots.get",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":23,"calls":[" > DbContext.Set#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Journal.CloseAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":30,"calls":[" > File.WriteAllTextAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Journal.NoteAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":28,"calls":[" > File.AppendAllTextAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Paper.RingAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":67,"calls":[" > File.AppendAllTextAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Radio.RingAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":72,"calls":[" > HttpClient.PostAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.RedisCache.GetAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":92,"calls":[" > IDatabaseAsync.StringGetAsync#1"],"next":[4],"throws":[2]},
+        {"line":93,"test":"held.IsNull","is":["true","false"],"next":[1,5]},
+        {"line":93,"calls":[" > RedisValue.ToString#1"],"next":[6],"throws":[2]},
+        {"line":93,"calls":[" > JsonSerializer.Deserialize#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.RedisCache.SetAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":97,"calls":[" > JsonSerializer.Serialize#1"],"next":[4],"throws":[2]},
+        {"line":97,"calls":[" > IDatabaseAsync.StringSetAsync#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Seeds.SaveAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":41,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.SharedCache.GetAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":104,"calls":[" > DistributedCacheExtensions.GetStringAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":105,"test":"held is null","is":["true","false"],"next":[1,5]},
+        {"line":105,"calls":[" > JsonSerializer.Deserialize#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.SharedCache.SetAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":109,"calls":[" > JsonSerializer.Serialize#1"],"next":[4],"throws":[2]},
+        {"line":109,"calls":[" > DistributedCacheExtensions.SetStringAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Sign.new",
+      "source": "Client.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":25,"calls":[" > Object.new#1"],"next":[4],"throws":[2]},
+        {"line":25,"calls":[" > Sign.Changed#1"],"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Tools.SaveAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":46,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Plots.Water.SaveAsync",
+      "source": "Units.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":54,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":55,"calls":[" > HttpClient.GetAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "Garden.new",
+      "source": "Units.cs",
+      "line": 21,
+      "callees": [
+        "Microsoft.EntityFrameworkCore.DbContext.new"
+      ]
+    }
+  ]
+}
