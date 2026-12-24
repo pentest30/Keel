@@ -1,7 +1,4 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Distributed;
-using StackExchange.Redis;
 
 namespace Plots;
 
@@ -75,36 +72,4 @@ public sealed class Radio(HttpClient http) : IBell
 public sealed class Silence : IBell
 {
     public Task RingAsync(string name, CancellationToken stop) => Task.CompletedTask;
-}
-
-// The code's own cache: one class keeps it in Redis, the other in what the framework gives.
-public interface ICache
-{
-    Task<T?> GetAsync<T>(string key, CancellationToken stop);
-
-    Task SetAsync<T>(string key, T value, CancellationToken stop);
-}
-
-public sealed class RedisCache(IDatabase redis) : ICache
-{
-    public async Task<T?> GetAsync<T>(string key, CancellationToken stop)
-    {
-        var held = await redis.StringGetAsync(key);
-        return held.IsNull ? default : JsonSerializer.Deserialize<T>(held.ToString());
-    }
-
-    public async Task SetAsync<T>(string key, T value, CancellationToken stop) =>
-        await redis.StringSetAsync(key, JsonSerializer.Serialize(value));
-}
-
-public sealed class SharedCache(IDistributedCache shared) : ICache
-{
-    public async Task<T?> GetAsync<T>(string key, CancellationToken stop)
-    {
-        var held = await shared.GetStringAsync(key, stop);
-        return held is null ? default : JsonSerializer.Deserialize<T>(held);
-    }
-
-    public Task SetAsync<T>(string key, T value, CancellationToken stop) =>
-        shared.SetStringAsync(key, JsonSerializer.Serialize(value), stop);
 }

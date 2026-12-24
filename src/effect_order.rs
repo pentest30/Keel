@@ -29,14 +29,6 @@ pub(crate) struct Fork {
     why: String,
 }
 
-/// The calls that found nothing under the same key, and those that read what is kept.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Fills {
-    read: Vec<String>,
-    from: Vec<String>,
-}
-
 /// One point of a flow: 0 is the start, 1 the normal end, 2 the end by an exception.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -49,8 +41,6 @@ pub(crate) struct Point {
     /// These may run here.
     maybe: Vec<String>,
     quote: Option<String>,
-    /// These calls keep in a cache what was read because the cache held nothing.
-    fills: Option<Fills>,
     /// Why the calls are not over when the point is left.
     later: Option<String>,
     /// The calls that are over when the point is left.
@@ -175,9 +165,6 @@ pub struct Effect {
     pub kind: String,
     pub source: String,
     pub line: u32,
-    /// It only keeps in a cache what a query read, because the cache held nothing.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub fill: bool,
 }
 
 /// A call of the method that writes, itself or further down. When several classes may answer one
@@ -193,9 +180,6 @@ pub struct Write {
     pub quote: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub one_of: Option<usize>,
-    /// Whatever the class that answers, all it writes only fills a cache after a miss.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub fill: bool,
     pub effects: Vec<Effect>,
     pub conditions: Vec<Condition>,
 }
@@ -240,29 +224,7 @@ pub struct Window {
     /// Every way between them runs again the function that opens the transaction of the first
     /// one: the line where it is opened. What commits on its own is kept all the same.
     pub retry: Option<u32>,
-    /// One of the two only fills a cache after a miss. The writes before and after it have a
-    /// window of their own, as if it was not there.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub fill: bool,
     pub stops: Vec<Stop>,
-}
-
-/// Why a window is counted, not told.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Apart {
-    Retry,
-    Fill,
-}
-
-impl Window {
-    fn apart(&self) -> Option<Apart> {
-        match self {
-            w if w.retry.is_some() => Some(Apart::Retry),
-            // In a transaction that is undone, the cache would keep what was never saved.
-            w if w.fill && w.transaction.is_none() => Some(Apart::Fill),
-            _ => None,
-        }
-    }
 }
 
 /// Two writes whose order the reader does not know.
@@ -1029,58 +991,6 @@ impl<'a> Orders<'a> {
         self.under(body, hop, lasts)
     }
 
-    // ------------------------------------------------------------ caches filled after a miss
-
-    /// Whether a call only keeps in a cache what a query read, because the cache held nothing.
-    /// The reader of the code knows the key, the test and the value; what each call does is
-    /// checked here.
-    fn fills(&self, body: &Body<'a>, hop: &str) -> bool {
-        let ends = |c: &Call, names: &[&str]| {
-            let name = c.callee.rsplit('.').next().unwrap_or_default();
-            names.contains(&name.strip_suffix("Async").unwrap_or(name))
-        };
-        let filled = |f: &Fills| {
-            let writes = self.writes(body, hop);
-            let sets = !writes.is_empty()
-                && writes
-                    .iter()
-                    .all(|c| kind_of(c) == "cache" && ends(c, &["Set", "SetString", "StringSet"]));
-            let reads = |hops: &[String], kind: &str| {
-                !hops.is_empty()
-                    && hops.iter().all(|h| {
-                        let all = self.under(body, h, |_| true);
-                        all.iter().any(|c| kind_of(c) == kind) && !all.iter().any(|c| lasts(c))
-                    })
-            };
-            sets && reads(&f.read, "cache") && reads(&f.from, "db.read")
-        };
-        let held = body.held(hop);
-        !held.is_empty()
-            && held
-                .iter()
-                .all(|p| body.points()[*p].fills.as_ref().is_some_and(filled))
-    }
-
-    /// The writes under a hop that do more than fill a cache after a miss.
-    fn more_than_fills(&self, body: &Body<'a>, hop: &str) -> HashSet<&'a str> {
-        let mut found = HashSet::new();
-        let mut seen = HashSet::new();
-        let mut next = vec![(body, hop.to_string())];
-        while let Some((body, hop)) = next.pop() {
-            if !seen.insert((body.flow.of.as_str(), hop.clone())) || self.fills(body, &hop) {
-                continue;
-            }
-            if let Some(c) = self.call(body, &hop).filter(|c| lasts(c)) {
-                found.insert(c.place.as_str());
-            }
-            if let Some(to) = body.flow.leads.get(&hop) {
-                let to = &self.bodies[to.as_str()];
-                next.extend(to.at.keys().map(|h| (to, h.to_string())));
-            }
-        }
-        found
-    }
-
     /// The calls of a kind under a hop, itself or further down, each once.
     fn under(&self, body: &Body<'a>, hop: &str, is: fn(&Call) -> bool) -> Vec<&'a Call> {
         let mut found: Vec<&Call> = self.call(body, hop).filter(|c| is(c)).into_iter().collect();
@@ -1470,7 +1380,6 @@ impl<'a> Orders<'a> {
                     next_turn,
                     transaction: opened,
                     retry,
-                    fill: false,
                     stops,
                 });
             }
@@ -1515,7 +1424,7 @@ impl<'a> Orders<'a> {
                 .partition(|s| s.kind == StopKind::AfterWrite);
             let mut same = told.windows.iter_mut().filter(|o| {
                 let left = o.stops.iter().filter(|s| s.kind != StopKind::AfterWrite);
-                (&o.first, &o.then, o.fill) == (first, then, w.fill)
+                (&o.first, &o.then) == (first, then)
                     && (o.after_exception, o.next_turn) == (w.after_exception, w.next_turn)
                     && (o.transaction, o.retry) == (w.transaction, w.retry)
                     && left.eq(&others)
@@ -1665,28 +1574,11 @@ impl<'a> Orders<'a> {
                 letters.extend(one.into_iter().map(|h| (h, next.clone())));
             }
         }
-        // One call fills a cache when each class that answers it does nothing else.
-        let more: BTreeMap<&str, HashSet<&str>> = hops
-            .iter()
-            .map(|h| (*h, self.more_than_fills(body, h)))
-            .collect();
-        let is_fill = |hop: &str| {
-            let same = letters.iter().filter(|(_, l)| **l == letters[hop]);
-            same.into_iter().all(|(h, _)| more[h].is_empty())
+        let windows = if known {
+            self.windows(body, &hops)
+        } else {
+            Vec::new()
         };
-        let mut windows = Vec::new();
-        if known {
-            let (fills, others): (Vec<&str>, Vec<&str>) = hops.iter().partition(|h| is_fill(h));
-            windows = self.windows(body, &others);
-            if !fills.is_empty() {
-                let is = |call: &str| fills.iter().any(|h| shown(h) == call);
-                let all = self.windows(body, &hops).into_iter();
-                let with = all.filter(|w| is(&w.first) || is(&w.then));
-                windows.extend(with.map(|w| Window { fill: true, ..w }));
-                let place = |call: &str| hops.iter().position(|h| shown(h) == call);
-                windows.sort_by_key(|w| (place(&w.first), place(&w.then)));
-            }
-        }
         Some(Method {
             may_write: ranked(doubts),
             method: body.flow.of.clone(),
@@ -1702,7 +1594,6 @@ impl<'a> Orders<'a> {
                     letter: letters[hop].clone(),
                     quote: body.choice(hop).and_then(|c| c.quote).map(Into::into),
                     one_of: body.choice(hop).map(|c| c.hops.len()),
-                    fill: known && is_fill(hop),
                     line: body.points().get(at).map_or(0, |p| p.line),
                     effects: calls
                         .into_iter()
@@ -1711,7 +1602,6 @@ impl<'a> Orders<'a> {
                             kind: kind_of(c).into(),
                             source: c.source.clone(),
                             line: c.line,
-                            fill: !more[hop].contains(c.place.as_str()),
                         })
                         .collect(),
                     conditions: if known {
@@ -1968,8 +1858,7 @@ fn effects(out: &mut String, classes: &[&Write], named: bool, all: bool) {
         }
     }
     while let Some(e) = seen.first().copied() {
-        let same =
-            |o: &&Effect| !all && (&o.callee, &o.kind, o.fill) == (&e.callee, &e.kind, e.fill);
+        let same = |o: &&Effect| !all && (&o.callee, &o.kind) == (&e.callee, &e.kind);
         let places = seen.iter().filter(|o| same(o)).count().max(1);
         let first = if places > 1 {
             format!(" in {places} places, first")
@@ -1978,12 +1867,8 @@ fn effects(out: &mut String, classes: &[&Write], named: bool, all: bool) {
         };
         let _ = writeln!(
             out,
-            "       writes  {} [{}]{first} {}:{}{}",
-            e.callee,
-            e.kind,
-            e.source,
-            e.line,
-            if e.fill { ", after a miss" } else { "" }
+            "       writes  {} [{}]{first} {}:{}",
+            e.callee, e.kind, e.source, e.line
         );
         let mut at = 0;
         seen.retain(|o| {
@@ -2075,7 +1960,7 @@ fn block(out: &mut String, m: &Method, all: bool) {
     if let Some(why) = &m.unknown {
         let _ = writeln!(out, "  The order is not known here: {why}");
     }
-    for w in m.told.windows.iter().filter(|w| all || w.apart().is_none()) {
+    for w in m.told.windows.iter().filter(|w| all || w.retry.is_none()) {
         let mut marks = Vec::new();
         if w.after_exception {
             marks.push("after an exception");
@@ -2130,21 +2015,6 @@ fn block(out: &mut String, m: &Method, all: bool) {
             "  {} only when the transaction opened line {line} is run again: {}. What the first run committed is kept, and a write may commit on its own. --all tells them",
             count(pairs.len(), "more window"),
             pairs.join(", ")
-        );
-    }
-    let fills: Vec<String> = m
-        .told
-        .windows
-        .iter()
-        .filter(|w| !all && w.apart() == Some(Apart::Fill))
-        .map(|w| format!("{} then {}", w.first, w.then))
-        .collect();
-    if !fills.is_empty() {
-        let _ = writeln!(
-            out,
-            "  {} with a cache filled after a miss: {}. It keeps what a query read, which may be out of date later. --all tells them",
-            count(fills.len(), "more window"),
-            fills.join(", ")
         );
     }
     if m.windows.is_empty() && m.overlaps.is_empty() && m.unknown.is_none() {
@@ -2240,7 +2110,7 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
     };
     if asked.is_none() && !all {
         let of_full = full.iter().flat_map(|m| &m.told.windows);
-        let told = of_full.filter(|w| w.apart().is_none()).count();
+        let told = of_full.filter(|w| w.retry.is_none()).count();
         if told < total {
             let _ = writeln!(
                 out,
@@ -2281,21 +2151,9 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
             count(by_letter(m).len(), "write"),
             count(m.told.windows.len(), "window")
         );
-        let apart = |why: Apart| {
-            let all = m.told.windows.iter();
-            all.filter(|w| w.apart() == Some(why)).count()
-        };
-        let why = [
-            (Apart::Retry, "when a transaction is run again"),
-            (Apart::Fill, "with a cache filled after a miss"),
-        ];
-        let why: Vec<String> = why
-            .into_iter()
-            .filter(|(k, _)| apart(*k) > 0)
-            .map(|(k, said)| format!("{} only {said}", apart(k)))
-            .collect();
-        if !why.is_empty() {
-            let _ = write!(out, " ({})", why.join(", "));
+        let again = m.told.windows.iter().filter(|w| w.retry.is_some()).count();
+        if again > 0 {
+            let _ = write!(out, " ({again} only when a transaction is run again)");
         }
         if !m.told.overlaps.is_empty() {
             let _ = write!(out, ", {} unknown", count(m.told.overlaps.len(), "order"));

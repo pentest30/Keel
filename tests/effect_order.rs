@@ -546,11 +546,7 @@ fn counted(said: &str) -> (usize, usize, usize) {
     };
     let (mut told, mut again, mut below) = (0, 0, 0);
     for line in said.lines() {
-        let apart = [
-            " only when the transaction opened line ",
-            " with a cache filled after a miss: ",
-        ];
-        if apart.iter().any(|a| line.contains(a)) {
+        if line.contains(" only when the transaction opened line ") {
             again += number(line);
         } else if !line.starts_with("  ") {
             continue;
@@ -756,8 +752,8 @@ fn plots(args: &[&str]) -> String {
 }
 
 const SAVE: &str = "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync [db.write]";
-const NOTE: &str = "       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:28\n";
-const CLOSE: &str = "       writes  System.IO.File.WriteAllTextAsync [file] Units.cs:30\n";
+const NOTE: &str = "       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:25\n";
+const CLOSE: &str = "       writes  System.IO.File.WriteAllTextAsync [file] Units.cs:27\n";
 
 /// A condition that several writes have is told once, then by its number.
 #[test]
@@ -770,7 +766,7 @@ fn a_condition_already_told_is_told_by_its_number() {
        if 3    plot.Size > 9: false (line 21)
   C  line 29   unit.SaveAsync(stop)
        one of  Seeds.SaveAsync#1, Tools.SaveAsync#1, Water.SaveAsync#1
-       writes  {SAVE} in 3 places, first Units.cs:41
+       writes  {SAVE} in 3 places, first Units.cs:38
        if      1 to 3 above
        if      dry: true (line 27)
   D  line 37   Journal.CloseAsync#1
@@ -934,7 +930,7 @@ fn a_call_is_one_write_whatever_the_number_of_its_classes() {
     let keeps = format!(
         "  A  line 44   unit.SaveAsync(stop)
        one of  Seeds.SaveAsync#1, Tools.SaveAsync#1, Water.SaveAsync#1
-       writes  {SAVE} in 3 places, first Units.cs:41
+       writes  {SAVE} in 3 places, first Units.cs:38
   B  line 45   Journal.NoteAsync#1
 {NOTE}  A then B, always
        stops if Water.SaveAsync#1 fails after it has written
@@ -945,8 +941,8 @@ fn a_call_is_one_write_whatever_the_number_of_its_classes() {
     let rings = format!(
         "  A  line 51   bell.RingAsync(name, stop)
        one of  Paper.RingAsync#1, Radio.RingAsync#1 (1 more has no known write)
-       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:67
-       writes  System.Net.Http.HttpClient.PostAsync [http] Units.cs:72
+       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:64
+       writes  System.Net.Http.HttpClient.PostAsync [http] Units.cs:69
   B  line 52   Journal.NoteAsync#1
 {NOTE}  A then B, maybe
 "
@@ -957,7 +953,7 @@ fn a_call_is_one_write_whatever_the_number_of_its_classes() {
         format!(
             "  {letter}  line 58   unit.SaveAsync(stop)
        one of  Seeds.SaveAsync#{n}, Tools.SaveAsync#{n}, Water.SaveAsync#{n}
-       writes  {SAVE} in 3 places, first Units.cs:41
+       writes  {SAVE} in 3 places, first Units.cs:38
 "
         )
     };
@@ -976,9 +972,9 @@ fn a_call_is_one_write_whatever_the_number_of_its_classes() {
     let all = block(&plots(&["--all"]), "Plots.Desk.Rings");
     let each = "  A  line 51   bell.RingAsync(name, stop)
        one of  Paper.RingAsync#1
-       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:67
+       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:64
        one of  Radio.RingAsync#1
-       writes  System.Net.Http.HttpClient.PostAsync [http] Units.cs:72
+       writes  System.Net.Http.HttpClient.PostAsync [http] Units.cs:69
        1 more has no known write
 ";
     assert!(all.starts_with(each), "{all}");
@@ -995,79 +991,6 @@ fn a_call_is_one_write_whatever_the_number_of_its_classes() {
         "{keep}"
     );
     assert!(!keep.contains("order unknown"), "{keep}");
-}
-
-/// Keeping in a cache what the database says, because the cache held nothing: these windows are
-/// counted with their reason. The writes on each side still follow each other.
-#[test]
-fn a_cache_filled_after_a_miss_is_counted_apart() {
-    let said = plots(&[]);
-    let moves = format!(
-        "  A  line 26   Journal.NoteAsync#1
-{NOTE}  B  line 27   Cached.IdOf#1
-       writes  StackExchange.Redis.IDatabaseAsync.StringSetAsync [cache] Units.cs:97, after a miss
-       writes  Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync [cache] Units.cs:109, after a miss
-  C  line 28   Journal.CloseAsync#1
-{CLOSE}  A then C, always
-       stops if one throws: Cached.IdOf#1 (or is cancelled)
-  2 more windows with a cache filled after a miss: A then B, B then C. It keeps what a query read, which may be out of date later. --all tells them
-"
-    );
-    assert_eq!(block(&said, "Plots.Cached.Moves"), moves);
-    let docs = std::fs::read_to_string("docs/effects-format.md").unwrap();
-    assert!(docs.replace("\r\n", "\n").contains(&moves));
-    let reads = block(&said, "Plots.Cached.Reads");
-    let last = "  1 more window with a cache filled after a miss: A then B. ";
-    assert!(
-        reads.contains(last) && !reads.contains("maybe") && !reads.contains("always"),
-        "{reads}"
-    );
-    let all = plots(&["--all"]);
-    for window in [
-        "  A then B, always\n",
-        "  B then C, maybe\n",
-        "  A then C, always\n",
-    ] {
-        assert!(
-            block(&all, "Plots.Cached.Moves").contains(window),
-            "{window}"
-        );
-    }
-    let json: Value = serde_json::from_str(&plots(&["--json"])).unwrap();
-    let methods = json["methods"].as_array().unwrap();
-    let filled: Vec<&str> = methods
-        .iter()
-        .filter(|m| {
-            m["writes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|w| w["fill"] == true)
-        })
-        .map(|m| m["method"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        filled,
-        ["Moves", "Reads", "Rests", "Labels", "Buys"].map(|m| format!("Plots.Cached.{m}"))
-    );
-    // In a transaction, the cache may keep what is never saved: this window is told.
-    let buys = block(&said, "Plots.Cached.Buys");
-    let told = "  A then B, always; if both writes use it, in the transaction opened line ";
-    assert!(
-        buys.contains(told) && !buys.contains("more window"),
-        "{buys}"
-    );
-
-    // In doubt, a write like another: changed and written back, a mark, what the caller asked for,
-    // a cache that held something, another key, an object that may be changed and not saved.
-    for method in [
-        "Takes", "Marks", "Starts", "Holds", "Forces", "Mixes", "Slips", "Grows", "Finds", "Picks",
-    ] {
-        let told = block(&said, &format!("Plots.Cached.{method}"));
-        let order = if method == "Marks" { "always" } else { "maybe" };
-        assert!(told.contains(&format!("\n  A then B, {order}\n")), "{told}");
-        assert!(!told.contains("a miss"), "{told}");
-    }
 }
 
 /// The names that open the report are those worth a look; what is left out is counted at the end.

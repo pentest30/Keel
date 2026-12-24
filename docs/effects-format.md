@@ -430,36 +430,12 @@ Retakes.Desk.Moves  (Desk.cs)
   2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
 ```
 
-  Some writes only fill a cache: `x = Get(key); if (x is null) { x = query; Set(key, x); }`. Stopping
-  before or after them loses nothing that the database does not have. Their windows share one line too,
-  and the writes around them have the window that they would have without them. **This does not say that
-  the cache is right**: what it keeps may be out of date later. In a transaction that the method opens, the
-  cache may keep what is never saved: such a window is told like any other. In one opened elsewhere, this
-  does not show. Only this form counts, or the same with a way out when the cache held something:
-  the same cache and the same key, never assigned again; a test on nothing else; what a query of Entity
-  Framework gives, copies of rows (`AsNoTracking`), plain columns or a count, with nothing computed, no constant and
-  nothing from the caller, and that nothing touches before it is kept. An object that the context follows is
-  refused, `Find` too: the code may have changed it without saving it. So are a value read, changed and
-  written back, a mark that something was done, a counter, a query made by another method of the code: these
-  are writes like any other.
-
-```
-Plots.Cached.Moves  (Cached.cs)
-  A  line 26   Journal.NoteAsync#1
-       writes  System.IO.File.AppendAllTextAsync [file] Units.cs:28
-  B  line 27   Cached.IdOf#1
-       writes  StackExchange.Redis.IDatabaseAsync.StringSetAsync [cache] Units.cs:97, after a miss
-       writes  Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.SetStringAsync [cache] Units.cs:109, after a miss
-  C  line 28   Journal.CloseAsync#1
-       writes  System.IO.File.WriteAllTextAsync [file] Units.cs:30
-  A then C, always
-       stops if one throws: Cached.IdOf#1 (or is cancelled)
-  2 more windows with a cache filled after a miss: A then B, B then C. It keeps what a query read, which may be out of date later. --all tells them
-```
+  A write that only fills a cache with what was just read is told like any other: the report does not
+  tell it from a value that is kept nowhere else.
 
 `--pairs` gives every two writes of each entry by their ids. `--json` always gives everything: `retry` on a
-window is the line of the transaction that is run again, `fill` marks a cache filled after a miss, `letter` on a write
-is its name in the text (`quote` and `one_of`: the call and how many classes may answer it), and `starts` says where each entry is told, how
+window is the line of the transaction that is run again, `letter` on a write is its name
+in the text (`quote` and `one_of`: the call and how many classes may answer it), and `starts` says where each entry is told, how
 many calls on its paths are `unknown`, and what they call (`may_write`), in the order above; `only_say` and
 `told_elsewhere` are the two last lists. Exit
 code: 0, or 1 on an input error or when no method has the name asked for.
@@ -472,7 +448,6 @@ Point 0 is the start, 1 the end, 2 the end by an exception. The fields of a poin
 | Field | Content |
 |---|---|
 | `calls`, `one_of`, `maybe` | the hops that run here: all, one of them, perhaps. `quote` is the call, for `one_of` |
-| `fills` | these calls put in a cache what a query gave: `read` are the hops that found nothing there, `from` those of the query |
 | `later` | why these calls may still run when the point is left; without it, they are over |
 | `over` | the hops of earlier calls that are over once this point is passed: it awaits them |
 | `waits` | the text of an `await` that is not on the call itself: a variable, `Task.WhenAll`, something not listed |
