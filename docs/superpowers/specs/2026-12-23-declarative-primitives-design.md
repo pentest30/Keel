@@ -397,21 +397,66 @@ first.
 - The engine version is `model/3`. Keel refuses to replay a bundle or a comparison made before, with
   its usual message.
 
-**0b. Make the model uniform.** A pull request of its own.
+**0b. Make the model uniform.** A pull request of its own. **Done.**
 
-| Missing | Expected effect on verdicts |
-|---|---|
-| two worst cases at once: the response lost of a commit that swallowed an error, or whose outbox row an id collision dropped; a range marked sent by a relay that does not look at the error | none |
-| the response lost of a late append retry that wrote a second record | none |
-| a refusal when the call would write nothing: a commit refused by an ABORT or already done, an append or a journal entry already there, a `RELEASE` refused or already done | none: only the handler's status differs |
-| an `AUTHORIZE` read that fails | none, same reason |
+| Missing | Expected effect on verdicts | Measured |
+|---|---|---|
+| two worst cases at once: the response lost of a commit that swallowed an error, or whose outbox row an id collision dropped; a range marked sent by a relay that does not look at the error | none | none, but larger graphs reach the state budget (below) |
+| the response lost of a late append retry that wrote a second record | none | the same |
+| a refusal when the call would write nothing: a commit refused by an ABORT or already done, an append or a journal entry already there, a `RELEASE` already done | none: only the handler's status differs | none |
+| an `AUTHORIZE` read that fails | none, same reason | none |
 
-- "None" is reasoning, not a result. Each part runs the whole suite and lists every verdict and
-  state count that moves, the library reports included.
-- If the last two lines make the `db-first` synthesis more than a quarter slower, they are dropped,
-  `asks` stays only where the Rust version has a refusal today, and the format says that this is a
-  known limit.
-- It changes state counts, so the engine version moves again.
+`tests/uniform.rs` checks the rules on the states of the 21 designs, not on examples. Each of the
+nine added traces, removed alone, makes it fail.
+
+**What moved**, on the 21 designs and 9 scenarios, with the default budget of 500,000 states:
+
+- **No verdict of a design.** On `event-sourcing-journal-unguarded`, rejected before and after, INV-01,
+  INV-02 and INV-07 go from VERIFIED to CONDITIONAL in the two ordered scenarios, and INV-12 is now
+  listed, CONDITIONAL.
+- **17 worst cases no longer finish.** They are information, and list fewer rejected properties.
+- **One finding is lost:** `listen-to-yourself-unchecked`, in `converging-idempotent`, no longer says
+  that LIV-04 needs `append_dedup_unbounded` or `consumer_dedup_kept`.
+
+**The cause is the budget, not the traces.** With 1,500,000 states, on the same designs and
+scenarios, no verdict, no property and no finding moves. 15 worst cases, all above 600,000 states
+before, still pass that budget, and so do two pairs of hypotheses on
+`event-sourcing-journal-unguarded` in `converging-idempotent`. Of the graphs that finished within 500,000 states before the change,
+26 need more now, and the largest needs 1,163,725. On five of them, measured line by line, all the new
+states come from the first two lines of the table; the last two add transitions only. The last two do
+add a few states elsewhere: 468 of the 3,636 candidates of the `db-first` synthesis grow, 0.2 % in all.
+
+By these sizes, a default of 1,200,000 states would finish again every graph that finished before, with
+a margin of 3 %. This is deduced, not run. The default is not changed here: it would be a change of its
+own, since it also decides what the budget cuts today, and it is the user's decision. With the budget of 1,200,000 instead of 500,000, on a shared PC:
+
+| Command | Time | Peak memory |
+|---|---|---|
+| `verify`, `db-first`, the 21 designs | 20.8 s to 41.7 s | 0.6 to 1.1 GB |
+| `verify`, `two-aggregates`, the 21 designs | 115 s to 156 s | 0.5 to 0.6 GB |
+| `verify`, `ordered-db-first`, the 21 designs | 163 s to 404 s | 1.7 to 2.6 GB |
+| `synthesize`, `db-first` | no graph reaches the budget | 0.2 GB |
+| `synthesize`, `ordered-db-first` | 51 s to 84 s | 1.5 to 1.6 GB |
+
+The last one then decides the 8 candidates that it leaves inconclusive today: 104 distinct models
+verified instead of 101.
+
+**On the 17 library and benchmark models,** no verdict and no premise moved, and one worst case no longer
+finishes (`c32`). The state counts that moved are updated in their reports.
+
+**The syntheses keep their answers.** Time after / before, the two binaries by turns on a shared PC:
+
+| Synthesis | Median times | Ratio |
+|---|---|---|
+| `db-first` | 3.25 s, 3.19 s (12 runs each) | 0.98 |
+| `journal` | 7.23 s, 7.29 s (3) | 1.01 |
+| `journal-db-first` | 3.57 s, 3.75 s (4) | 1.05 |
+| `ordered-db-first` | 38.4 s, 42.3 s (2) | 1.10 |
+
+So the last two lines stay: the limit was a quarter on `db-first`. With a budget made small on purpose,
+one recorded synthesis leaves 10 more candidates out of 3,636 inconclusive.
+
+The engine version is `model/4`.
 
 ### Slice 1: the transactional outbox
 

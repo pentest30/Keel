@@ -42,14 +42,14 @@ Two precisions to the rules of the design:
 
 ## Tasks
 
-- [ ] `tests/uniform.rs`: the rules, seen to fail for each missing trace. The test of the refusals
+- [x] `tests/uniform.rs`: the rules, seen to fail for each missing trace. The test of the refusals
   turns the stores on one at a time.
-- [ ] `src/model.rs`: the lost responses, the second record, the range. One commit.
-- [ ] `src/model.rs`: the refusals of calls that write nothing, and the read. Their own commit, so
+- [x] `src/model.rs`: the lost responses, the second record, the range. One commit.
+- [x] `src/model.rs`: the refusals of calls that write nothing, and the read. Their own commit, so
   that they can be dropped alone.
-- [ ] Before and after, with `keel verify --json`: the 21 designs on the 9 scenarios, and one design
+- [x] Before and after, with `keel verify --json`: the 21 designs on the 9 scenarios, and one design
   whose relay waits for no confirmation. Compare the whole answer. First the explorations that no
   longer finish within the budget: a new one is a verdict that moved. The list goes in the design.
-- [ ] Time of the `db-first`, `journal-db-first` and `ordered-db-first` syntheses, the two binaries
+- [x] Time of the `db-first`, `journal-db-first` and `ordered-db-first` syntheses, the two binaries
   by turns.
-- [ ] Recorded answers, documents, clippy, whole suite, web tests. No push.
+- [x] Recorded answers, documents, clippy, whole suite, web tests. No push.

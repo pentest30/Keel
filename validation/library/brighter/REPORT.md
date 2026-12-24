@@ -427,6 +427,10 @@ does, `PostgreSqlQueries.cs:26`: no filter on the dispatched state). The verdict
 premise above are unchanged; the runs without `message_ids_unique` grow (the worst case of the
 rewritten model is now 356,108 states), and no deciding run is larger than the one above.
 
+Since the engine `model/4` (2026-12-24), a response can also be lost when a write was swallowed or an
+id collided: the worst case has 483,060 states. The verdicts, the premises and the largest deciding
+run are unchanged.
+
 ### Limits of the re-run
 
 - The dispatch is the handler's last step, before it answers, as the bench calls
