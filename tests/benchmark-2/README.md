@@ -6,12 +6,12 @@ copied byte for byte from the run's work folders (`runs/s3-c/work/`, `runs/s4-c/
 
 | Case | Files | Before named hypotheses | All hypotheses asserted | As encoded (worst case) |
 |---|---|---|---|---|
-| 3.1 | `c31.*` | VERIFIED, 1,201 states | VERIFIED, 1,201 | REJECTED, 500,000 (budget reached) |
-| 3.2 | `c32.*` | REJECTED, 1,105 | REJECTED, 1,105 | REJECTED, 500,000 (budget reached) |
-| 3.3 OrderPlaced | `c33.*` | VERIFIED, 8,840 | VERIFIED, 8,840 | REJECTED, 500,000 (budget reached) |
+| 3.1 | `c31.*` | VERIFIED, 1,201 states | VERIFIED, 1,201 | REJECTED, 1,200,000 (budget reached) |
+| 3.2 | `c32.*` | REJECTED, 1,105 | REJECTED, 1,105 | REJECTED, 1,139,501 |
+| 3.3 OrderPlaced | `c33.*` | VERIFIED, 8,840 | VERIFIED, 8,840 | REJECTED, 1,200,000 (budget reached) |
 | 3.3 OrderBilled | `c33b.*` | REJECTED, 244 | REJECTED, 244 | REJECTED, 75,989 |
 | 3.4 | `c34.*` | REJECTED, 2,940 | REJECTED, 2,940 | REJECTED, 18,596 |
-| 3.5 | `c35.*` | REJECTED, 1,063 | REJECTED, 1,063 | REJECTED, 500,000 (budget reached) |
+| 3.5 | `c35.*` | REJECTED, 1,063 | REJECTED, 1,063 | REJECTED, 1,200,000 (budget reached) |
 | 4.1 | `c41.*` | REJECTED, 244 | REJECTED, 244 | REJECTED, 75,989 |
 | 4.2 | `c42.*` | REJECTED, 1,301 | REJECTED, 1,301 | REJECTED, 444,621 |
 | 4.3 | `c43.*` | VERIFIED, 223 | VERIFIED, 223 | REJECTED, 6,669 |

@@ -219,7 +219,8 @@ impl Default for FailureModel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Limits {
-    /// State budget per candidate model.
+    /// State budget per candidate model. The default finishes the graphs of the reference
+    /// designs that decide a verdict (the largest it was chosen for has 1,163,725 states).
     pub max_states: usize,
     /// Maximum request-path steps per synthesized candidate.
     pub max_steps: usize,
@@ -235,7 +236,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            max_states: 500_000,
+            max_states: 1_200_000,
             max_steps: 3,
             max_candidates: 20_000,
             explore_product: false,

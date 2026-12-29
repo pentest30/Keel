@@ -851,8 +851,8 @@ extended rules:
 |---|---|---|---|
 | journal | 32,556 (788 verified) | ~16 s | `JOURNAL[guard]` + projector + relay (before or after projection) |
 | journal-db-first | 32,556 (98 verified) | ~3 s | `JOURNAL[guard]` + projector + relay after projection |
-| ordered-db-first | 19,696 (101 verified, 8 inconclusive) | ~33 s | ordered outbox, ordered CDC, `STAGE -> DB_COMMIT` + ordered fenced resolver |
-| ordered-idempotent | 19,696 (103 verified, 8 inconclusive) | ~31 s | ordered outbox + dedup, ordered CDC + dedup, `STAGE -> DB_COMMIT` + ordered fenced resolver without dedup |
+| ordered-db-first | 19,696 (104 verified) | ~33 s | ordered outbox, ordered CDC, `STAGE -> DB_COMMIT` + ordered fenced resolver |
+| ordered-idempotent | 19,696 (106 verified) | ~31 s | ordered outbox + dedup, ordered CDC + dedup, `STAGE -> DB_COMMIT` + ordered fenced resolver without dedup |
 | converging-idempotent, 1 step | 816 (48 verified) | ~11 s | ordered outbox + dedup, ordered CDC + dedup, positional outbox or CDC relay without dedup |
 | two-aggregates | 3,636 (252 verified) | ~0.5 s | outbox, CDC, commit-gated, and an *unguarded* `APPEND` + projector |
 
@@ -862,9 +862,10 @@ Times are wall clock on 4 vCPUs. Notes:
   by INV-09: an unordered relay or resolver may pick a later operation first, and a
   request-path RELEASE publishes in handler order rather than authorization order.
   A dual write is rejected by INV-09 as well as INV-03.
-- The 8 inconclusive candidates under `ordered-db-first` are redundant three-publisher
-  designs that exceed the 500,000-state budget. None of them is smaller than the minimal
-  designs, so the minimal set is unaffected.
+- The times were measured with the former budget of 500,000 states, which left 8 candidates
+  inconclusive under each ordered scenario: redundant three-publisher designs. The default
+  of 1,200,000 states decides them, and the minimal designs are the same. It costs time:
+  `ordered-db-first` went from 51 s to 84 s on another PC.
 - Two operations on separate aggregates are both authorized in every run. Explored
   together, their models are the product of two one-operation models, and two
   request-path steps took about 14 s. Each aggregate is now explored on its own (see

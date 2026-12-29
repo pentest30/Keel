@@ -241,3 +241,36 @@ fn a_dropped_message_marks_the_same_range_as_a_sent_one() {
     assert!(!both_marked_none_sent(&p, &d), "a relay that waits");
     assert!(both_marked_none_sent(&p, &unconfirmed(&d)));
 }
+
+/// The default budget was raised with these traces: at 500,000 states it cut graphs that
+/// finished without them, one of which decides INV-01, INV-02 and INV-07 of its design.
+#[test]
+fn the_default_budget_finishes_the_graphs_it_was_chosen_for() {
+    let append = Hypothesis::AppendDedupUnbounded;
+    for (scenario, design, without) in [
+        (
+            "ordered-db-first",
+            "event-sourcing-journal-unguarded",
+            Some(append),
+        ),
+        // The largest: every hypothesis withdrawn.
+        (
+            "converging-idempotent",
+            "listen-to-yourself-unchecked",
+            None,
+        ),
+    ] {
+        let mut p = catalog::scenario(scenario).unwrap();
+        match without {
+            Some(h) => assert!(p.assumes.remove(&h), "{scenario} asserts it"),
+            None => p.assumes.clear(),
+        }
+        let g = explore(&p, &catalog::get(design).unwrap(), p.limits.max_states);
+        assert!(
+            g.complete,
+            "{design} on {scenario}: {} states",
+            g.states.len()
+        );
+        assert!(g.states.len() > 500_000, "{design}: {}", g.states.len());
+    }
+}
