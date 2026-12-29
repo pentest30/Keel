@@ -101,6 +101,8 @@ enum After {
     /// The next step, unless the step set the request itself.
     Advance,
     Fail,
+    /// The process crashes there, with every request in progress (F5).
+    Crash,
 }
 
 /// One step an element can take: an outcome, or a failure deduced from it.
@@ -672,7 +674,21 @@ impl<'a, 's> Linker<'a, 's> {
                         break;
                     }
                 }
-            } else if !program {
+            }
+            // F5: a process that has memory loses it too, and every request with it.
+            if program {
+                let l = match o.text.crash.as_ref().or(e.text.crash.as_ref()) {
+                    Some(t) => self.template(t)?,
+                    None => self.template(&CTemplate(vec![
+                        CPiece::Text(format!("CRASH inside {prefix}")),
+                        CPiece::Given(Given::Label),
+                        CPiece::Text(plain),
+                    ]))?,
+                };
+                let mut v = self.variant(when.clone(), &l, false, act, After::Crash);
+                v.crash = true;
+                out.push(v);
+            } else if !self.setup.lost_acks {
                 let t = text(|t| &t.crash, &plain);
                 let l = self.template(&t)?;
                 let mut v = self.variant(when.clone(), &l, false, act, After::Nothing);
@@ -691,7 +707,9 @@ impl<'a, 's> Linker<'a, 's> {
                 }
                 _ => true,
             });
-            if let Label::Text(l) = &mut v.label {
+            if v.after == After::Crash {
+                // It is the crash of the process: its text says where.
+            } else if let Label::Text(l) = &mut v.label {
                 l.insert_str(0, prefix);
             } else if let Label::Read(t) = &mut v.label {
                 t.0.insert(0, CPiece::Text(prefix.to_string()));
@@ -1286,12 +1304,14 @@ impl Linked<'_> {
         }
     }
 
-    /// The steps of one element, in the order of its variants.
+    /// The steps of one element, in the order of its variants: with `crash`, those where
+    /// the process crashes inside a step, and otherwise the others.
     fn take(
         &self,
         x: &Linked1,
         op: usize,
         s: &[u8],
+        crash: bool,
         out: &mut Vec<Step<Box<[u8]>, String>>,
     ) -> R<()> {
         let mut cx = Cx::default();
@@ -1311,7 +1331,10 @@ impl Linked<'_> {
                 continue;
             }
             for v in variants {
-                if v.crash && s[crashes] >= self.max_crashes || !self.holds(&v.when, s, &mut cx)? {
+                if (v.after == After::Crash) != crash
+                    || v.crash && s[crashes] >= self.max_crashes
+                    || !self.holds(&v.when, s, &mut cx)?
+                {
                     continue;
                 }
                 let mut t: Box<[u8]> = s.into();
@@ -1361,33 +1384,46 @@ impl Linked<'_> {
                     t[position] = 0;
                 }
             }
+            After::Crash => self.crash(t),
+        }
+    }
+
+    fn running(&self, s: &[u8], op: usize) -> bool {
+        self.active[op] && s[self.c.slots[REQUEST] + op] == RUNNING
+    }
+
+    /// The process loses its memory: every request in progress.
+    fn crash(&self, t: &mut [u8]) {
+        for op in 0..self.program.len() {
+            if self.running(t, op) {
+                t[self.c.slots[REQUEST] + op] = CRASHED;
+                t[self.c.slots[POSITION] + op] = 0;
+            }
         }
     }
 
     fn all(&self, s: &[u8], out: &mut Vec<Step<Box<[u8]>, String>>) -> R<()> {
-        let (request, position) = (self.c.slots[REQUEST], self.c.slots[POSITION]);
         let named = |x: &Linked1, r: R<()>| r.map_err(|e| format!("{}: {e}", x.who));
-        for op in 0..self.program.len() {
-            if !self.active[op] {
-                continue;
-            }
-            if s[request + op] == RUNNING {
-                let x = &self.program[op][usize::from(s[position + op])];
-                named(x, self.take(x, op, s, out))?;
+        let ops = 0..self.program.len();
+        let here = |op: usize| &self.program[op][usize::from(s[self.c.slots[POSITION] + op])];
+        for op in ops.clone().filter(|&op| self.active[op]) {
+            if self.running(s, op) {
+                let x = here(op);
+                named(x, self.take(x, op, s, false, out))?;
             } else {
                 for x in &self.client[op] {
-                    named(x, self.take(x, op, s, out))?;
+                    named(x, self.take(x, op, s, false, out))?;
                 }
             }
         }
         let crashes = s.len() - 1;
-        let running = |op: &usize| self.active[*op] && s[request + op] == RUNNING;
-        if s[crashes] < self.max_crashes && (0..self.program.len()).any(|op| running(&op)) {
-            let mut t: Box<[u8]> = s.into();
-            for op in (0..self.program.len()).filter(running) {
-                t[request + op] = CRASHED;
-                t[position + op] = 0;
+        if s[crashes] < self.max_crashes && ops.clone().any(|op| self.running(s, op)) {
+            for op in ops.filter(|&op| self.running(s, op)) {
+                let x = here(op);
+                named(x, self.take(x, op, s, true, out))?;
             }
+            let mut t: Box<[u8]> = s.into();
+            self.crash(&mut t);
             t[crashes] += 1;
             out.push(Step {
                 label: CRASH.to_string(),
@@ -1396,7 +1432,7 @@ impl Linked<'_> {
             });
         }
         for x in &self.others {
-            named(x, self.take(x, 0, s, out))?;
+            named(x, self.take(x, 0, s, false, out))?;
         }
         Ok(())
     }

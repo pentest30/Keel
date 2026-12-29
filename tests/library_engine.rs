@@ -14,7 +14,7 @@ fn made_up() -> Value {
         "format": 2,
         "library": "made-up",
         "index": [{ "name": "item", "show": "item{n}" }],
-        "enums": [{ "name": "slip", "values": ["blank", "waiting", "gone"] }],
+        "enums": [{ "name": "slip", "values": ["blank", "waiting", "gone", "torn"] }],
         "constants": [
             { "name": "room", "type": "number" },
             { "name": "size", "type": "item -> number" },
@@ -70,6 +70,14 @@ fn made_up() -> Value {
             { "name": "tell",
               "operations": [{ "in": "line", "do": ["tell(self)"] }],
               "label": "TELL" },
+            { "name": "hand", "params": ["goes_on", "blind"],
+              "operations": [
+                  { "in": "line", "do": ["tell(self)"], "on_error": [
+                      { "when": "goes_on", "then": "leave", "text": "HAND fails, goes on" },
+                      { "when": "blind", "then": "ignore", "text": "HAND looks away", "unknown": "{label}, no answer" }] },
+                  { "in": "shelf", "do": ["slip[self] = gone"] }],
+              "label": "HAND",
+              "text": { "cut": { "lost_ack": "HAND, answer lost", "crash": "CRASH in {self}'s HAND" } } },
             { "name": "look", "asks": "shelf", "label": "LOOK {on_shelf[self] ? 'there' : 'not there'}" }
         ],
         "workers": [
@@ -77,7 +85,20 @@ fn made_up() -> Value {
               "operations": [
                   { "in": "line", "do": ["tell(self)"] },
                   { "in": "shelf", "do": ["slip[self] = gone"] }],
-              "label": "MOVE" }
+              "label": "MOVE" },
+            { "name": "porter", "params": ["blind", "tears", "wide"], "guard": "slip[self] == waiting",
+              "outcomes": [
+                  { "operations": [
+                      { "in": "line", "do": ["tell(self)"], "on_error": [
+                          { "when": "blind", "then": "ignore", "loses": "porter_blind", "text": "CARRY into the dark" },
+                          { "when": "tears", "do": ["slip[self] = torn"], "text": "CARRY fails, slip torn" }] },
+                      { "in": "shelf", "do": ["slip[self] = gone"] }],
+                    "label": "CARRY" },
+                  { "for": "f in item", "when": "wide && f != self && slip[f] == waiting", "fair": false,
+                    "operations": [
+                      { "in": "line", "do": ["tell(self)"] },
+                      { "in": "shelf", "do": ["slip[self] = gone", "slip[f] = gone"] }],
+                    "label": "CARRY, {f} marked too" }] }
         ],
         "consumer": { "name": "nobody", "guard": "false", "label": "NOTHING" },
         "client": { "name": "again", "guard": "retries && (request[self] == failed || request[self] == crashed)",
@@ -234,10 +255,17 @@ fn a_rank_is_numbered_within_its_key() {
     assert_eq!(late, [0, 0, 1]);
 }
 
-/// Puts `v` at a JSON pointer of the made-up library.
+/// The made-up library, with `v` at a JSON pointer.
 fn with(path: &str, v: Value) -> Value {
     let mut lib = made_up();
-    *lib.pointer_mut(path).unwrap_or_else(|| panic!("no {path}")) = v;
+    let (parent, last) = path.rsplit_once('/').unwrap();
+    let parent = lib
+        .pointer_mut(parent)
+        .unwrap_or_else(|| panic!("no {path}"));
+    match parent {
+        Value::Array(a) => a[last.parse::<usize>().unwrap()] = v,
+        parent => parent[last] = v,
+    }
     lib
 }
 
@@ -493,6 +521,200 @@ fn a_step_cut_between_two_operations() {
     );
 }
 
+/// A crash allowed once is not offered twice.
+#[test]
+fn a_cut_costs_one_of_the_crashes() {
+    let lib = library(&made_up());
+    let mut d = design(vec![element("put", &["slipped"])]);
+    d.workers.push(element("mover", &[]));
+    let mut st = setup(1);
+    st.max_crashes = 1;
+    let l = lib.link(&d, &st).unwrap();
+    let s = after(&l, &l.initial(), "item1: PUT [item, slip]");
+    let s = after(&l, &s, "item1: MOVE: stops after its first operation");
+    assert_eq!(labels(&l, &s), ["item1: MOVE"]);
+}
+
+/// A program of two operations: what it does with an error decides where it is after a
+/// refusal and after a cut. A crash inside the step comes before the crash.
+#[test]
+fn a_program_that_goes_on_after_an_error() {
+    let lib = library(&made_up());
+    let mut st = setup(2);
+    st.lost_acks = true;
+    st.max_crashes = 1;
+    on(&mut st, &["line_refuses", "shelf_refuses"]);
+    withdraw(&mut st, &["shelf_answers", "line_answers"]);
+    st.active = Some(vec![true, false]);
+    let crash = "~CRASH: application process (volatile state lost)";
+    let run = |params: &[&str]| {
+        let d = design(vec![element("hand", params), element("look", &[])]);
+        let l = lib.link(&d, &st).unwrap();
+        let all = labels(&l, &l.initial());
+        let position = |label: &str| {
+            let s = after(&l, &l.initial(), label);
+            let get = |n: &str| l.value(&s, n, 0);
+            (get("request"), get("(position)"), get("told"), get("slip"))
+        };
+        let mut out = Vec::new();
+        for x in &all {
+            out.push((x.clone(), position(x.trim_start_matches('~'))));
+        }
+        out
+    };
+    let done = ("item1: HAND".to_string(), (RUNNING, 1, 1, 2));
+    let inside = ("~CRASH in item1's HAND".to_string(), (CRASHED, 0, 1, 0));
+    let outside = (crash.to_string(), (CRASHED, 0, 0, 0));
+    let row = |l: &str, v| (l.to_string(), v);
+    assert_eq!(
+        run(&[]),
+        [
+            done.clone(),
+            row(
+                "~item1: HAND: done, but the program sees an error",
+                (FAILED, 0, 1, 2)
+            ),
+            row("~item1: HAND: refused, nothing done", (FAILED, 0, 0, 0)),
+            row("~item1: HAND, answer lost", (FAILED, 0, 1, 0)),
+            inside.clone(),
+            outside.clone(),
+        ]
+    );
+    // The program that goes on: an unknown outcome is the outcome.
+    assert_eq!(
+        run(&["goes_on"]),
+        [
+            done.clone(),
+            row("~item1: HAND fails, goes on", (RUNNING, 1, 0, 0)),
+            row("~item1: HAND, answer lost", (RUNNING, 1, 1, 0)),
+            inside.clone(),
+            outside.clone(),
+        ]
+    );
+    // The program that does not look: only its first operation is missing, and a lost
+    // answer changes nothing.
+    assert_eq!(
+        run(&["blind"]),
+        [
+            done,
+            row("~item1: HAND looks away", (RUNNING, 1, 0, 2)),
+            inside,
+            outside,
+        ]
+    );
+}
+
+/// The crash inside a step takes every request with it.
+#[test]
+fn a_crash_inside_a_step_is_the_crash_of_the_process() {
+    let lib = library(&made_up());
+    let d = design(vec![element("hand", &[])]);
+    let mut st = setup(2);
+    st.max_crashes = 1;
+    let l = lib.link(&d, &st).unwrap();
+    assert_eq!(
+        labels(&l, &l.initial()),
+        [
+            "item1: HAND",
+            "item2: HAND",
+            "~CRASH in item1's HAND",
+            "~CRASH in item2's HAND",
+            "~CRASH: application process (volatile state lost)",
+        ]
+    );
+    let s = after(&l, &l.initial(), "CRASH in item2's HAND");
+    let both = |n: &str| (l.value(&s, n, 0), l.value(&s, n, 1));
+    assert_eq!(both("request"), (CRASHED, CRASHED));
+    assert_eq!(both("told"), (0, 1));
+    assert_eq!(labels(&l, &s), Vec::<String>::new());
+}
+
+/// A worker's reactions, a documented loss left out, and an outcome per other item.
+#[test]
+fn what_a_worker_does_with_an_error() {
+    let lib = library(&made_up());
+    let mut st = setup(2);
+    st.max_crashes = 1;
+    on(&mut st, &["line_refuses"]);
+    let run = |params: &[&str], st: &Setup| {
+        let mut d = design(vec![element("put", &["slipped"])]);
+        d.workers.push(element("porter", params));
+        let l = lib.link(&d, st).unwrap();
+        let s = after(&l, &l.initial(), "item1: PUT [item, slip]");
+        let s = after(&l, &s, "item2: PUT [item, slip]");
+        let mine = |x: &String| x.starts_with("item1") || x.starts_with("~item1");
+        let all: Vec<String> = labels(&l, &s).into_iter().filter(mine).collect();
+        let slips = all.iter().map(|x| {
+            let t = after(&l, &s, x.trim_start_matches('~'));
+            let get = |n: &str, e| l.value(&t, n, e);
+            (get("told", 0), get("slip", 0), get("slip", 1))
+        });
+        let slips: Vec<(u8, u8, u8)> = slips.collect();
+        all.into_iter().zip(slips).collect::<Vec<_>>()
+    };
+    let row = |l: &str, v| (l.to_string(), v);
+    let carry = row("item1: CARRY", (1, 2, 1));
+    let cut = row("~item1: CARRY: stops after its first operation", (1, 1, 1));
+    let dark = row("~item1: CARRY into the dark", (0, 2, 1));
+    // A worker that stops has done nothing and keeps nothing: no step.
+    assert_eq!(run(&[], &st), [carry.clone(), cut.clone()]);
+    assert_eq!(
+        run(&["blind", "tears"], &st),
+        [
+            carry.clone(),
+            dark,
+            row("~item1: CARRY fails, slip torn", (0, 3, 1)),
+            cut.clone()
+        ]
+    );
+    let wide = row("~item1: CARRY, item2 marked too", (1, 2, 2));
+    let wide_cut = "~item1: CARRY, item2 marked too: stops after its first operation";
+    assert_eq!(
+        run(&["wide"], &st),
+        [carry.clone(), cut.clone(), wide, row(wide_cut, (1, 1, 1))]
+    );
+    st.left_out.insert("porter_blind".into());
+    assert_eq!(run(&["blind"], &st), [carry, cut]);
+    st.left_out.insert("porter_deaf".into());
+    let d = design(vec![element("put", &[])]);
+    assert_eq!(
+        link_error(&d, &st),
+        "no step of the library loses 'porter_deaf'"
+    );
+}
+
+/// Two failures with one text and one next state are one step.
+#[test]
+fn one_step_for_one_text_and_one_state() {
+    let lib = library(&with(
+        "/workers/1/outcomes/1/text",
+        json!({ "cut": { "crash": "CARRY stops" } }),
+    ));
+    let mut d = design(vec![element("put", &["slipped"])]);
+    d.workers.push(element("porter", &["wide"]));
+    let mut st = setup(3);
+    st.max_crashes = 1;
+    let l = lib.link(&d, &st).unwrap();
+    let mut s = l.initial();
+    for k in 1..=3 {
+        s = after(&l, &s, &format!("item{k}: PUT [item, slip]"));
+    }
+    let mine: Vec<String> = labels(&l, &s)
+        .into_iter()
+        .filter(|x| x.contains("item1: "))
+        .collect();
+    assert_eq!(
+        mine,
+        [
+            "item1: CARRY",
+            "~item1: CARRY: stops after its first operation",
+            "~item1: CARRY, item2 marked too",
+            "~item1: CARRY stops",
+            "~item1: CARRY, item3 marked too",
+        ]
+    );
+}
+
 // ---------------------------------------------------------------- linking
 
 fn link_error(d: &Design, st: &Setup) -> String {
@@ -507,13 +729,13 @@ fn an_unknown_element_is_refused() {
     let mut d = design(vec![element("throw", &[])]);
     assert_eq!(
         link_error(&d, &setup(1)),
-        "unknown primitive 'throw': the library has put, tell, look"
+        "unknown primitive 'throw': the library has put, tell, hand, look"
     );
     d.steps = vec![element("tell", &[])];
     d.workers = vec![element("put", &[])];
     assert_eq!(
         link_error(&d, &setup(1)),
-        "unknown worker 'put': the library has mover"
+        "unknown worker 'put': the library has mover, porter"
     );
 }
 
@@ -543,7 +765,7 @@ fn an_unknown_parameter_is_refused() {
 #[test]
 fn a_run_time_error_stops_the_run() {
     let lib = library(&with(
-        "/primitives/2/label",
+        "/primitives/3/label",
         json!("LOOK {(exists f in item: rank[f] < rank[self]) ? 'after' : 'first'}"),
     ));
     let l = lib
@@ -552,7 +774,7 @@ fn a_run_time_error_stops_the_run() {
     assert_eq!(labels(&l, &l.initial()), Vec::<String>::new());
     let e = l.error().unwrap();
     assert!(
-        e.starts_with("look, item1: primitives[2].label: column ")
+        e.starts_with("look, item1: primitives[3].label: column ")
             && e.ends_with("a value that is none is read where a value is needed"),
         "{e}"
     );
