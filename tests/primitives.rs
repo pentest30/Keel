@@ -599,7 +599,7 @@ fn the_same_graph_as_the_rust_model() {
 }
 
 #[test]
-#[ignore = "about 7 minutes: cargo test --release --test primitives deep -- --ignored --nocapture"]
+#[ignore = "about 4 minutes: cargo test --release --test primitives deep -- --ignored --nocapture"]
 fn the_same_graph_as_the_rust_model_deep() {
     let [one, ends] = split_sets();
     println!(

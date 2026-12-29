@@ -905,6 +905,21 @@ fn no_hypothesis_is_missed() {
     // Which operations a statement writes.
     let lib = with(first, json!(["told[{f in item | careful}] = one"]));
     has(moved(&clean(lib)), "careful");
+    // An index, wherever one is read.
+    let at = "careful ? self : self";
+    for (k, text) in [
+        (0, format!("tell({at})")),
+        (0, format!("if earlier[{at}]: told[self] = one")),
+        (
+            0,
+            format!("if family[{at}] == family[self]: told[self] = one"),
+        ),
+        (0, format!("if left < size[{at}]: told[self] = one")),
+        (1, format!("rank[{at}] = new")),
+    ] {
+        let lib = with(&format!("/workers/0/operations/{k}/do"), json!([text]));
+        has(moved(&clean(lib)), "careful");
+    }
     // A fact, which the properties read.
     let lib = with("/defs/0/do/0", json!("if !careful: late[e] = true"));
     has(moved(&clean(lib)), "careful");

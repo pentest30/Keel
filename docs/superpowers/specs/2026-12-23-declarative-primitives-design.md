@@ -498,8 +498,8 @@ version was not optimised for this, so this is no claim about what Rust could do
 **The same steps, in the same order, with the same texts:**
 
 - 16 designs (8 reference designs, and their weaker forms) on 9 scenarios, with every hypothesis,
-  without each one, without any: 9,334,742 states compared, up to 5,000 per graph when one is
-  withdrawn, 60,000 otherwise. The suite reads fewer, and a longer test is `#[ignore]`d;
+  without each one, without any: 19,825,774 states compared, up to 60,000 per graph. The suite reads
+  fewer; the longer test is `#[ignore]`d;
 - each failure off, no crash, three crashes; each documented loss left out; three operations; one
   aggregate group. Two tests go straight to the states where three rows wait to be sent, and to the last
   crash allowed, which a short walk from the start does not reach;
