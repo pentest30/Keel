@@ -756,3 +756,15 @@ fn a_modeled_hypothesis_affects_every_property_it_changes() {
         found.join("\n")
     );
 }
+
+/// A consumer keeps a record of what it consumed: in a design that sends nothing, no
+/// hypothesis is about it.
+#[test]
+fn the_consumers_record_matters_only_when_something_is_sent() {
+    use keel::hypotheses::Hypothesis::ConsumerDedupKept;
+    let p = keel::catalog::scenario("db-first").unwrap();
+    let mut d = keel::catalog::get("outbox").unwrap();
+    assert!(ConsumerDedupKept.applies(&p, &d));
+    d.workers.clear();
+    assert!(!ConsumerDedupKept.applies(&p, &d));
+}
