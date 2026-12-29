@@ -745,8 +745,9 @@ fn the_hypotheses_that_apply() {
         all.into_iter().collect()
     };
     let put = |p: &[&str]| element("put", p);
-    // A program sees an error of the last store it writes, and may ignore one of a write.
-    assert_eq!(of(vec![put(&[])], vec![]), ["careful", "shelf_answers"]);
+    // A program sees an error of the last store it writes. No write of this one can fail
+    // alone: `careful` is about nothing.
+    assert_eq!(of(vec![put(&[])], vec![]), ["shelf_answers"]);
     assert_eq!(of(vec![element("hand", &[])], vec![]), ["shelf_answers"]);
     // One that goes on after any error does not.
     assert_eq!(of(vec![element("hand", &["goes_on"])], vec![]), [""; 0]);

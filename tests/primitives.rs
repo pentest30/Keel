@@ -405,43 +405,49 @@ fn compared(p: &Problem, designs: &[Protocol], part: Part, limit: usize) -> usiz
     designs.iter().map(one).sum()
 }
 
-/// The time to explore each design once, with the Rust model and with the library, by
-/// turns. Prints the best of `rounds` and their ratio.
-fn measure(what: &str, runs: &[(Problem, Protocol)], rounds: usize) -> f64 {
+/// Explores each design once, with the Rust model or with the library: the states and the
+/// steps.
+fn explore_all(runs: &[(Problem, Protocol)], library: bool) -> (usize, usize) {
     let limit = 1_200_000;
-    let mut best = [f64::MAX; 2];
+    let mut size = (0, 0);
+    for (p, d) in runs {
+        let (states, steps) = if library {
+            let l = keel().link(&design(d), &setup(p, d)).unwrap();
+            let g = keel::explore::explore_system(&l, limit, &|_| false);
+            assert_eq!(l.error(), None);
+            (g.states.len(), g.transitions)
+        } else {
+            let g = keel::explore::explore(p, d, limit);
+            (g.states.len(), g.transitions)
+        };
+        size = (size.0 + states, size.1 + steps);
+    }
+    size
+}
+
+/// The time to explore each design once with each version, by turns: the medians of
+/// `rounds`, and their ratio.
+fn measure(what: &str, runs: &[(Problem, Protocol)], rounds: usize) {
+    let mut times = [Vec::new(), Vec::new()];
     let mut sizes = [(0, 0); 2];
     for _ in 0..rounds {
-        for (k, total) in best.iter_mut().enumerate() {
+        for (k, times) in times.iter_mut().enumerate() {
             let start = std::time::Instant::now();
-            let mut size = (0, 0);
-            for (p, d) in runs {
-                let (states, steps) = if k == 0 {
-                    let g = keel::explore::explore(p, d, limit);
-                    (g.states.len(), g.transitions)
-                } else {
-                    let l = keel().link(&design(d), &setup(p, d)).unwrap();
-                    let g = keel::explore::explore_system(&l, limit, &|_| false);
-                    assert_eq!(l.error(), None);
-                    (g.states.len(), g.transitions)
-                };
-                size = (size.0 + states, size.1 + steps);
-            }
-            sizes[k] = size;
-            *total = total.min(start.elapsed().as_secs_f64());
+            sizes[k] = explore_all(runs, k == 1);
+            times.push(start.elapsed().as_secs_f64());
         }
     }
     assert_eq!(sizes[0], sizes[1], "{what}: not the same graphs");
-    let ratio = best[1] / best[0];
+    let [rust, library] = times.map(|mut t| {
+        t.sort_by(f64::total_cmp);
+        t[t.len() / 2]
+    });
+    let (states, steps) = sizes[0];
     println!(
-        "{what}: {} designs, {} states, {} steps: Rust {:.3} s, library {:.3} s, ratio {ratio:.2}",
+        "{what}: {} designs, {states} states, {steps} steps: Rust {rust:.2} s, library {library:.2} s, ratio {:.2}",
         runs.len(),
-        sizes[0].0,
-        sizes[0].1,
-        best[0],
-        best[1]
+        library / rust
     );
-    ratio
 }
 
 // ---------------------------------------------------------------- the tests
@@ -480,16 +486,57 @@ fn one_commit_or_send_on_other_problems() {
     }
 }
 
+fn of(scenario: &str) -> Vec<(Problem, Protocol)> {
+    let (p, all) = candidates(scenario);
+    all.into_iter().map(|d| (p.clone(), d)).collect()
+}
+
 /// The commits alone: no send, so no consumer step in either graph.
 #[test]
 #[ignore = "a measure: cargo test --release --test primitives measure_commits -- --ignored --nocapture"]
 fn measure_commits() {
     let p = worst("ordered-db-first", false);
-    let runs: Vec<_> = lists(&request_steps()[1..])
-        .into_iter()
-        .map(|d| (p.clone(), d))
-        .collect();
-    measure("commits", &runs, 3);
+    let all = lists(&request_steps()[1..]).into_iter().step_by(20);
+    let runs: Vec<_> = all.map(|d| (p.clone(), d)).collect();
+    measure("commits", &runs, 5);
+}
+
+#[test]
+#[ignore = "a measure: cargo test --release --test primitives measure_db_first -- --ignored --nocapture"]
+fn measure_db_first() {
+    measure("db-first", &of("db-first"), 5);
+}
+
+#[test]
+#[ignore = "a measure: cargo test --release --test primitives measure_ordered -- --ignored --nocapture"]
+fn measure_ordered() {
+    let all: Vec<_> = of("ordered-db-first").into_iter().step_by(4).collect();
+    measure("ordered-db-first, one in four", &all, 5);
+}
+
+/// One version alone, for the memory of its process: `KEEL_LIBRARY=1` for the library.
+#[test]
+#[ignore = "for the memory of a process: see the design document"]
+fn measure_memory() {
+    let library = std::env::var("KEEL_LIBRARY").is_ok();
+    let (p, all) = candidates("ordered-db-first");
+    let size = |d: &Protocol| keel::explore::explore(&p, d, 1_200_000).states.len();
+    let largest = std::env::var("KEEL_DESIGN")
+        .unwrap_or_else(|_| all.iter().max_by_key(|d| size(d)).unwrap().id.clone());
+    let d = all.into_iter().find(|d| d.id == largest).unwrap();
+    println!("{largest}: {:?}", explore_all(&[(p, d)], library));
+}
+
+/// The candidates of two syntheses, to the end of their graphs.
+#[test]
+#[ignore = "long: cargo test --release --test primitives the_candidates -- --ignored --nocapture"]
+fn the_candidates_of_the_syntheses() {
+    for (scenario, count) in [("db-first", 84), ("ordered-db-first", 156)] {
+        let (p, all) = candidates(scenario);
+        assert_eq!(all.len(), count);
+        let states = all_compared(&[(scenario.to_string(), p)], &all, 1_200_000);
+        println!("{scenario}: {states} states");
+    }
 }
 
 /// Each hypothesis set of `the_same_graph_as_the_rust_model`: all, all but one, none.
