@@ -709,8 +709,8 @@ or `cases` (the first that holds, each with one outcome or `outcomes`). Its oper
 | Field of an operation | Meaning |
 |---|---|
 | `in`, `do` | its store, and what it writes there |
-| `writes` | parts that can fail alone: `{ if, name, do, always }`. `if` reads parameters and settings only; one that is `always` never fails alone |
-| `refuses`, `outcome_known` | in place of the store's |
+| `writes` | parts that can fail alone: `{ if, name, do, always }`. `if` reads parameters and settings only; one that is `always` never fails alone. A `let` of one is not read by the next |
+| `refuses`, `outcome_known` | in place of the store's: `refuses` on the first operation, `outcome_known` on the last one of a step of the request |
 | `on_error` | what the program does when the operation is refused, or stops there. Only the first operation's is read |
 | `on_write_error` | the same, for one of its `writes` |
 
@@ -747,9 +747,10 @@ the same label and the same next state are one.
 
 ### What reading a library rejects
 
-Besides what [section 9](#9-what-keel-sketch-check-rejects) says of names and types: a guard, a `when` or a
-`let` that reads a fact; an operation that writes a variable of another store (`facts` and `authority`
-excepted); a store whose `refuses` or `outcome_known` reads the state; a case that reads a store and has
-neither an operation nor `asks`; a name declared twice, or one the engine keeps. Linking a design refuses
-an element or a parameter that the library does not have, and a setting, a hypothesis or a constant that
-is missing.
+Besides what [section 9](#9-what-keel-sketch-check-rejects) says of names and types: a guard, a `when` or
+a `let` of an element that reads a fact, and a write that a fact decides, unless it writes a fact; an
+operation that writes a variable of another store (`facts` and `authority` excepted); a store whose
+`refuses` or `outcome_known` reads the state; a step of the request that reads a store (in its `let`, its
+`guard`, or the `when` of a case up to its own) and has neither an operation nor `asks`; a name declared
+twice, or one the engine keeps. Linking a design refuses an element or a parameter that the library does
+not have, and a setting, a hypothesis or a constant that is missing.

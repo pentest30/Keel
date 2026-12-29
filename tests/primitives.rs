@@ -157,9 +157,6 @@ fn same_graph(p: &Problem, d: &Protocol, part: Part, limit: usize) -> Result<usi
     same_graph_of(keel(), p, d, part, None, limit)
 }
 
-/// Walks both graphs together, at most `limit` states, and says where they differ first.
-/// Two states of the library must not be one state of the model. Only the operations in
-/// `active` act (all when `None`).
 fn same_graph_of(
     lib: &Library,
     p: &Problem,
@@ -168,6 +165,22 @@ fn same_graph_of(
     active: Option<&[bool]>,
     limit: usize,
 ) -> Result<usize, String> {
+    same_graph_towards(lib, p, d, part, active, limit, &|_| 0).map(|read| read[0])
+}
+
+/// Walks both graphs together, at most `limit` states, and says where they differ first.
+/// Two states of the library must not be one state of the model. Only the operations in
+/// `active` act (all when `None`). The states of the highest `score` are read first; returns
+/// how many were read, per score.
+fn same_graph_towards(
+    lib: &Library,
+    p: &Problem,
+    d: &Protocol,
+    part: Part,
+    active: Option<&[bool]>,
+    limit: usize,
+    score: &dyn Fn(&State) -> usize,
+) -> Result<Vec<usize>, String> {
     let mut setup = setup(p, d);
     setup.active = active.map(<[bool]>::to_vec);
     let l = lib
@@ -178,14 +191,19 @@ fn same_graph_of(
         return Err(format!("{}: another initial state", d.id));
     }
     let mut of: HashMap<State, Box<[u8]>> = HashMap::from([(State::initial(p), init.clone())]);
-    let mut queue = VecDeque::from([init]);
-    let mut read = 0;
-    while let Some(s) = queue.pop_front() {
-        if read == limit {
+    // Per score, in the order found.
+    let mut queue = vec![VecDeque::from([init])];
+    let mut read = vec![0];
+    while let Some(s) = queue.iter_mut().rev().find_map(VecDeque::pop_front) {
+        if read.iter().sum::<usize>() == limit {
             break;
         }
-        read += 1;
         let from = state(p, &l, &s);
+        let k = score(&from);
+        if read.len() <= k {
+            read.resize(k + 1, 0);
+        }
+        read[k] += 1;
         let mut mine = Vec::new();
         l.successors(&s, &mut mine);
         if let Some(e) = l.error() {
@@ -231,8 +249,12 @@ fn same_graph_of(
                     ));
                 }
                 None => {
+                    let k = score(&b.next);
+                    if queue.len() <= k {
+                        queue.resize_with(k + 1, VecDeque::new);
+                    }
                     of.insert(b.next, a.next.clone());
-                    queue.push_back(a.next);
+                    queue[k].push_back(a.next);
                 }
             }
         }
@@ -654,6 +676,52 @@ fn the_same_graph_with_three_operations() {
         all.push((what.to_string(), p));
     }
     all_compared(&all, &designs(), 400);
+}
+
+/// The rows waiting to be sent.
+fn pending(s: &State) -> usize {
+    s.durable
+        .iter()
+        .filter(|d| d.outbox == Row::Pending)
+        .count()
+}
+
+/// Three rows waiting: there the relay marks a range that skips a row, and the order in
+/// which it lists its failures shows. A walk from the start does not go that far.
+#[test]
+fn three_rows_waiting() {
+    for keys in [vec![], vec![0, 1, 0]] {
+        let mut p = worst("ordered-db-first", false);
+        p.domain.stock = 10;
+        p.domain.quantities = vec![1, 2, 1];
+        p.domain.keys = keys;
+        for d in designs() {
+            let read = same_graph_towards(keel(), &p, &d, Part::Whole, None, 400, &pending)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let relay = |w: &Worker| matches!(w, Worker::OutboxRelay { .. });
+            assert!(
+                !d.workers.iter().any(relay) || read.get(3).is_some_and(|&n| n > 50),
+                "{}: {read:?}",
+                d.id
+            );
+        }
+    }
+}
+
+/// The last crash allowed, whatever the limit: after it no step is a crash.
+#[test]
+fn as_many_crashes_as_allowed() {
+    for max in [1, 3] {
+        let mut p = worst("db-first", false);
+        p.failures.max_crashes = max;
+        let crashes = |s: &State| usize::from(s.crashes);
+        for d in designs() {
+            let read = same_graph_towards(keel(), &p, &d, Part::Whole, None, 400, &crashes)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let last = read.get(usize::from(max)).copied();
+            assert!(last.is_some_and(|n| n > 50), "{}: {read:?}", d.id);
+        }
+    }
 }
 
 /// The operations of one aggregate only.

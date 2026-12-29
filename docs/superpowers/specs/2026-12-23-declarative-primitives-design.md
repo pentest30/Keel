@@ -263,7 +263,8 @@ problem's settings (`lost_acks`, `per_key_order`, `dedup`, the documented except
   Rust, and give UNKNOWN as today.
 - A modeled hypothesis **applies** to a design when a part of it that can act reads the hypothesis,
   once the parameters are known (decided on 2026-12-29; `src/library/applies.rs` has the rules). This
-  is deduced; `Hypothesis::applies` lists it by hand, and wrong VERIFIED 1 comes from there.
+  is deduced; `Hypothesis::applies` lists it by hand, and wrong VERIFIED 1 comes from there. A fact
+  counts, since the properties read it.
 - `commit_replay_is_noop` replaces an outcome (skip) by another (commit again). It does not only
   add traces. The library keeps this as it is.
 
@@ -500,12 +501,16 @@ version was not optimised for this, so this is no claim about what Rust could do
   without each one, without any: 9,334,742 states compared, up to 5,000 per graph when one is
   withdrawn, 60,000 otherwise. The suite reads fewer, and a longer test is `#[ignore]`d;
 - each failure off, no crash, three crashes; each documented loss left out; three operations; one
-  aggregate group;
+  aggregate group. Two tests go straight to the states where three rows wait to be sent, and to the last
+  crash allowed, which a short walk from the start does not reach;
 - every list of one or two steps among a send and the 32 forms of the commit (1,122);
 - the 240 candidates of the two syntheses, to the end of their graphs: 4,821,682 states.
 
-The list of the hypotheses that apply is the same too. Five changed declarations, one per primitive,
-are all seen.
+The list of the hypotheses that apply is the same too, on the designs compared. On others it can be
+shorter than the one of Rust, for instance for a relay whose commit writes no row: slice 6 will change
+those reports. A second test, on the library made for the tests, changes each hypothesis that is not
+listed and checks that the graph stays the same. Five changed declarations, one per primitive, are all
+seen.
 
 **What differed on the way, and changed in Rust** (each in its own commit):
 
@@ -518,12 +523,12 @@ are all seen.
 | Mechanism | Library | Rust |
 |---|---|---|
 | `db_commit` | 30 | 151 |
-| `publish` | 9 | 25 |
+| `publish`, with the list of statements it shares | 13 | 25 |
 | the outbox relay | 37 | 94 |
 | the cleanup | 11 | 16 |
 | the consumer | 22 | 98 |
 
-The engine and its checks are about 3,300 lines, which these five mechanisms alone do not repay.
+The engine and its checks are about 3,400 lines, which these five mechanisms alone do not repay.
 
 **Not compared:** the whole judgement (each verdict and its premises), which is a function of the
 graphs and of that list; a range of stocks; `aborted`; id collisions.

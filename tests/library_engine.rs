@@ -272,6 +272,8 @@ fn with(path: &str, v: Value) -> Value {
 #[test]
 fn what_a_library_is_refused_for() {
     let fact = "is a fact, kept for the properties: no program can read it";
+    let asks =
+        "a case reads a store, and has neither an operation nor asks: say which store it asks";
     for (path, v, want) in [
         (
             "/workers/0/guard",
@@ -302,6 +304,53 @@ fn what_a_library_is_refused_for() {
             "/state/1/name",
             json!("request"),
             "state: 'request' has a meaning of its own".into(),
+        ),
+        (
+            "/settings/2",
+            json!("failed"),
+            "settings: 'failed' has a meaning of its own".into(),
+        ),
+        (
+            "/workers/0/operations/1/do",
+            json!(["let x = late[self]", "if x: slip[self] = gone"]),
+            "workers[0]: 'slip' is written from a fact, which no program can read".into(),
+        ),
+        (
+            "/workers/0/operations/1/do",
+            json!(["slip[{f in item | late[f]}] = gone"]),
+            "workers[0]: 'slip' is written from a fact, which no program can read".into(),
+        ),
+        (
+            "/primitives/0/cases/0/do",
+            json!(["request[self] = late[self] ? rejected : completed"]),
+            "primitives[0]: 'request' is written from a fact, which no program can read".into(),
+        ),
+        (
+            "/primitives/3",
+            json!({ "name": "look", "guard": "on_shelf[self]", "label": "LOOK" }),
+            format!("primitives[3]: {asks}"),
+        ),
+        (
+            "/primitives/3",
+            json!({ "name": "look", "let": ["let there = on_shelf[self]"], "label": "LOOK" }),
+            format!("primitives[3]: {asks}"),
+        ),
+        (
+            "/primitives/3",
+            json!({ "name": "look", "cases": [
+                { "when": "on_shelf[self]", "asks": "shelf", "label": "LOOK there" },
+                { "label": "LOOK" }] }),
+            format!("primitives[3]: {asks}"),
+        ),
+        (
+            "/primitives/2/operations/0/outcome_known",
+            json!("careful"),
+            "primitives[2]: outcome_known: only a program reads it, on its last operation".into(),
+        ),
+        (
+            "/workers/0/operations/1/outcome_known",
+            json!("careful"),
+            "workers[0]: outcome_known: only a program reads it, on its last operation".into(),
         ),
         (
             "/primitives/1/name",
@@ -755,6 +804,133 @@ fn the_hypotheses_that_apply() {
     assert_eq!(
         of(vec![put(&["slipped"])], vec![element("mover", &[])]),
         ["careful", "shelf_answers"]
+    );
+}
+
+/// The whole graph, as far as `limit` states: every step out of every state.
+fn graph(l: &Linked, limit: usize) -> Vec<(String, Box<[u8]>)> {
+    let mut seen = BTreeSet::from([l.initial()]);
+    let mut queue = std::collections::VecDeque::from([l.initial()]);
+    let mut out = Vec::new();
+    for _ in 0..limit {
+        let Some(s) = queue.pop_front() else { break };
+        for x in steps(l, &s) {
+            if seen.insert(x.next.clone()) {
+                queue.push_back(x.next.clone());
+            }
+            out.push((format!("{}{}", x.fair, x.label), x.next));
+        }
+    }
+    assert_eq!(l.error(), None);
+    out
+}
+
+/// A hypothesis that is not listed changes nothing. Returns the ones listed.
+fn applying(lib: &Library, d: &Design, st: &Setup) -> Vec<String> {
+    let of = |st: &Setup| {
+        let l = lib.link(d, st).unwrap();
+        (l.applies().clone(), graph(&l, 1_500))
+    };
+    let (listed, all) = of(st);
+    let mut other = st.clone();
+    for v in other.hypotheses.values_mut() {
+        *v = !*v;
+    }
+    for base in [st, &other] {
+        let (again, all) = if base.hypotheses == st.hypotheses {
+            (listed.clone(), all.clone())
+        } else {
+            of(base)
+        };
+        assert_eq!(again, listed);
+        for h in base.hypotheses.keys().filter(|h| !listed.contains(*h)) {
+            let mut st = base.clone();
+            *st.hypotheses.get_mut(h).unwrap() ^= true;
+            assert!(
+                of(&st).1 == all,
+                "'{h}' changes the graph, and is not listed"
+            );
+        }
+    }
+    listed.into_iter().collect()
+}
+
+/// Every place where a step can read a hypothesis is looked at.
+#[test]
+fn no_hypothesis_is_missed() {
+    let mut st = setup(2);
+    st.lost_acks = true;
+    st.max_crashes = 1;
+    on(&mut st, &["shelf_refuses", "line_refuses", "retries"]);
+    let hand = |lib: &Value, params: &[&str], left_out: &[&str]| {
+        let mut st = st.clone();
+        st.left_out = left_out.iter().map(|x| x.to_string()).collect();
+        let d = design(vec![element("hand", params)]);
+        applying(&library(lib), &d, &st)
+    };
+    let moved = |lib: &Value| {
+        let mut d = design(vec![element("put", &["slipped"])]);
+        d.workers.push(element("mover", &[]));
+        applying(&library(lib), &d, &st)
+    };
+    let has = |all: Vec<String>, h: &str| assert!(all.iter().any(|x| x == h), "{h}: {all:?}");
+
+    assert_eq!(hand(&made_up(), &[], &[]), ["shelf_answers"]);
+    assert_eq!(hand(&made_up(), &["blind"], &[]), [""; 0]);
+    // It can stop, though a later reaction always holds.
+    let on_error = "/primitives/2/operations/0/on_error";
+    let lib = with(
+        on_error,
+        json!([{ "when": "told[self] == zero", "then": "stop" }, { "when": "blind", "then": "ignore" }]),
+    );
+    has(hand(&lib, &["blind"], &[]), "shelf_answers");
+    // It stops when the loss is left out.
+    let lib = with(
+        on_error,
+        json!([{ "then": "ignore", "loses": "hand_blind" }]),
+    );
+    has(hand(&lib, &[], &["hand_blind"]), "shelf_answers");
+
+    let clean = |mut lib: Value| {
+        // `careful` only where the case puts it.
+        lib["primitives"][0]["cases"][1]["operations"][0]["on_write_error"][0]["when"] =
+            json!("careless");
+        lib
+    };
+    assert_eq!(moved(&clean(made_up())), ["shelf_answers"]);
+    // A name given inside an operation.
+    let first = "/workers/0/operations/0/do";
+    let lib = with(first, json!(["let c = careful", "if c: told[self] = one"]));
+    has(moved(&clean(lib)), "careful");
+    // Which operations a statement writes.
+    let lib = with(first, json!(["told[{f in item | careful}] = one"]));
+    has(moved(&clean(lib)), "careful");
+    // A fact, which the properties read.
+    let lib = with("/defs/0/do/0", json!("if !careful: late[e] = true"));
+    has(moved(&clean(lib)), "careful");
+    // When a store refuses one write of a later operation.
+    let mut lib = with("/stores/0/refuses", json!("!careful"));
+    lib["workers"][0]["operations"][1]["writes"] =
+        json!([{ "name": "times", "do": ["times[self] = many"] }]);
+    lib["workers"][0]["operations"][1]["on_write_error"] =
+        json!([{ "then": "ignore", "text": "MOVE loses [{lost}]" }]);
+    lib["primitives"][0]["cases"][1]["operations"][0]["refuses"] = json!("shelf_refuses");
+    has(moved(&clean(lib)), "careful");
+}
+
+/// A name given in one write is not read by the next, which may be made without it.
+#[test]
+fn a_name_ends_with_its_write() {
+    let writes = "/primitives/0/cases/1/operations/0/writes";
+    let mut lib = with(
+        &format!("{writes}/1/do"),
+        json!(["let v = true", "label_on[self] = v"]),
+    );
+    *lib.pointer_mut(&format!("{writes}/2/do")).unwrap() = json!(["if v: slip[self] = waiting"]);
+    let got = refused(&lib);
+    assert!(
+        got.iter().any(|e| e.contains("unknown name 'v'")),
+        "{got:?}"
     );
 }
 

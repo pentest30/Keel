@@ -1,4 +1,4 @@
-//! Compiling a library (`format: 2`, docs/sketch-format.md, section 10): stores, state,
+//! Compiling a library (`format: 2`, docs/sketch-format.md, section 16): stores, state,
 //! and the elements a design is made of. Nothing here names an element.
 //!
 //! The expressions, statements and texts are those of the sketches, compiled by the same
@@ -11,6 +11,7 @@ use crate::sketch_file::ir::*;
 use crate::sketch_file::{Hole, Index};
 use crate::sketch_lang::{BinOp, ExprKind, Grammar, Stmt, parse_binding, parse_stmt_in};
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 /// The variables the engine keeps for each operation, before those of the file: how the
 /// request stands, and the step it is at.
@@ -28,6 +29,7 @@ const RESERVED: &[&str] = &[
     "running",
     "completed",
     "rejected",
+    "failed",
     "crashed",
     "zero",
     "one",
@@ -1021,12 +1023,16 @@ impl Compiler<'_> {
                 let Some(wo) = self.object(w, &wp, &["if", "name", "always", "do"]) else {
                     continue;
                 };
+                // A write may be made without the one before: it does not read its names.
+                let lets = self.lets.len();
                 writes.push(Write {
                     cond: self.cond(wo, &wp, "if"),
                     name: self.required(wo, &wp, "name").to_string(),
                     always: self.bool_of(wo, &wp, "always").unwrap_or(false),
                     act: self.stmts(wo, &wp, "do"),
                 });
+                *slots = (*slots).max(self.lets.len());
+                self.lets.truncate(lets);
             }
             *slots = (*slots).max(self.lets.len());
             self.lets.truncate(lets);
@@ -1241,11 +1247,27 @@ impl Compiler<'_> {
         if writes.any(|w| w.cond.as_ref().is_some_and(|c| !self.vars(c).is_empty())) {
             errs.push("whether a write is made depends on parameters and constants only".into());
         }
+        for o in e.cases.iter().flat_map(|c| &c.outcomes) {
+            let read = |k: usize| kind == Kind::Primitive && k + 1 == o.operations.len();
+            let mut all = o.operations.iter().enumerate();
+            if all.any(|(k, op)| op.outcome_known.is_some() && !read(k)) {
+                errs.push("outcome_known: only a program reads it, on its last operation".into());
+            }
+        }
         // What a program decides on.
         let mut decides: Vec<&CExpr> = e.lets.iter().map(|l| &l.1).collect();
         decides.extend(&e.guard);
+        // What was read when an outcome is reached.
+        let mut before: Vec<usize> = e
+            .lets
+            .iter()
+            .map(|l| &l.1)
+            .chain(&e.guard)
+            .flat_map(|x| self.vars(x))
+            .collect();
         for c in &e.cases {
             decides.extend(&c.when);
+            before.extend(c.when.iter().flat_map(|w| self.vars(w)));
             for o in &c.outcomes {
                 decides.extend(&o.when);
                 for op in &o.operations {
@@ -1256,12 +1278,26 @@ impl Compiler<'_> {
                     decides.extend(reactions.filter_map(|r| r.when.as_ref()));
                 }
                 // A call that answers "no" is a call.
-                let read: Vec<usize> = c
-                    .when
-                    .iter()
-                    .chain(&o.when)
-                    .flat_map(|w| self.vars(w))
-                    .collect();
+                let mut read = before.clone();
+                read.extend(o.when.iter().flat_map(|w| self.vars(w)));
+                let mut facts = BTreeSet::new();
+                for s in &o.act {
+                    self.writes(
+                        s,
+                        false,
+                        defs,
+                        &mut |v, fact| {
+                            if fact {
+                                errs.push(format!(
+                                    "'{}' is written from a fact, which no program can read",
+                                    self.sk.state[v].name
+                                ));
+                            }
+                        },
+                        places,
+                        &mut facts,
+                    );
+                }
                 let stored = |v: &usize| matches!(place(*v), Place::Store(_) | Place::Authority);
                 if kind == Kind::Primitive
                     && o.operations.is_empty()
@@ -1276,10 +1312,11 @@ impl Compiler<'_> {
                 for op in &o.operations {
                     let mut acts: Vec<&CStmt> = op.act.iter().collect();
                     acts.extend(op.writes.iter().flat_map(|w| &w.act));
+                    let mut facts = BTreeSet::new();
                     for s in acts {
                         self.writes(
                             s,
-                            None,
+                            false,
                             defs,
                             &mut |v, fact| {
                                 let name = &self.sk.state[v].name;
@@ -1300,12 +1337,14 @@ impl Compiler<'_> {
                                 }
                             },
                             places,
+                            &mut facts,
                         );
                     }
-                    for s in op.on_error.iter().flat_map(|r| &r.act) {
+                    let reactions = op.on_error.iter().chain(&op.on_write_error);
+                    for s in reactions.flat_map(|r| &r.act) {
                         self.writes(
                             s,
-                            None,
+                            false,
                             defs,
                             &mut |v, fact| {
                                 if fact || place(v) == Place::Engine {
@@ -1316,6 +1355,7 @@ impl Compiler<'_> {
                                 }
                             },
                             places,
+                            &mut facts,
                         );
                     }
                 }
@@ -1338,40 +1378,66 @@ impl Compiler<'_> {
         }
     }
 
-    /// Calls `f` with each variable a statement writes, and whether a fact decides it.
+    /// Calls `f` with each variable a statement writes, and whether a fact decides it: `facts`
+    /// holds the names given (`let`) from a fact.
     fn writes(
         &self,
         s: &CStmt,
-        fact: Option<bool>,
+        fact: bool,
         defs: &[Vec<CStmt>],
         f: &mut dyn FnMut(usize, bool),
         places: &[Place],
+        facts: &mut BTreeSet<usize>,
     ) {
-        let reads_fact = |e: &CExpr| {
-            let fact = |v: usize| places.get(v) == Some(&Place::Facts);
-            self.vars(e).into_iter().any(fact)
+        let reads = |e: &CExpr, facts: &BTreeSet<usize>| {
+            let is_fact = |v: usize| places.get(v) == Some(&Place::Facts);
+            fact || names(e).iter().any(|k| facts.contains(k))
+                || self.vars(e).into_iter().any(is_fact)
         };
-        let fact = fact.unwrap_or(false);
         match s {
             CStmt::If(c, s) => {
-                self.writes(s, Some(fact || reads_fact(c)), defs, f, places);
+                let fact = reads(c, facts);
+                self.writes(s, fact, defs, f, places, facts);
             }
             CStmt::Set(t, v) => {
-                let slot = match t {
-                    Target::Slot(k) => *k,
-                    Target::Arr { base, .. } => *base,
+                let (slot, by_index) = match t {
+                    Target::Slot(k) => (*k, false),
+                    Target::Arr { base, index, .. } => (*base, reads(index, facts)),
                     Target::Local(_) | Target::Phase { .. } => return,
                 };
-                f(self.var_of(slot), fact || reads_fact(v));
+                f(self.var_of(slot), by_index || reads(v, facts));
             }
-            CStmt::Call(k, _) => {
+            CStmt::Call(k, arg) => {
+                let fact = reads(arg, facts);
                 for s in defs.get(*k).into_iter().flatten() {
-                    self.writes(s, Some(fact), defs, f, places);
+                    self.writes(s, fact, defs, f, places, facts);
                 }
             }
-            CStmt::Let(..) | CStmt::Start(_) | CStmt::Stop(_) | CStmt::Block(_) => {}
+            // A slot may be used again: the last name given counts.
+            CStmt::Let(k, e) if reads(e, facts) => {
+                facts.insert(*k);
+            }
+            CStmt::Let(k, _) => {
+                facts.remove(k);
+            }
+            CStmt::Block(all) => {
+                for s in all {
+                    self.writes(s, fact, defs, f, places, facts);
+                }
+            }
+            CStmt::Start(_) | CStmt::Stop(_) => {}
         }
     }
+}
+
+/// The names (`let`) an expression reads.
+fn names(e: &CExpr) -> Vec<usize> {
+    let mut out = Vec::new();
+    if let CExpr::Let(k) = e {
+        out.push(*k);
+    }
+    each(e, &mut |x| out.extend(names(x)));
+    out
 }
 
 fn num(n: NExpr) -> CExpr {

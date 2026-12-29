@@ -7,7 +7,8 @@
 //!   error.
 //! - What a false parameter guards does not count. An alternative to a true one does: in
 //!   `careless || !errors_propagate`, the hypothesis is about this step too.
-//! - What only keeps a fact, for the properties, does not count.
+//! - A fact, kept for the properties, is written by what acts. There, a hypothesis counts only
+//!   when it can change the condition: the alternative to a true parameter does not.
 //!
 //! The answer does not depend on which hypotheses the problem assumes, nor on the losses it
 //! leaves out.
@@ -50,6 +51,8 @@ struct Reader<'a> {
     lets: Vec<Read>,
     /// The hypotheses read by what can act.
     of: BTreeSet<usize>,
+    /// A fact is being written: a condition whose value is known reads nothing.
+    fact: bool,
     more: bool,
 }
 
@@ -74,6 +77,7 @@ pub(super) fn hypotheses(
         written: c.places.iter().map(engine).collect(),
         lets: Vec::new(),
         of: BTreeSet::new(),
+        fact: false,
         more: true,
     };
     let none = BTreeMap::new();
@@ -141,13 +145,7 @@ impl Reader<'_> {
         };
         let (reacts, stops) = self.reactions(&first.on_error);
         if program || reacts {
-            let store = &self.c.stores[first.store];
-            self.condition_of(
-                first
-                    .refuses
-                    .as_ref()
-                    .map_or(&store.refuses, |_| &first.refuses),
-            );
+            self.refusal(first);
         }
         // The outcome of the last operation, for a program that stops on an error.
         if let (true, true, true, Some(last)) = (program, stops, wrote, o.operations.last()) {
@@ -170,29 +168,35 @@ impl Reader<'_> {
                 wrote = true;
             }
         }
-        if fails {
-            self.reactions(&x.on_write_error);
+        if fails && self.reactions(&x.on_write_error).0 {
+            self.refusal(x);
         }
         wrote
     }
 
+    /// When the store refuses the operation.
+    fn refusal(&mut self, x: &Operation) {
+        let store = &self.c.stores[x.store];
+        self.condition_of(x.refuses.as_ref().map_or(&store.refuses, |_| &x.refuses));
+    }
+
     /// Whether a reaction can hold, and whether the element can stop on an error.
     fn reactions(&mut self, all: &[Reaction]) -> (bool, bool) {
-        let (mut any, mut stops) = (false, true);
+        // It stops when a reaction says so, and when none holds.
+        let (mut any, mut stops, mut covered) = (false, false, false);
         for r in all {
             let when = r.when.as_ref().map(|w| self.expr(w));
             if when.as_ref().is_some_and(|w| !w.can_hold()) {
                 continue;
             }
             any = true;
-            if when.as_ref().is_none_or(|w| w.value.is_some()) {
-                stops = false;
-            }
+            // One that is a documented loss may be left out.
+            covered |= r.loses.is_none() && when.as_ref().is_none_or(|w| w.value.is_some());
             stops |= r.then == Then::Stop;
             self.of.extend(when.into_iter().flat_map(|w| w.of));
             self.stmts(&r.act);
         }
-        (any, stops)
+        (any, stops || !covered)
     }
 
     /// What a condition reads, or `None` when it never holds.
@@ -219,10 +223,9 @@ impl Reader<'_> {
     }
 
     fn stmt(&mut self, s: &CStmt) {
-        if self.only_facts(s) {
-            return;
-        }
         let c = self.c;
+        let outside = self.fact;
+        self.fact = self.only_facts(s);
         match s {
             CStmt::If(cond, then) => {
                 let cond = self.expr(cond);
@@ -231,17 +234,28 @@ impl Reader<'_> {
                     self.stmt(then);
                 }
             }
-            CStmt::Call(k, _) => self.stmts(&c.defs[*k]),
+            CStmt::Call(k, arg) => {
+                let arg = self.expr(arg);
+                self.of.extend(arg.of);
+                self.stmts(&c.defs[*k]);
+            }
+            CStmt::Let(k, e) => self.lets[*k] = self.expr(e),
+            CStmt::Block(all) => self.stmts(all),
             CStmt::Set(target, v) => {
                 let v = self.expr(v);
                 self.of.extend(v.of);
+                if let Target::Arr { index, .. } = target {
+                    let index = self.expr(index);
+                    self.of.extend(index.of);
+                }
                 if let Target::Slot(slot) | Target::Arr { base: slot, .. } = target {
                     let k = self.var(*slot);
                     self.more |= !std::mem::replace(&mut self.written[k], true);
                 }
             }
-            _ => {}
+            CStmt::Start(_) | CStmt::Stop(_) => {}
         }
+        self.fact = outside;
     }
 
     fn only_facts(&self, s: &CStmt) -> bool {
@@ -284,7 +298,13 @@ impl Reader<'_> {
                 value: self.lets[*k].value,
                 of: self.lets[*k].of.clone(),
             },
-            Derived(k) | DerivedAt(k, _) => self.expr(&self.c.sk.program.derived[*k]),
+            Derived(k) => self.expr(&self.c.sk.program.derived[*k]),
+            DerivedAt(k, i) => {
+                let mut out = self.expr(&self.c.sk.program.derived[*k]);
+                out.of.extend(self.expr(i).of);
+                out
+            }
+            Key(_, i) | NewIn(_, i) => self.all([&**i], |_| None),
             Not(a) => self.all([&**a], |v| not(v[0])),
             And(a, b) => self.either(a, b, 0),
             Or(a, b) => self.either(a, b, 1),
@@ -351,16 +371,17 @@ impl Reader<'_> {
                 None
             }
         });
-        if decides == 0 && r.value == Some(0) {
-            return Read::known(0);
+        match r.value {
+            Some(v) if self.fact || (decides, v) == (0, 0) => Read::known(v),
+            _ => r,
         }
-        r
     }
 
     /// The value of a number is not looked for, only what it reads.
     fn number(&self, n: &NExpr) -> Read {
         let of = match n {
-            NExpr::Const(_) | NExpr::Param(..) => BTreeSet::new(),
+            NExpr::Const(_) | NExpr::Param(_, None) => BTreeSet::new(),
+            NExpr::Param(_, Some(i)) => self.expr(i).of,
             NExpr::Derived(e) => self.expr(e).of,
             NExpr::Add(a, b) | NExpr::Sub(a, b) => {
                 let mut of = self.number(a).of;
