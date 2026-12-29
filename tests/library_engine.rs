@@ -715,6 +715,21 @@ fn one_step_for_one_text_and_one_state() {
     );
 }
 
+/// A guard may use the element's names: they are computed first.
+#[test]
+fn a_guard_reads_the_names_of_its_element() {
+    let mut lib = made_up();
+    lib["workers"][0]["let"] = json!(["let mine = slip[self] == waiting"]);
+    lib["workers"][0]["guard"] = json!("mine");
+    let lib = library(&lib);
+    let mut d = design(vec![element("put", &["slipped"])]);
+    d.workers.push(element("mover", &[]));
+    let l = lib.link(&d, &setup(1)).unwrap();
+    assert_eq!(labels(&l, &l.initial()), ["item1: PUT [item, slip]"]);
+    let s = after(&l, &l.initial(), "item1: PUT [item, slip]");
+    assert_eq!(labels(&l, &s), ["item1: MOVE"]);
+}
+
 // ---------------------------------------------------------------- linking
 
 fn link_error(d: &Design, st: &Setup) -> String {

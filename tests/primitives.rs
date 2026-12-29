@@ -3,11 +3,12 @@
 //! states (slice 1 of docs/superpowers/specs/2026-12-23-declarative-primitives-design.md).
 
 use keel::catalog;
+use keel::exceptions::Behavior;
 use keel::explore::System;
 use keel::hypotheses::Hypothesis;
 use keel::library::{self, Design, Element, Library, Linked, Setup};
 use keel::model::{self, HandlerStatus, Row, State, Transition};
-use keel::protocol::{Dedup, Protocol, Step};
+use keel::protocol::{Dedup, Protocol, Step, Worker};
 use keel::spec::{Authority, Problem};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -52,7 +53,7 @@ fn design(d: &Protocol) -> Design {
             .collect(),
         consumer: Element {
             name: "consumer".into(),
-            params: BTreeMap::new(),
+            params: BTreeMap::from([("acks_failures".into(), d.acks_failures)]),
         },
     }
 }
@@ -137,6 +138,8 @@ fn state(p: &Problem, l: &Linked, s: &[u8]) -> State {
 enum Part {
     /// Those of the request: its program, its client, and the crash.
     Request,
+    /// All of them.
+    Whole,
 }
 
 impl Part {
@@ -145,15 +148,30 @@ impl Part {
         let others = ["RELAY", "EXPIRE", "CONSUME", "consumer dedup"];
         match self {
             Part::Request => !others.iter().any(|o| text.starts_with(o)),
+            Part::Whole => true,
         }
     }
 }
 
-/// Walks both graphs together, at most `limit` states, and says where they differ first.
-/// Two states of the library must not be one state of the model.
 fn same_graph(p: &Problem, d: &Protocol, part: Part, limit: usize) -> Result<usize, String> {
-    let l = keel()
-        .link(&design(d), &setup(p, d))
+    same_graph_of(keel(), p, d, part, None, limit)
+}
+
+/// Walks both graphs together, at most `limit` states, and says where they differ first.
+/// Two states of the library must not be one state of the model. Only the operations in
+/// `active` act (all when `None`).
+fn same_graph_of(
+    lib: &Library,
+    p: &Problem,
+    d: &Protocol,
+    part: Part,
+    active: Option<&[bool]>,
+    limit: usize,
+) -> Result<usize, String> {
+    let mut setup = setup(p, d);
+    setup.active = active.map(<[bool]>::to_vec);
+    let l = lib
+        .link(&design(d), &setup)
         .map_err(|e| format!("{}: {e}", d.id))?;
     let init = l.initial();
     if state(p, &l, &init) != State::initial(p) {
@@ -174,7 +192,7 @@ fn same_graph(p: &Problem, d: &Protocol, part: Part, limit: usize) -> Result<usi
             return Err(format!("{}: {e}", d.id));
         }
         mine.retain(|x| part.has(&x.label));
-        let mut theirs = model::successors(p, d, &from);
+        let mut theirs = model::successors_of(p, d, &from, active);
         theirs.retain(|x| part.has(&x.label));
         let show = |fair: bool, label: &str| format!("{}{label}", if fair { "  " } else { "~ " });
         for k in 0..mine.len().max(theirs.len()) {
@@ -223,6 +241,97 @@ fn same_graph(p: &Problem, d: &Protocol, part: Part, limit: usize) -> Result<usi
 }
 
 // ---------------------------------------------------------------- the problems
+
+/// The reference designs of the outbox and of the dual writes, then the same with every
+/// weaker form: an error swallowed, a send not confirmed, a relay that gives up, a consumer
+/// that acknowledges its failures.
+fn designs() -> Vec<Protocol> {
+    let ids = [
+        "dual-write-db-first",
+        "dual-write-publish-first",
+        "outbox",
+        "outbox-no-dedup",
+        "outbox-unsafe-cleanup",
+        "outbox-ordered",
+        "outbox-ordered-no-dedup",
+        "outbox-positional-no-dedup",
+    ];
+    let mut out: Vec<Protocol> = ids.map(|id| catalog::get(id).unwrap()).into();
+    for mut d in out.clone() {
+        d.id += " (weaker)";
+        d.acks_failures = true;
+        for s in &mut d.steps {
+            if let Step::DbCommit {
+                swallows_errors, ..
+            } = s
+            {
+                *swallows_errors = true;
+            }
+        }
+        for w in &mut d.workers {
+            if let Worker::OutboxRelay {
+                unconfirmed,
+                gives_up,
+                ..
+            } = w
+            {
+                *unconfirmed = true;
+                *gives_up = true;
+            }
+        }
+        out.push(d);
+    }
+    out
+}
+
+const SCENARIOS: [&str; 9] = [
+    "db-first",
+    "event-first",
+    "broker-only-db-first",
+    "ordered-db-first",
+    "journal",
+    "journal-db-first",
+    "two-aggregates",
+    "ordered-idempotent",
+    "converging-idempotent",
+];
+
+/// The hypotheses the library declares.
+fn declared() -> Vec<Hypothesis> {
+    let lib: Value = serde_json::from_str(text()).unwrap();
+    let names = lib["hypotheses"].as_array().unwrap().iter();
+    names
+        .map(|h| Hypothesis::parse(h.as_str().unwrap()).unwrap())
+        .collect()
+}
+
+/// Every hypothesis assumed.
+fn assumed(p: &mut Problem) {
+    p.assumes = Hypothesis::ALL.into();
+}
+
+/// Compares every problem with every design, on several threads, and counts the states.
+fn all_compared(problems: &[(String, Problem)], designs: &[Protocol], limit: usize) -> usize {
+    let runs: Vec<_> = problems
+        .iter()
+        .flat_map(|p| designs.iter().map(move |d| (p, d)))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut states = 0;
+        while let Some(((what, p), d)) =
+            runs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            states +=
+                same_graph(p, d, Part::Whole, limit).unwrap_or_else(|e| panic!("{what}: {e}"));
+        }
+        states
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).sum()
+    })
+}
 
 /// Every failure on. Without the hypotheses, but `message_ids_unique` (slice 4).
 fn worst(scenario: &str, assumed: bool) -> Problem {
@@ -359,4 +468,188 @@ fn measure_commits() {
         .map(|d| (p.clone(), d))
         .collect();
     measure("commits", &runs, 3);
+}
+
+/// Each hypothesis set of `the_same_graph_as_the_rust_model`: all, all but one, none.
+fn hypothesis_sets() -> Vec<(String, Problem)> {
+    let mut out = Vec::new();
+    for scenario in SCENARIOS {
+        let mut all = worst(scenario, true);
+        assumed(&mut all);
+        for h in declared() {
+            let mut p = all.clone();
+            p.assumes.remove(&h);
+            out.push((format!("{scenario} without {}", h.key()), p));
+        }
+        out.push((format!("{scenario}, all assumed"), all));
+        out.push((format!("{scenario}, none assumed"), worst(scenario, false)));
+    }
+    out
+}
+
+/// The hypothesis sets with one withdrawn, then the two ends.
+fn split_sets() -> [Vec<(String, Problem)>; 2] {
+    let (ends, one) = hypothesis_sets()
+        .into_iter()
+        .partition(|(what, _)| what.contains(','));
+    [one, ends]
+}
+
+/// The outbox, its relays, its cleanup and its consumer, with every failure on: under all
+/// the hypotheses, without each one, and without any.
+#[test]
+fn the_same_graph_as_the_rust_model() {
+    assert_eq!(designs().len(), 16);
+    let [one, ends] = split_sets();
+    assert_eq!((one.len(), ends.len()), (9 * declared().len(), 18));
+    let states = all_compared(&one, &designs(), 60);
+    let deep = all_compared(&ends, &designs(), 400);
+    assert!(states > 50_000 && deep > 50_000, "{states}, {deep}");
+}
+
+#[test]
+#[ignore = "about 7 minutes: cargo test --release --test primitives deep -- --ignored --nocapture"]
+fn the_same_graph_as_the_rust_model_deep() {
+    let [one, ends] = split_sets();
+    println!(
+        "one withdrawn: {} states",
+        all_compared(&one, &designs(), 5_000)
+    );
+    println!(
+        "all and none: {} states",
+        all_compared(&ends, &designs(), 60_000)
+    );
+}
+
+/// Each failure off, then no crash and three.
+#[test]
+fn the_same_graph_without_each_failure() {
+    let mut all = Vec::new();
+    for scenario in ["db-first", "ordered-db-first"] {
+        let p = worst(scenario, false);
+        let mut with = |what: &str, change: &dyn Fn(&mut Problem)| {
+            let mut p = p.clone();
+            change(&mut p);
+            all.push((format!("{scenario}, {what}"), p));
+        };
+        with("no lost ACK", &|p| p.failures.lost_acks = false);
+        with("no retry", &|p| p.failures.client_retries = false);
+        with("no rollback", &|p| p.failures.db_rollback = false);
+        with("no outage", &|p| p.failures.broker_unavailable = false);
+        with("dedup expiry", &|p| p.failures.dedup_expiry = true);
+        with("no crash", &|p| p.failures.max_crashes = 0);
+        with("no crash, no lost ACK", &|p| {
+            p.failures.max_crashes = 0;
+            p.failures.lost_acks = false;
+        });
+        with("three crashes", &|p| {
+            p.failures.max_crashes = 3;
+            p.failures.lost_acks = false;
+        });
+    }
+    all_compared(&all, &designs(), 300);
+}
+
+/// The documented losses, one by one, then all of them.
+#[test]
+fn the_same_graph_with_each_documented_loss_left_out() {
+    let losses = [
+        Behavior::RelayGivesUp,
+        Behavior::RelayUnconfirmed,
+        Behavior::ExpiryBeforeDone,
+        Behavior::ConsumerAcksFailures,
+    ];
+    let mut all = Vec::new();
+    for assumes in [true, false] {
+        let p = worst("ordered-db-first", assumes);
+        for b in losses {
+            let mut p = p.clone();
+            p.excepted.insert(b);
+            all.push((format!("{} left out", b.key()), p));
+        }
+        let mut p = p.clone();
+        p.excepted = losses.into();
+        all.push(("all left out".into(), p));
+    }
+    all_compared(&all, &designs(), 400);
+}
+
+/// Three operations: the order of the steps over the operations shows.
+#[test]
+fn the_same_graph_with_three_operations() {
+    let mut all = Vec::new();
+    for (what, keys) in [("one aggregate", vec![]), ("two aggregates", vec![0, 1, 0])] {
+        let mut p = worst("ordered-db-first", false);
+        p.domain.quantities = vec![1, 2, 1];
+        p.domain.keys = keys;
+        all.push((what.to_string(), p));
+    }
+    all_compared(&all, &designs(), 400);
+}
+
+/// The operations of one aggregate only.
+#[test]
+fn the_same_graph_for_one_aggregate_group() {
+    let p = worst("two-aggregates", false);
+    let groups = keel::verify::aggregate_groups(&p).unwrap();
+    assert!(groups.len() > 1);
+    for g in &groups {
+        let active: Vec<bool> = (0..p.domain.quantities.len())
+            .map(|e| g.contains(&e))
+            .collect();
+        for d in designs() {
+            same_graph_of(keel(), &p, &d, Part::Whole, Some(&active), 400)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+}
+
+/// One changed word per primitive: the comparison sees each.
+#[test]
+fn a_changed_declaration_is_seen() {
+    let changes = [
+        (
+            "the commit forgets the row",
+            "\"do\": [\"row[self] = pending\"]",
+            "\"do\": []",
+            "outbox",
+        ),
+        (
+            "the send adds no copy",
+            "\"published[e] = more(published[e])\"",
+            "\"published[e] = published[e]\"",
+            "dual-write-db-first",
+        ),
+        (
+            "the relay marks nothing",
+            "\"if !held: row[self] = sent\"",
+            "\"if held: row[self] = sent\"",
+            "outbox",
+        ),
+        (
+            "the cleanup takes pending rows",
+            "\"when\": \"!require_sent && (row",
+            "\"when\": \"(row",
+            "outbox",
+        ),
+        (
+            "the consumer records no id",
+            "\"if dedup: seen[self] = true\"",
+            "\"if !dedup: seen[self] = true\"",
+            "outbox",
+        ),
+    ];
+    let p = worst("db-first", false);
+    for (what, from, to, id) in changes {
+        assert_eq!(text().matches(from).count(), 1, "{what}");
+        let lib =
+            library::read(&text().replace(from, to)).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let d = catalog::get(id).unwrap();
+        same_graph(&p, &d, Part::Whole, 400).unwrap();
+        let e = same_graph_of(&lib, &p, &d, Part::Whole, None, 400).expect_err(what);
+        assert!(
+            e.contains(": step ") && e.contains("next model"),
+            "{what}: {e}"
+        );
+    }
 }

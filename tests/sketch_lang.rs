@@ -3,7 +3,7 @@
 
 use keel::sketch_lang::{
     BinOp, Expr, ExprKind, Grammar, Piece, RunRef, Stmt, Template, parse_binding, parse_expr,
-    parse_expr_in, parse_stmt, parse_stmt_in, parse_template,
+    parse_expr_in, parse_stmt, parse_stmt_in, parse_template, parse_template_in,
 };
 
 /// An expression as an s-expression, for compact assertions.
@@ -361,6 +361,13 @@ fn the_grammar_of_a_library() {
         "(< (- stock (sum f op if (&& done[f] (== key[f] key[self])) quantity[f])) quantity[self])"
     );
     assert_eq!(lib("sum f in op: quantity[f]"), "(sum f op quantity[f])");
+    // A brace as text.
+    let text = |g| parse_template_in(g, r"take \{id\} {x ? 'a \{b\}' : ''}");
+    assert_eq!(
+        template(&text(Grammar::Library).unwrap()),
+        "take {id} <(? x 'a {b}' '')>"
+    );
+    assert!(text(Grammar::Sketch).is_err());
     // `sum` and `more` stay plain names where they are not used as such.
     assert_eq!(lib("sum || more"), "(|| sum more)");
     match parse_stmt_in(Grammar::Library, "publish(self)").unwrap() {

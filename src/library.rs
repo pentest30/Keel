@@ -1315,14 +1315,15 @@ impl Linked<'_> {
         out: &mut Vec<Step<Box<[u8]>, String>>,
     ) -> R<()> {
         let mut cx = Cx::default();
-        if !self.holds(&x.guard, s, &mut cx)? {
-            return Ok(());
-        }
+        // The names first: the guard may use them.
         if x.slots > 0 {
             cx.lets = vec![0; x.slots];
             for (k, e) in &x.lets {
                 cx.lets[*k] = self.ev.eval(e, s, &mut cx)?;
             }
+        }
+        if !self.holds(&x.guard, s, &mut cx)? {
+            return Ok(());
         }
         let crashes = s.len() - 1;
         let from = out.len();

@@ -703,9 +703,12 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 }
+                // A library also writes a brace as text: `\\{`.
                 b'\\'
                     if quote.is_some()
-                        && matches!(self.b.get(self.pos + 1), Some(b'\'' | b'\\')) =>
+                        && matches!(self.b.get(self.pos + 1), Some(b'\'' | b'\\'))
+                        || self.library
+                            && matches!(self.b.get(self.pos + 1), Some(b'{' | b'}')) =>
                 {
                     text.push_str(&self.s[from..self.pos]);
                     text.push(self.b[self.pos + 1] as char);
