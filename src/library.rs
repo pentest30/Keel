@@ -14,6 +14,8 @@
 //! the settings, the hypotheses, the constants and the indices by their values, so that
 //! exploring reads only the state.
 
+mod applies;
+
 use crate::explore::{Step, System};
 use crate::sketch_file::ir::*;
 use crate::sketch_file::library::{
@@ -144,6 +146,7 @@ pub struct Linked<'a> {
     /// The ordinals, by the group they are numbered in.
     ranks: Vec<Vec<OrdSlot>>,
     max_crashes: u8,
+    applies: BTreeSet<String>,
     error: RefCell<Option<String>>,
 }
 
@@ -337,6 +340,7 @@ impl<'a, 's> Linker<'a, 's> {
         let steps = list("primitive", &c.primitives, &d.steps)?;
         let workers = list("worker", &c.workers, &d.workers)?;
         let consumer = list("consumer", &c.consumer, std::slice::from_ref(&d.consumer))?;
+        let applies = applies::hypotheses(c, self.setup, &steps, &workers, &consumer);
         let active = self.setup.active.clone().unwrap_or(vec![true; ops]);
         let none = BTreeMap::new();
         let mut program = Vec::new();
@@ -379,6 +383,7 @@ impl<'a, 's> Linker<'a, 's> {
             active,
             ranks: self.ranks,
             max_crashes: self.setup.max_crashes,
+            applies,
             error: RefCell::new(None),
         })
     }
@@ -1290,6 +1295,12 @@ impl Linked<'_> {
         let k = self.c.sk.state.iter().position(|v| v.name == name);
         let k = k.unwrap_or_else(|| panic!("the library has no variable '{name}'"));
         s[self.c.slots[k] + op]
+    }
+
+    /// The hypotheses of the library that apply to this design, whether the problem assumes
+    /// them or not: see `applies.rs`.
+    pub fn applies(&self) -> &BTreeSet<String> {
+        &self.applies
     }
 
     /// The first run-time error met, if any: the graph is then incomplete.

@@ -703,7 +703,7 @@ impl Compiler<'_> {
         }
     }
 
-    /// `publish(self)`.
+    /// `tell(self)`.
     pub(super) fn call(&mut self, name: &str, arg: &Expr) -> E<CStmt> {
         let Some(k) = self.lib.defs.iter().position(|d| d == name) else {
             return Err((0, format!("unknown statement '{name}'")));

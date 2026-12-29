@@ -11,7 +11,7 @@ use keel::model::{self, HandlerStatus, Row, State, Transition};
 use keel::protocol::{Dedup, Protocol, Step, Worker};
 use keel::spec::{Authority, Problem};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::OnceLock;
 
 fn text() -> &'static str {
@@ -310,6 +310,28 @@ fn assumed(p: &mut Problem) {
     p.assumes = Hypothesis::ALL.into();
 }
 
+/// The candidates of a synthesis made of the library's primitives only.
+fn candidates(scenario: &str) -> (Problem, Vec<Protocol>) {
+    let p = catalog::scenario(scenario).unwrap();
+    let all = keel::synthesis::enumerate(&p, &p.allowed_authorities, true);
+    let ours = |d: &Protocol| {
+        d.steps
+            .iter()
+            .all(|s| matches!(s, Step::DbCommit { .. } | Step::Publish))
+            && d.workers.iter().all(|w| {
+                matches!(
+                    w,
+                    Worker::OutboxRelay {
+                        skips_aged: false,
+                        ..
+                    } | Worker::OutboxCleanup { .. }
+                )
+            })
+    };
+    let ours = all.candidates.into_iter().filter(ours).collect();
+    (p, ours)
+}
+
 /// Compares every problem with every design, on several threads, and counts the states.
 fn all_compared(problems: &[(String, Problem)], designs: &[Protocol], limit: usize) -> usize {
     let runs: Vec<_> = problems
@@ -513,7 +535,7 @@ fn the_same_graph_as_the_rust_model_deep() {
     let [one, ends] = split_sets();
     println!(
         "one withdrawn: {} states",
-        all_compared(&one, &designs(), 5_000)
+        all_compared(&one, &designs(), 60_000)
     );
     println!(
         "all and none: {} states",
@@ -651,5 +673,104 @@ fn a_changed_declaration_is_seen() {
             e.contains(": step ") && e.contains("next model"),
             "{what}: {e}"
         );
+    }
+}
+
+/// The hypotheses that apply to a design are deduced from the declarations: the same as the
+/// ones `Hypothesis::applies` lists by hand.
+#[test]
+fn the_same_hypotheses_apply() {
+    let mut runs: Vec<(Problem, Vec<Protocol>)> = Vec::new();
+    for scenario in SCENARIOS {
+        let mut all = worst(scenario, true);
+        assumed(&mut all);
+        runs.push((all, designs()));
+        runs.push((worst(scenario, false), designs()));
+        runs.push((catalog::scenario(scenario).unwrap(), designs()));
+    }
+    let (p, db_first) = candidates("db-first");
+    let (q, ordered) = candidates("ordered-db-first");
+    assert_eq!((db_first.len(), ordered.len()), (84, 156));
+    runs.extend([(p, db_first), (q, ordered)]);
+    let mut seen = BTreeSet::new();
+    for (p, designs) in &runs {
+        for d in designs {
+            let mine = keel()
+                .link(&design(d), &setup(p, d))
+                .unwrap()
+                .applies()
+                .clone();
+            let theirs: BTreeSet<String> = Hypothesis::ALL
+                .into_iter()
+                .filter(|h| h.modeled() && *h != Hypothesis::MessageIdsUnique && h.applies(p, d))
+                .map(|h| h.key())
+                .collect();
+            assert_eq!(mine, theirs, "{}: {}", p.name, d.id);
+            seen.extend(mine);
+        }
+    }
+    let all: BTreeSet<String> = declared().iter().map(|h| h.key()).collect();
+    assert_eq!(seen, all);
+}
+
+/// The engine reads the declarations, it knows none of them.
+#[test]
+fn the_engine_names_no_primitive() {
+    let lib: Value = serde_json::from_str(text()).unwrap();
+    let mut names = Vec::new();
+    for list in ["primitives", "workers", "environment"] {
+        names.extend(lib[list].as_array().unwrap());
+    }
+    names.extend([&lib["consumer"], &lib["client"]]);
+    let mut words = BTreeSet::new();
+    for e in names {
+        words.insert(e["name"].as_str().unwrap());
+        words.extend(
+            e["params"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        );
+    }
+    for list in ["hypotheses", "settings"] {
+        words.extend(
+            lib[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str),
+        );
+    }
+    // The format's own keys, and two words of any Rust code.
+    for w in ["consumer", "client", "check", "dedup"] {
+        words.remove(w);
+    }
+    assert!(words.contains("outbox_relay") && words.contains("gives_up"));
+    let files = [
+        ("src/library.rs", include_str!("../src/library.rs")),
+        (
+            "src/library/applies.rs",
+            include_str!("../src/library/applies.rs"),
+        ),
+        (
+            "src/sketch_file/library.rs",
+            include_str!("../src/sketch_file/library.rs"),
+        ),
+        (
+            "src/sketch_interp.rs",
+            include_str!("../src/sketch_interp.rs"),
+        ),
+    ];
+    for (file, code) in files {
+        let used: BTreeSet<&str> = code
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
+        let both: Vec<_> = words.intersection(&used).collect();
+        assert!(
+            !code.contains("\"check\"") && !code.contains("\"dedup\""),
+            "{file}"
+        );
+        assert!(both.is_empty(), "{file} names {both:?}");
     }
 }

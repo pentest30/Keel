@@ -730,6 +730,33 @@ fn a_guard_reads_the_names_of_its_element() {
     assert_eq!(labels(&l, &s), ["item1: MOVE"]);
 }
 
+/// Only what can act counts, whatever the problem assumes or leaves out.
+#[test]
+fn the_hypotheses_that_apply() {
+    let lib = library(&made_up());
+    let of = |steps: Vec<Element>, workers: Vec<Element>| -> Vec<String> {
+        let mut d = design(steps);
+        d.workers = workers;
+        let mut st = setup(2);
+        let all = lib.link(&d, &st).unwrap().applies().clone();
+        withdraw(&mut st, &["shelf_answers", "line_answers"]);
+        st.left_out.insert("porter_blind".into());
+        assert_eq!(*lib.link(&d, &st).unwrap().applies(), all);
+        all.into_iter().collect()
+    };
+    let put = |p: &[&str]| element("put", p);
+    // A program sees an error of the last store it writes, and may ignore one of a write.
+    assert_eq!(of(vec![put(&[])], vec![]), ["careful", "shelf_answers"]);
+    assert_eq!(of(vec![element("hand", &[])], vec![]), ["shelf_answers"]);
+    // One that goes on after any error does not.
+    assert_eq!(of(vec![element("hand", &["goes_on"])], vec![]), [""; 0]);
+    // A worker sees none.
+    assert_eq!(
+        of(vec![put(&["slipped"])], vec![element("mover", &[])]),
+        ["careful", "shelf_answers"]
+    );
+}
+
 // ---------------------------------------------------------------- linking
 
 fn link_error(d: &Design, st: &Setup) -> String {
