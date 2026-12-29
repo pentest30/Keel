@@ -6,6 +6,7 @@
 //! them all at once.
 
 mod compile;
+pub(crate) use compile::library;
 pub(crate) mod ir;
 
 use crate::sketch_lang::{BinOp, Expr, ExprKind, Template, parse_expr, parse_template};
@@ -63,6 +64,12 @@ pub(crate) enum Ty {
     Opt(Box<Ty>),
     Set(usize),
     Arr(usize, Box<Ty>),
+    /// None, one or more: a counter that stops at `many` (libraries).
+    Count,
+    /// A number, never stored: constants of the problem and their sums (libraries).
+    Num,
+    /// A constant that is only compared with `==` (libraries).
+    Key,
 }
 
 #[derive(Clone, Debug)]

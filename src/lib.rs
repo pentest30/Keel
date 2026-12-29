@@ -15,6 +15,7 @@ pub mod evidence;
 pub mod exceptions;
 pub mod explore;
 pub mod hypotheses;
+pub mod library;
 pub mod liveness;
 pub mod mcp;
 pub mod migrate;
