@@ -15,7 +15,9 @@
 
 use super::Setup;
 use crate::sketch_file::ir::{Cmp as Order, *};
-use crate::sketch_file::library::{Compiled, Element, Operation, Outcome, Place, Reaction, Then};
+use crate::sketch_file::library::{
+    AUTHORITY, Compiled, Element, Operation, Outcome, Place, Reaction, Then,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An element of the design, and its parameters.
@@ -54,11 +56,14 @@ struct Reader<'a> {
     /// A fact is being written: a condition whose value is known reads nothing.
     fact: bool,
     more: bool,
+    /// The store of the authority, when the design gives one.
+    authority: Option<usize>,
 }
 
 pub(super) fn hypotheses(
     c: &Compiled,
     setup: &Setup,
+    authority: Option<usize>,
     steps: &[Used],
     workers: &[Used],
     consumer: &[Used],
@@ -79,6 +84,7 @@ pub(super) fn hypotheses(
         of: BTreeSet::new(),
         fact: false,
         more: true,
+        authority,
     };
     let none = BTreeMap::new();
     // What acts writes, and what is written lets other elements act.
@@ -97,7 +103,7 @@ pub(super) fn hypotheses(
     c.hypotheses.iter().filter_map(name).collect()
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     fn element(&mut self, e: &Element, params: &BTreeMap<String, bool>, program: bool) {
         for (n, h) in &e.params {
             self.holes[*h] = Some(u8::from(params.get(n).copied().unwrap_or(false)));
@@ -138,8 +144,8 @@ impl Reader<'_> {
             wrote = self.operation(x);
         }
         let Some(first) = o.operations.first() else {
-            if let Some(store) = o.asks {
-                self.condition_of(&self.c.stores[store].refuses);
+            if let Some(store) = o.asks.and_then(|k| self.store(k)) {
+                self.condition_of(&store.refuses);
             }
             return;
         };
@@ -149,9 +155,21 @@ impl Reader<'_> {
         }
         // The outcome of the last operation, for a program that stops on an error.
         if let (true, true, true, Some(last)) = (program, stops, wrote, o.operations.last()) {
-            let store = &self.c.stores[last.store];
+            let Some(store) = self.store(last.store) else {
+                return;
+            };
             let own = &last.outcome_known;
             self.condition_of(own.as_ref().map_or(&store.outcome_known, |_| own));
+        }
+    }
+
+    /// The store `k` names: the authority's for `authority`. Linking has refused a design that
+    /// asks the authority and gives none.
+    fn store(&self, k: usize) -> Option<&'a crate::sketch_file::library::Store> {
+        let c: &'a Compiled = self.c;
+        match k {
+            AUTHORITY => self.authority.map(|a| &c.stores[a]),
+            k => Some(&c.stores[k]),
         }
     }
 
@@ -176,7 +194,9 @@ impl Reader<'_> {
 
     /// When the store refuses the operation.
     fn refusal(&mut self, x: &Operation) {
-        let store = &self.c.stores[x.store];
+        let Some(store) = self.store(x.store) else {
+            return;
+        };
         self.condition_of(x.refuses.as_ref().map_or(&store.refuses, |_| &x.refuses));
     }
 

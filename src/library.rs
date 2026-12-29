@@ -19,7 +19,7 @@ mod applies;
 use crate::explore::{Step, System};
 use crate::sketch_file::ir::*;
 use crate::sketch_file::library::{
-    self as file, CRASHED, Compiled, FAILED, POSITION, REQUEST, RUNNING, Reaction, Then,
+    self as file, AUTHORITY, CRASHED, Compiled, FAILED, POSITION, REQUEST, RUNNING, Reaction, Then,
 };
 use crate::sketch_file::{CheckError, MAX_INDEX, Ty};
 use crate::sketch_interp::{Cx, Ev, renumber};
@@ -83,6 +83,9 @@ pub struct Setup {
     pub max_crashes: u8,
     /// The operations that take steps: all of them when absent.
     pub active: Option<Vec<bool>>,
+    /// The store of the design's authority, which a step reads or writes as `authority`. A
+    /// design none of whose steps does needs none.
+    pub authority: Option<String>,
 }
 
 /// What the engine says when a process crashes.
@@ -245,6 +248,25 @@ struct Linker<'a, 's> {
     env: Vec<u8>,
     lets: Vec<Option<u8>>,
     words: Words,
+    /// The store of the authority, when the design gives one.
+    authority: Option<usize>,
+}
+
+/// The store of the authority that `setup` names, if any.
+fn authority_of(c: &Compiled, setup: &Setup) -> R<Option<usize>> {
+    let Some(name) = &setup.authority else {
+        return Ok(None);
+    };
+    match c.stores.iter().position(|s| s.name == *name) {
+        Some(k) => Ok(Some(k)),
+        None => {
+            let names: Vec<&str> = c.stores.iter().map(|s| s.name.as_str()).collect();
+            Err(format!(
+                "the authority '{name}' is not a store of the library: it has {}",
+                names.join(", ")
+            ))
+        }
+    }
 }
 
 impl<'a, 's> Linker<'a, 's> {
@@ -311,9 +333,11 @@ impl<'a, 's> Linker<'a, 's> {
                 group[ord.slot] = Some(g);
             }
         }
+        let authority = authority_of(c, setup)?;
         Ok(Linker {
             c,
             setup,
+            authority,
             ev: Ev::linked(&c.sk),
             holes,
             constants,
@@ -340,7 +364,8 @@ impl<'a, 's> Linker<'a, 's> {
         let steps = list("primitive", &c.primitives, &d.steps)?;
         let workers = list("worker", &c.workers, &d.workers)?;
         let consumer = list("consumer", &c.consumer, std::slice::from_ref(&d.consumer))?;
-        let applies = applies::hypotheses(c, self.setup, &steps, &workers, &consumer);
+        let applies =
+            applies::hypotheses(c, self.setup, self.authority, &steps, &workers, &consumer);
         let active = self.setup.active.clone().unwrap_or(vec![true; ops]);
         let none = BTreeMap::new();
         let mut program = Vec::new();
@@ -506,6 +531,22 @@ impl<'a, 's> Linker<'a, 's> {
 
         // F3: the last operation is done, and the program sees an error. A program that
         // goes on after an error is where the outcome puts it: no other step.
+        let store = |k: usize| -> R<usize> {
+            match (k, self.authority) {
+                (AUTHORITY, Some(a)) => Ok(a),
+                (AUTHORITY, None) => Err(format!(
+                    "{} asks the store of the authority, and the design gives no authority",
+                    e.name
+                )),
+                (k, _) => Ok(k),
+            }
+        };
+        let stores: Vec<usize> = o
+            .operations
+            .iter()
+            .map(|x| store(x.store))
+            .collect::<R<_>>()?;
+        let asks = o.asks.map(store).transpose()?;
         let reactions = match o.operations.first() {
             Some(x) => self.reactions(&x.on_error)?,
             None => vec![Held::stop()],
@@ -516,7 +557,7 @@ impl<'a, 's> Linker<'a, 's> {
                 .last()
                 .is_some_and(|(act, w)| !act.is_empty() || w.iter().any(|w| !w.act.is_empty()))
         {
-            let store = &self.c.stores[last.store];
+            let store = &self.c.stores[stores[stores.len() - 1]];
             let known = last.outcome_known.as_ref().or(store.outcome_known.as_ref());
             let lost = match known {
                 Some(k) => not(self.expr(k)?),
@@ -557,7 +598,7 @@ impl<'a, 's> Linker<'a, 's> {
 
         // The writes that fail alone, when the program ignores it.
         for (k, x) in o.operations.iter().enumerate() {
-            let Some(refuses) = self.refuses(x.store, x.refuses.as_ref())? else {
+            let Some(refuses) = self.refuses(stores[k], x.refuses.as_ref())? else {
                 continue;
             };
             let all = 1usize << ops[k].1.iter().filter(|w| !w.always).count();
@@ -590,7 +631,7 @@ impl<'a, 's> Linker<'a, 's> {
         }
 
         // F1: the first operation, or the store the step asks, refuses.
-        let store = o.operations.first().map(|x| x.store).or(o.asks);
+        let store = stores.first().copied().or(asks);
         let own = o.operations.first().and_then(|x| x.refuses.as_ref());
         if let Some(store) = store
             && let Some(refuses) = self.refuses(store, own)?

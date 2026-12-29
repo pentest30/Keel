@@ -95,6 +95,7 @@ fn setup(p: &Problem, d: &Protocol) -> Setup {
         lost_acks: f.lost_acks,
         max_crashes: f.max_crashes,
         active: None,
+        authority: None,
     }
 }
 
