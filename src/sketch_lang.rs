@@ -4,6 +4,10 @@
 //! The language is closed: no arithmetic, no numbers, no order on indices, and no
 //! function but the run predicates. A parse error gives the column in the string (from 1),
 //! so that `keel sketch check` can point at the faulty character.
+//!
+//! A library (`format: 2`, `library`) uses the same grammar with a few forms more
+//! (`Grammar::Library`): `more(x)`, sums of the problem's constants, and calls of a named
+//! list of statements.
 
 /// Byte offsets in the parsed string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,23 @@ pub enum ExprKind {
     AtFirst(RunRef),
     At(RunRef, String),
     Str(Template),
+    /// `more(x)`: one more, for a counter that stops at `many` (libraries).
+    More(Box<Expr>),
+    /// `sum f in op if P: x`: numbers added over an index (libraries).
+    Sum {
+        var: String,
+        index: String,
+        cond: Option<Box<Expr>>,
+        body: Box<Expr>,
+    },
+}
+
+/// Which file the text comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Grammar {
+    #[default]
+    Sketch,
+    Library,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +103,8 @@ pub enum Stmt {
     If(Expr, Box<Stmt>),
     Start(RunRef),
     Stop(RunRef),
+    /// `publish(self)`: a named list of statements (libraries).
+    Call(String, Expr),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,27 +140,39 @@ impl std::fmt::Display for ParseError {
 type R<T> = Result<T, ParseError>;
 
 pub fn parse_expr(s: &str) -> R<Expr> {
-    let mut p = Parser::new(s, false);
+    parse_expr_in(Grammar::Sketch, s)
+}
+
+pub fn parse_expr_in(g: Grammar, s: &str) -> R<Expr> {
+    let mut p = Parser::new(g, s, false);
     let e = p.expr()?;
     p.end()?;
     Ok(e)
 }
 
 pub fn parse_stmt(s: &str) -> R<Stmt> {
-    let mut p = Parser::new(s, false);
+    parse_stmt_in(Grammar::Sketch, s)
+}
+
+pub fn parse_stmt_in(g: Grammar, s: &str) -> R<Stmt> {
+    let mut p = Parser::new(g, s, false);
     let st = p.stmt()?;
     p.end()?;
     Ok(st)
 }
 
 pub fn parse_template(s: &str) -> R<Template> {
-    let mut p = Parser::new(s, true);
+    parse_template_in(Grammar::Sketch, s)
+}
+
+pub fn parse_template_in(g: Grammar, s: &str) -> R<Template> {
+    let mut p = Parser::new(g, s, true);
     p.template_body(None)
 }
 
 /// `"c in conn"`: the variable and the index.
 pub fn parse_binding(s: &str) -> R<(String, String)> {
-    let mut p = Parser::new(s, false);
+    let mut p = Parser::new(Grammar::Sketch, s, false);
     let b = p.binding()?;
     p.end()?;
     Ok(b)
@@ -146,7 +181,7 @@ pub fn parse_binding(s: &str) -> R<(String, String)> {
 /// `client(c)`, `cache`, `reconciler`: a name with an optional argument, as an actor or a
 /// run is written.
 pub fn parse_ref(s: &str) -> R<RunRef> {
-    let mut p = Parser::new(s, false);
+    let mut p = Parser::new(Grammar::Sketch, s, false);
     let r = p.run_ref()?;
     p.end()?;
     Ok(r)
@@ -163,15 +198,17 @@ struct Parser<'a> {
     b: &'a [u8],
     pos: usize,
     in_template: bool,
+    library: bool,
 }
 
 impl<'a> Parser<'a> {
-    fn new(s: &'a str, in_template: bool) -> Self {
+    fn new(g: Grammar, s: &'a str, in_template: bool) -> Self {
         Parser {
             s,
             b: s.as_bytes(),
             pos: 0,
             in_template,
+            library: g == Grammar::Library,
         }
     }
 
@@ -418,10 +455,12 @@ impl<'a> Parser<'a> {
             return self.err(self.pos, "expected an expression, found the end");
         };
         if c.is_ascii_digit() {
-            return self.err(
-                self.pos,
-                "no numbers: the language has no arithmetic and no order on indices",
-            );
+            let reason = if self.library {
+                "no numbers in the file: a number is a constant of the problem"
+            } else {
+                "no numbers: the language has no arithmetic and no order on indices"
+            };
+            return self.err(self.pos, reason);
         }
         match self.peek_op() {
             Some("(") => {
@@ -459,6 +498,27 @@ impl<'a> Parser<'a> {
                     var,
                     index,
                     body: Box::new(body),
+                }
+            }
+            "more" if self.library && self.peek_op() == Some("(") => {
+                self.pos += 1;
+                let x = self.expr()?;
+                self.expect_op(")")?;
+                ExprKind::More(Box::new(x))
+            }
+            "sum" if self.library && self.peek_word().is_some_and(|w| w != "in") => {
+                let (var, index) = self.binding()?;
+                let cond = if self.eat_word("if") {
+                    Some(Box::new(self.expr()?))
+                } else {
+                    None
+                };
+                self.expect_op(":")?;
+                ExprKind::Sum {
+                    var,
+                    index,
+                    cond,
+                    body: Box::new(self.atom()?),
                 }
             }
             "running" | "at_first" | "at" if self.peek_op() == Some("(") => {
@@ -594,6 +654,11 @@ impl<'a> Parser<'a> {
             }
             Some(_) => {
                 let target = self.expect_word("a name")?;
+                if self.library && self.eat_op("(") {
+                    let arg = self.expr()?;
+                    self.expect_op(")")?;
+                    return Ok(Stmt::Call(target, arg));
+                }
                 let index = if self.eat_op("[") {
                     let i = self.expr()?;
                     self.expect_op("]")?;
@@ -638,9 +703,12 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 }
+                // A library also writes a brace as text: `\\{`.
                 b'\\'
                     if quote.is_some()
-                        && matches!(self.b.get(self.pos + 1), Some(b'\'' | b'\\')) =>
+                        && matches!(self.b.get(self.pos + 1), Some(b'\'' | b'\\'))
+                        || self.library
+                            && matches!(self.b.get(self.pos + 1), Some(b'{' | b'}')) =>
                 {
                     text.push_str(&self.s[from..self.pos]);
                     text.push(self.b[self.pos + 1] as char);

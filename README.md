@@ -1310,6 +1310,10 @@ tests/sketch_presence.rs  The presence sketch's findings, one test each
 src/sketch_lang.rs     Sketch files: the expression, statement and template language (docs/sketch-format.md)
 src/sketch_file.rs     Sketch files: reading, typing and checking; `keel sketch check <file>` lists every error with its field path
 src/sketch_interp.rs   Sketch files: the interpreter; `keel sketch <file>` runs every design against the file's scenarios, `--design <code>` one design
+library/keel.json      Primitives of the catalogue as declarations: the outbox, its relay and the consumer. Read by tests only for now
+src/library.rs         Links a design to a library, and deduces what can fail (docs/sketch-format.md, section 16)
+tests/primitives.rs    The library against src/model.rs: the same steps out of every state
+tests/library_engine.rs  The engine of the libraries, on a made-up one
 src/sketch_ways.rs     Sketch files: the hypotheses no source settles, explored both ways (CONDITIONAL); sources and export
 src/sketch_predictions.rs  Sketch files: frozen predictions, read against the sketch and compared with its verdicts
 tests/sketch_ways.rs   Sketch files: both ways, sources, export, wrong ends and predictions, against the native command

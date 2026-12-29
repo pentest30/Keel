@@ -552,7 +552,8 @@ impl Hypothesis {
             H::BatchReadIsolated | H::BatchProcessIsolated => {
                 d.batched.iter().any(|c| c.in_design(d))
             }
-            H::ConsumerDedupKept => d.dedup == crate::protocol::Dedup::Atomic,
+            // A record is made only when a message is consumed.
+            H::ConsumerDedupKept => publishes && d.dedup == crate::protocol::Dedup::Atomic,
             H::FifoPerKeyConsumer => p.requirements.tracks_order() && publishes,
             H::FairProgress => true,
         }

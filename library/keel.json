@@ -1,0 +1,201 @@
+{
+  "format": 2,
+  "library": "keel",
+  "note": "The primitives of Keel's catalogue, as declarations. src/model.rs is the reference: tests/primitives.rs compares the two, step by step. What can fail is not written here: src/library.rs deduces it from the operations and the stores.",
+  "index": [{ "name": "op", "show": "op{n}" }],
+  "enums": [{ "name": "row", "values": ["absent", "pending", "sent", "given_up"] }],
+  "constants": [
+    { "name": "stock", "type": "number", "note": "units on each aggregate" },
+    { "name": "quantity", "type": "op -> number", "note": "units asked by each operation" },
+    { "name": "key", "type": "op -> key", "note": "its aggregate" }
+  ],
+  "settings": [
+    "decides_in_database",
+    "dedup",
+    "tracks_order",
+    "per_key_order",
+    "per_key_convergence",
+    "client_retries",
+    "db_rollback",
+    "broker_unavailable",
+    "dedup_expiry"
+  ],
+  "hypotheses": [
+    "commit_replay_is_noop",
+    "commit_outcome_known",
+    "commit_errors_propagate",
+    "send_outcome_known",
+    "relay_marks_only_sent_rows",
+    "relay_loses_only_in_outage",
+    "consumer_dedup_kept",
+    "consumer_redelivers_failures"
+  ],
+  "stores": [
+    { "name": "database", "refuses": "db_rollback", "outcome_known": "commit_outcome_known" },
+    { "name": "broker", "refuses": "broker_unavailable", "outcome_known": "send_outcome_known" },
+    { "name": "consumer_database", "refuses": "db_rollback" }
+  ],
+  "state": [
+    { "name": "authorized", "type": "op -> bool", "in": "authority" },
+    { "name": "rank", "type": "op -> ordinal?", "in": "authority", "per": "key", "note": "the order of the decisions of one aggregate" },
+    { "name": "id_done", "type": "op -> bool", "in": "database", "note": "the operation id is committed" },
+    { "name": "effect_in_db", "type": "op -> bool", "in": "database" },
+    { "name": "row", "type": "op -> row", "in": "database", "note": "the outbox row" },
+    { "name": "change", "type": "op -> bool", "in": "database", "note": "the change history" },
+    { "name": "published", "type": "op -> count", "in": "broker" },
+    { "name": "consumed", "type": "op -> count", "in": "broker" },
+    { "name": "effects", "type": "op -> count", "in": "consumer_database" },
+    { "name": "seen", "type": "op -> bool", "in": "consumer_database" },
+    { "name": "applied", "type": "op -> count", "in": "facts", "note": "times the business transaction committed" },
+    { "name": "stale_delivery", "type": "op -> bool", "in": "facts", "note": "published after a later decision of its aggregate, and the consumer applies it" },
+    { "name": "last_applied", "type": "op -> bool", "in": "facts", "note": "the copy its aggregate's consumer applies last" }
+  ],
+  "derived": [
+    { "name": "available", "for": "e in op",
+      "value": "stock - sum f in op if authorized[f] && key[f] == key[e]: quantity[f]" },
+    { "name": "earlier_unpublished", "for": "e in op",
+      "note": "a decision of the same aggregate made before is not visible, and a relay can still send it",
+      "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && published[f] == zero && row[f] != given_up)" },
+    { "name": "earlier_pending", "for": "e in op",
+      "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && row[f] == pending)" },
+    { "name": "seen_expires", "value": "dedup_expiry || !consumer_dedup_kept" }
+  ],
+  "defs": [
+    { "def": "authorize(e in op)", "do": [
+        "if !authorized[e] && tracks_order: rank[e] = new",
+        "authorized[e] = true"
+    ] },
+    { "def": "publish(e in op)", "do": [
+        "if per_key_order && !dedup && rank[e] != none && (exists f in op: f != e && key[f] == key[e] && published[f] > zero && rank[f] != none && rank[f] > rank[e]): stale_delivery[e] = true",
+        "if per_key_convergence && (!dedup || published[e] == zero || seen_expires): last_applied[{f in op | key[f] == key[e] && f != e}] = false",
+        "if per_key_convergence && (!dedup || published[e] == zero || seen_expires): last_applied[e] = true",
+        "published[e] = more(published[e])"
+    ] }
+  ],
+  "primitives": [
+    { "name": "db_commit",
+      "params": ["check", "effect", "outbox", "history", "swallows_errors"],
+      "text": { "refused": "DB_COMMIT rolls back (nothing persisted)" },
+      "cases": [
+        { "when": "id_done[self] && commit_replay_is_noop",
+          "asks": "database",
+          "label": "DB_COMMIT skipped: operation id already committed" },
+        { "when": "check && available[self] < quantity[self]",
+          "asks": "database",
+          "do": ["request[self] = rejected"],
+          "label": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT rejected by in-transaction check (available={available[self]} < {quantity[self]})" },
+        { "operations": [
+            { "in": "database",
+              "do": ["id_done[self] = true", "applied[self] = more(applied[self])"],
+              "writes": [
+                { "if": "decides_in_database", "name": "A", "always": true, "do": ["authorize(self)"] },
+                { "if": "effect", "name": "D", "do": ["effect_in_db[self] = true"] },
+                { "if": "outbox", "name": "outbox row", "do": ["row[self] = pending"] },
+                { "if": "history", "name": "change history", "do": ["change[self] = true"] }
+              ],
+              "on_write_error": [
+                { "when": "swallows_errors || !commit_errors_propagate",
+                  "then": "ignore",
+                  "text": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT: a write fails, the error is swallowed and the transaction commits {nothing_done ? 'nothing' : '[{done}]'} without [{lost}]",
+                  "unknown": "{label}; the handler sees a failure (response lost)" }
+              ] }
+          ],
+          "label": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT commits [{done}]",
+          "text": { "unknown": "{label}, but the handler sees a failure (response lost)" } }
+      ] },
+    { "name": "publish",
+      "operations": [{ "in": "broker", "do": ["publish(self)"] }],
+      "label": "PUBLISH accepted [P]",
+      "text": {
+        "refused": "PUBLISH fails: broker unavailable (no recovery record)",
+        "unknown": "{label}, but the handler sees a failure (response lost)"
+      } }
+  ],
+  "workers": [
+    { "name": "outbox_relay",
+      "params": ["ordered", "positional", "unconfirmed", "gives_up"],
+      "let": ["let held = positional && earlier_pending[self]"],
+      "guard": "row[self] == pending && !(ordered && earlier_unpublished[self]) && !(held && published[self] > zero)",
+      "text": { "cut": {
+        "lost_ack": "RELAY outbox row -> broker, ACK lost (row stays pending)",
+        "crash": "RELAY outbox row -> broker, relay crashes before marking it (row stays pending)" } },
+      "outcomes": [
+        { "operations": [
+            { "in": "broker",
+              "do": ["publish(self)"],
+              "refuses": "broker_unavailable || !relay_loses_only_in_outage",
+              "on_error": [
+                { "when": "unconfirmed && !held", "then": "ignore", "loses": "relay_unconfirmed",
+                  "text": "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent" },
+                { "when": "gives_up && !held", "do": ["row[self] = given_up"], "loses": "relay_gives_up",
+                  "text": "RELAY outbox row: every retry fails (broker unavailable), row marked failed and never sent again" }
+              ] },
+            { "in": "database", "do": ["if !held: row[self] = sent"] }
+          ],
+          "label": "RELAY outbox row -> broker, ACK received{held ? '; position held at an earlier row' : ''} [P]" },
+        { "for": "f in op",
+          "when": "!relay_marks_only_sent_rows && !held && f != self && row[f] == pending",
+          "fair": false,
+          "note": "the mark covers a range, a batch, or a watermark that a late commit fell behind",
+          "operations": [
+            { "in": "broker",
+              "do": ["publish(self)"],
+              "refuses": "broker_unavailable || !relay_loses_only_in_outage",
+              "on_error": [
+                { "when": "unconfirmed", "then": "ignore", "loses": "relay_unconfirmed",
+                  "text": "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent; the range it marks sent also covers {f}'s row, never sent" }
+              ] },
+            { "in": "database", "do": ["row[self] = sent", "row[f] = sent"] }
+          ],
+          "label": "RELAY outbox row -> broker, ACK received [P]; the range it marks sent also covers {f}'s row, never sent" }
+      ] },
+    { "name": "outbox_cleanup",
+      "params": ["require_sent"],
+      "outcomes": [
+        { "when": "row[self] == sent",
+          "operations": [{ "in": "database", "do": ["row[self] = absent"] }],
+          "label": "EXPIRE sent outbox row" },
+        { "when": "!require_sent && (row[self] == pending || row[self] == given_up)",
+          "loses": "expiry_before_done",
+          "operations": [{ "in": "database", "do": ["row[self] = absent"] }],
+          "label": "EXPIRE UNSENT outbox row" }
+      ] }
+  ],
+  "consumer": {
+    "name": "consumer",
+    "params": ["acks_failures"],
+    "guard": "published[self] > consumed[self]",
+    "cases": [
+      { "when": "dedup && seen[self]",
+        "operations": [{ "in": "broker", "do": ["consumed[self] = more(consumed[self])"] }],
+        "label": "CONSUME: duplicate id detected, ACK (no effect)" },
+      { "operations": [
+          { "in": "consumer_database",
+            "do": ["effects[self] = more(effects[self])", "if dedup: seen[self] = true"],
+            "on_error": [
+              { "when": "acks_failures || !consumer_redelivers_failures", "then": "ignore", "loses": "consumer_acks_failures",
+                "text": "CONSUME: handler fails, {dedup ? '\\{record id + effect\\} rolled back, ' : ''}ACK sent anyway (copy dropped{dedup ? '' : ', no effect'})" }
+            ] },
+          { "in": "broker", "do": ["consumed[self] = more(consumed[self])"] }
+        ],
+        "label": "CONSUME: {dedup ? 'atomic \\{record id + business effect\\}' : 'business effect'} + ACK [N+1]",
+        "text": { "cut": {
+          "lost_ack": "CONSUME: {dedup ? 'atomic \\{record id + effect\\}, ACK lost -> redelivery' : 'business effect, ACK lost -> redelivery [N+1]'}",
+          "crash": "CONSUME: {dedup ? 'atomic \\{record id + effect\\}, consumer crashes before its ACK -> redelivery' : 'business effect, consumer crashes before its ACK -> redelivery [N+1]'}" } } }
+    ]
+  },
+  "environment": [
+    { "name": "dedup_retention",
+      "guard": "seen_expires && seen[self]",
+      "fair": false,
+      "operations": [{ "in": "consumer_database", "do": ["seen[self] = false"] }],
+      "label": "consumer dedup record expires (retention lapsed)" }
+  ],
+  "client": {
+    "name": "client",
+    "guard": "client_retries && (request[self] == failed || request[self] == crashed)",
+    "do": ["request[self] = running"],
+    "fair": false,
+    "label": "client retries with the same operation id"
+  }
+}

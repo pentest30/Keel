@@ -1,0 +1,891 @@
+//! The primitives of `library/keel.json` against `src/model.rs`: the same steps out of
+//! every state, in the same order, with the same texts, the same fairness and the same next
+//! states (slice 1 of docs/superpowers/specs/2026-12-23-declarative-primitives-design.md).
+
+use keel::catalog;
+use keel::exceptions::Behavior;
+use keel::explore::System;
+use keel::hypotheses::Hypothesis;
+use keel::library::{self, Design, Element, Library, Linked, Setup};
+use keel::model::{self, HandlerStatus, Row, State, Transition};
+use keel::protocol::{Dedup, Protocol, Step, Worker};
+use keel::spec::{Authority, Problem};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::OnceLock;
+
+fn text() -> &'static str {
+    include_str!("../library/keel.json")
+}
+
+fn keel() -> &'static Library {
+    static LIB: OnceLock<Library> = OnceLock::new();
+    LIB.get_or_init(|| library::read(text()).unwrap_or_else(|e| panic!("{e:#?}")))
+}
+
+// ---------------------------------------------------------------- the translation
+
+/// A step or a worker as the library names it: the name of its JSON, and its fields.
+fn element(v: Value, tag: &str) -> Element {
+    let o = v.as_object().unwrap();
+    Element {
+        name: o[tag].as_str().unwrap().to_string(),
+        params: o
+            .iter()
+            .filter(|(k, _)| *k != tag)
+            .map(|(k, v)| (k.clone(), v.as_bool().unwrap()))
+            .collect(),
+    }
+}
+
+fn design(d: &Protocol) -> Design {
+    let json = |x: serde_json::Result<Value>| x.unwrap();
+    Design {
+        steps: d
+            .steps
+            .iter()
+            .map(|s| element(json(serde_json::to_value(s)), "primitive"))
+            .collect(),
+        workers: d
+            .workers
+            .iter()
+            .map(|w| element(json(serde_json::to_value(w)), "worker"))
+            .collect(),
+        consumer: Element {
+            name: "consumer".into(),
+            params: BTreeMap::from([("acks_failures".into(), d.acks_failures)]),
+        },
+    }
+}
+
+fn setup(p: &Problem, d: &Protocol) -> Setup {
+    let q = &p.domain.quantities;
+    let f = &p.failures;
+    let r = &p.requirements;
+    let settings = [
+        ("decides_in_database", d.authority == Authority::Database),
+        ("dedup", d.dedup == Dedup::Atomic),
+        ("tracks_order", r.tracks_order()),
+        ("per_key_order", r.per_key_order),
+        ("per_key_convergence", r.per_key_convergence),
+        ("client_retries", f.client_retries),
+        ("db_rollback", f.db_rollback),
+        ("broker_unavailable", f.broker_unavailable),
+        ("dedup_expiry", f.dedup_expiry),
+    ];
+    let lib: Value = serde_json::from_str(text()).unwrap();
+    let hypotheses = lib["hypotheses"].as_array().unwrap().iter().map(|h| {
+        let h = h.as_str().unwrap();
+        let known = Hypothesis::parse(h).unwrap_or_else(|| panic!("no hypothesis '{h}'"));
+        (h.to_string(), p.assumes(known))
+    });
+    Setup {
+        ops: q.len(),
+        constants: BTreeMap::from([
+            ("stock".into(), vec![i32::from(p.domain.stock)]),
+            ("quantity".into(), q.iter().map(|&x| i32::from(x)).collect()),
+            (
+                "key".into(),
+                (0..q.len()).map(|e| i32::from(p.domain.key(e))).collect(),
+            ),
+        ]),
+        settings: settings.map(|(k, v)| (k.to_string(), v)).into(),
+        hypotheses: hypotheses.collect(),
+        left_out: p.excepted.iter().map(|b| b.key().to_string()).collect(),
+        lost_acks: f.lost_acks,
+        max_crashes: f.max_crashes,
+        active: None,
+    }
+}
+
+fn state(p: &Problem, l: &Linked, s: &[u8]) -> State {
+    let mut out = State::initial(p);
+    out.crashes = s[s.len() - 1];
+    for e in 0..out.durable.len() {
+        let get = |name: &str| l.value(s, name, e);
+        let is = |name: &str| get(name) != 0;
+        let d = &mut out.durable[e];
+        d.authorized = is("authorized");
+        d.seq = get("rank");
+        d.db_txn = is("id_done");
+        d.db_effect = is("effect_in_db");
+        d.outbox = [Row::Absent, Row::Pending, Row::Sent, Row::Failed][usize::from(get("row"))];
+        d.history = is("change");
+        d.published = get("published");
+        d.consumed = get("consumed");
+        d.effects = get("effects");
+        d.dedup = is("seen");
+        d.db_applied = get("applied");
+        d.stale_delivery = is("stale_delivery");
+        d.last_applied = is("last_applied");
+        let v = &mut out.volatile[e];
+        v.pc = get("(position)");
+        v.status = [
+            HandlerStatus::Running,
+            HandlerStatus::Completed,
+            HandlerStatus::Rejected,
+            HandlerStatus::Failed,
+            HandlerStatus::Crashed,
+        ][usize::from(get("request"))];
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the comparison
+
+/// Which steps are compared, and followed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// Those of the request: its program, its client, and the crash.
+    Request,
+    /// All of them.
+    Whole,
+}
+
+impl Part {
+    fn has(self, label: &str) -> bool {
+        let text = label.split_once(": ").map_or(label, |(_, t)| t);
+        let others = ["RELAY", "EXPIRE", "CONSUME", "consumer dedup"];
+        match self {
+            Part::Request => !others.iter().any(|o| text.starts_with(o)),
+            Part::Whole => true,
+        }
+    }
+}
+
+fn same_graph(p: &Problem, d: &Protocol, part: Part, limit: usize) -> Result<usize, String> {
+    same_graph_of(keel(), p, d, part, None, limit)
+}
+
+fn same_graph_of(
+    lib: &Library,
+    p: &Problem,
+    d: &Protocol,
+    part: Part,
+    active: Option<&[bool]>,
+    limit: usize,
+) -> Result<usize, String> {
+    same_graph_towards(lib, p, d, part, active, limit, &|_| 0).map(|read| read[0])
+}
+
+/// Walks both graphs together, at most `limit` states, and says where they differ first.
+/// Two states of the library must not be one state of the model. Only the operations in
+/// `active` act (all when `None`). The states of the highest `score` are read first; returns
+/// how many were read, per score.
+fn same_graph_towards(
+    lib: &Library,
+    p: &Problem,
+    d: &Protocol,
+    part: Part,
+    active: Option<&[bool]>,
+    limit: usize,
+    score: &dyn Fn(&State) -> usize,
+) -> Result<Vec<usize>, String> {
+    let mut setup = setup(p, d);
+    setup.active = active.map(<[bool]>::to_vec);
+    let l = lib
+        .link(&design(d), &setup)
+        .map_err(|e| format!("{}: {e}", d.id))?;
+    let init = l.initial();
+    if state(p, &l, &init) != State::initial(p) {
+        return Err(format!("{}: another initial state", d.id));
+    }
+    let mut of: HashMap<State, Box<[u8]>> = HashMap::from([(State::initial(p), init.clone())]);
+    // Per score, in the order found.
+    let mut queue = vec![VecDeque::from([init])];
+    let mut read = vec![0];
+    while let Some(s) = queue.iter_mut().rev().find_map(VecDeque::pop_front) {
+        if read.iter().sum::<usize>() == limit {
+            break;
+        }
+        let from = state(p, &l, &s);
+        let k = score(&from);
+        if read.len() <= k {
+            read.resize(k + 1, 0);
+        }
+        read[k] += 1;
+        let mut mine = Vec::new();
+        l.successors(&s, &mut mine);
+        if let Some(e) = l.error() {
+            return Err(format!("{}: {e}", d.id));
+        }
+        mine.retain(|x| part.has(&x.label));
+        let mut theirs = model::successors_of(p, d, &from, active);
+        theirs.retain(|x| part.has(&x.label));
+        let show = |fair: bool, label: &str| format!("{}{label}", if fair { "  " } else { "~ " });
+        for k in 0..mine.len().max(theirs.len()) {
+            let (a, b) = (mine.get(k), theirs.get(k));
+            let same = match (a, b) {
+                (Some(a), Some(b)) => {
+                    a.label == b.label && a.fair == b.fair && state(p, &l, &a.next) == b.next
+                }
+                _ => false,
+            };
+            if !same {
+                return Err(format!(
+                    "{}: step {k} out of {from:?}\n library: {}\n model:   {}\n all library: {:#?}\n all model: {:#?}\n next library: {:?}\n next model: {:?}",
+                    d.id,
+                    a.map_or("nothing".into(), |a| show(a.fair, &a.label)),
+                    b.map_or("nothing".into(), |b| show(b.fair, &b.label)),
+                    mine.iter()
+                        .map(|x| show(x.fair, &x.label))
+                        .collect::<Vec<_>>(),
+                    theirs
+                        .iter()
+                        .map(|x: &Transition| show(x.fair, &x.label))
+                        .collect::<Vec<_>>(),
+                    a.map(|a| state(p, &l, &a.next)),
+                    b.map(|b| &b.next),
+                ));
+            }
+        }
+        for (a, b) in mine.into_iter().zip(theirs) {
+            match of.get(&b.next) {
+                Some(x) if *x == a.next => {}
+                Some(x) => {
+                    return Err(format!(
+                        "{}: two states of the library are {:?}\n {x:?}\n {:?}",
+                        d.id, b.next, a.next
+                    ));
+                }
+                None => {
+                    let k = score(&b.next);
+                    if queue.len() <= k {
+                        queue.resize_with(k + 1, VecDeque::new);
+                    }
+                    of.insert(b.next, a.next.clone());
+                    queue[k].push_back(a.next);
+                }
+            }
+        }
+    }
+    Ok(read)
+}
+
+// ---------------------------------------------------------------- the problems
+
+/// The reference designs of the outbox and of the dual writes, then the same with every
+/// weaker form: an error swallowed, a send not confirmed, a relay that gives up, a consumer
+/// that acknowledges its failures.
+fn designs() -> Vec<Protocol> {
+    let ids = [
+        "dual-write-db-first",
+        "dual-write-publish-first",
+        "outbox",
+        "outbox-no-dedup",
+        "outbox-unsafe-cleanup",
+        "outbox-ordered",
+        "outbox-ordered-no-dedup",
+        "outbox-positional-no-dedup",
+    ];
+    let mut out: Vec<Protocol> = ids.map(|id| catalog::get(id).unwrap()).into();
+    for mut d in out.clone() {
+        d.id += " (weaker)";
+        d.acks_failures = true;
+        for s in &mut d.steps {
+            if let Step::DbCommit {
+                swallows_errors, ..
+            } = s
+            {
+                *swallows_errors = true;
+            }
+        }
+        for w in &mut d.workers {
+            if let Worker::OutboxRelay {
+                unconfirmed,
+                gives_up,
+                ..
+            } = w
+            {
+                *unconfirmed = true;
+                *gives_up = true;
+            }
+        }
+        out.push(d);
+    }
+    out
+}
+
+const SCENARIOS: [&str; 9] = [
+    "db-first",
+    "event-first",
+    "broker-only-db-first",
+    "ordered-db-first",
+    "journal",
+    "journal-db-first",
+    "two-aggregates",
+    "ordered-idempotent",
+    "converging-idempotent",
+];
+
+/// The hypotheses the library declares.
+fn declared() -> Vec<Hypothesis> {
+    let lib: Value = serde_json::from_str(text()).unwrap();
+    let names = lib["hypotheses"].as_array().unwrap().iter();
+    names
+        .map(|h| Hypothesis::parse(h.as_str().unwrap()).unwrap())
+        .collect()
+}
+
+/// Every hypothesis assumed.
+fn assumed(p: &mut Problem) {
+    p.assumes = Hypothesis::ALL.into();
+}
+
+/// The candidates of a synthesis made of the library's primitives only.
+fn candidates(scenario: &str) -> (Problem, Vec<Protocol>) {
+    let p = catalog::scenario(scenario).unwrap();
+    let all = keel::synthesis::enumerate(&p, &p.allowed_authorities, true);
+    let ours = |d: &Protocol| {
+        d.steps
+            .iter()
+            .all(|s| matches!(s, Step::DbCommit { .. } | Step::Publish))
+            && d.workers.iter().all(|w| {
+                matches!(
+                    w,
+                    Worker::OutboxRelay {
+                        skips_aged: false,
+                        ..
+                    } | Worker::OutboxCleanup { .. }
+                )
+            })
+    };
+    let ours = all.candidates.into_iter().filter(ours).collect();
+    (p, ours)
+}
+
+/// Compares every problem with every design, on several threads, and counts the states.
+fn all_compared(problems: &[(String, Problem)], designs: &[Protocol], limit: usize) -> usize {
+    let runs: Vec<_> = problems
+        .iter()
+        .flat_map(|p| designs.iter().map(move |d| (p, d)))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut states = 0;
+        while let Some(((what, p), d)) =
+            runs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            states +=
+                same_graph(p, d, Part::Whole, limit).unwrap_or_else(|e| panic!("{what}: {e}"));
+        }
+        states
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).sum()
+    })
+}
+
+/// Every failure on. Without the hypotheses, but `message_ids_unique` (slice 4).
+fn worst(scenario: &str, assumed: bool) -> Problem {
+    let mut p = catalog::scenario(scenario).unwrap();
+    p.failures.max_crashes = 1;
+    p.failures.client_retries = true;
+    p.failures.lost_acks = true;
+    p.failures.db_rollback = true;
+    p.failures.broker_unavailable = true;
+    if !assumed {
+        p.assumes.retain(|h| *h == Hypothesis::MessageIdsUnique);
+    }
+    p.assumes.insert(Hypothesis::MessageIdsUnique);
+    p
+}
+
+/// `publish`, and the 32 commits.
+fn request_steps() -> Vec<Step> {
+    let bit = |k: u32, b: u32| k >> b & 1 == 1;
+    let commits = (0..32).map(|k| Step::DbCommit {
+        check: bit(k, 0),
+        effect: bit(k, 1),
+        outbox: bit(k, 2),
+        history: bit(k, 3),
+        swallows_errors: bit(k, 4),
+    });
+    std::iter::once(Step::Publish).chain(commits).collect()
+}
+
+/// A design of these steps, and nothing else.
+fn of_steps(steps: Vec<Step>) -> Protocol {
+    let mut d = catalog::get("dual-write-db-first").unwrap();
+    d.id = format!("{steps:?}");
+    d.steps = steps;
+    d
+}
+
+/// Every list of one or two steps among `steps`.
+fn lists(steps: &[Step]) -> Vec<Protocol> {
+    let one = steps.iter().map(|&a| vec![a]);
+    let two = steps
+        .iter()
+        .flat_map(|&a| steps.iter().map(move |&b| vec![a, b]));
+    one.chain(two).map(of_steps).collect()
+}
+
+fn compared(p: &Problem, designs: &[Protocol], part: Part, limit: usize) -> usize {
+    let one = |d| same_graph(p, d, part, limit).unwrap_or_else(|e| panic!("{e}"));
+    designs.iter().map(one).sum()
+}
+
+/// Explores each design once, with the Rust model or with the library: the states and the
+/// steps.
+fn explore_all(runs: &[(Problem, Protocol)], library: bool) -> (usize, usize) {
+    let limit = 1_200_000;
+    let mut size = (0, 0);
+    for (p, d) in runs {
+        let (states, steps) = if library {
+            let l = keel().link(&design(d), &setup(p, d)).unwrap();
+            let g = keel::explore::explore_system(&l, limit, &|_| false);
+            assert_eq!(l.error(), None);
+            (g.states.len(), g.transitions)
+        } else {
+            let g = keel::explore::explore(p, d, limit);
+            (g.states.len(), g.transitions)
+        };
+        size = (size.0 + states, size.1 + steps);
+    }
+    size
+}
+
+/// The time to explore each design once with each version, by turns: the medians of
+/// `rounds`, and their ratio.
+fn measure(what: &str, runs: &[(Problem, Protocol)], rounds: usize) {
+    let mut times = [Vec::new(), Vec::new()];
+    let mut sizes = [(0, 0); 2];
+    for _ in 0..rounds {
+        for (k, times) in times.iter_mut().enumerate() {
+            let start = std::time::Instant::now();
+            sizes[k] = explore_all(runs, k == 1);
+            times.push(start.elapsed().as_secs_f64());
+        }
+    }
+    assert_eq!(sizes[0], sizes[1], "{what}: not the same graphs");
+    let [rust, library] = times.map(|mut t| {
+        t.sort_by(f64::total_cmp);
+        t[t.len() / 2]
+    });
+    let (states, steps) = sizes[0];
+    println!(
+        "{what}: {} designs, {states} states, {steps} steps: Rust {rust:.2} s, library {library:.2} s, ratio {:.2}",
+        runs.len(),
+        library / rust
+    );
+}
+
+// ---------------------------------------------------------------- the tests
+
+/// The two dual writes, and every list of one or two steps among a send and the 32 commits.
+#[test]
+fn commits_and_sends_give_the_same_steps() {
+    let steps = request_steps();
+    let mut all: Vec<Protocol> = ["dual-write-db-first", "dual-write-publish-first"]
+        .map(|id| catalog::get(id).unwrap())
+        .into();
+    all.extend(lists(&steps));
+    assert_eq!(all.len(), 2 + 33 + 33 * 33);
+    let states = compared(&worst("ordered-db-first", false), &all, Part::Request, 400);
+    assert!(states > 100_000, "{states} states only");
+}
+
+/// The same steps with the hypotheses, and on another problem.
+#[test]
+fn one_commit_or_send_on_other_problems() {
+    let mut one: Vec<Protocol> = request_steps().iter().map(|&s| of_steps(vec![s])).collect();
+    one.extend(
+        ["dual-write-db-first", "dual-write-publish-first"].map(|id| catalog::get(id).unwrap()),
+    );
+    for (scenario, assumed) in [
+        ("ordered-db-first", true),
+        ("db-first", false),
+        ("db-first", true),
+    ] {
+        let p = worst(scenario, assumed);
+        let states = compared(&p, &one, Part::Request, 400);
+        assert!(
+            states > 1_000,
+            "{scenario}, {assumed}: {states} states only"
+        );
+    }
+}
+
+fn of(scenario: &str) -> Vec<(Problem, Protocol)> {
+    let (p, all) = candidates(scenario);
+    all.into_iter().map(|d| (p.clone(), d)).collect()
+}
+
+/// The commits alone: no send, so no consumer step in either graph.
+#[test]
+#[ignore = "a measure: cargo test --release --test primitives measure_commits -- --ignored --nocapture"]
+fn measure_commits() {
+    let p = worst("ordered-db-first", false);
+    let all = lists(&request_steps()[1..]).into_iter().step_by(20);
+    let runs: Vec<_> = all.map(|d| (p.clone(), d)).collect();
+    measure("commits", &runs, 5);
+}
+
+#[test]
+#[ignore = "a measure: cargo test --release --test primitives measure_db_first -- --ignored --nocapture"]
+fn measure_db_first() {
+    measure("db-first", &of("db-first"), 5);
+}
+
+#[test]
+#[ignore = "a measure: cargo test --release --test primitives measure_ordered -- --ignored --nocapture"]
+fn measure_ordered() {
+    let all: Vec<_> = of("ordered-db-first").into_iter().step_by(4).collect();
+    measure("ordered-db-first, one in four", &all, 5);
+}
+
+/// One version alone, for the memory of its process: `KEEL_LIBRARY=1` for the library.
+#[test]
+#[ignore = "for the memory of a process: see the design document"]
+fn measure_memory() {
+    let library = std::env::var("KEEL_LIBRARY").is_ok();
+    let (p, all) = candidates("ordered-db-first");
+    let size = |d: &Protocol| keel::explore::explore(&p, d, 1_200_000).states.len();
+    let largest = std::env::var("KEEL_DESIGN")
+        .unwrap_or_else(|_| all.iter().max_by_key(|d| size(d)).unwrap().id.clone());
+    let d = all.into_iter().find(|d| d.id == largest).unwrap();
+    println!("{largest}: {:?}", explore_all(&[(p, d)], library));
+}
+
+/// The candidates of two syntheses, to the end of their graphs.
+#[test]
+#[ignore = "long: cargo test --release --test primitives the_candidates -- --ignored --nocapture"]
+fn the_candidates_of_the_syntheses() {
+    for (scenario, count) in [("db-first", 84), ("ordered-db-first", 156)] {
+        let (p, all) = candidates(scenario);
+        assert_eq!(all.len(), count);
+        let states = all_compared(&[(scenario.to_string(), p)], &all, 1_200_000);
+        println!("{scenario}: {states} states");
+    }
+}
+
+/// Each hypothesis set of `the_same_graph_as_the_rust_model`: all, all but one, none.
+fn hypothesis_sets() -> Vec<(String, Problem)> {
+    let mut out = Vec::new();
+    for scenario in SCENARIOS {
+        let mut all = worst(scenario, true);
+        assumed(&mut all);
+        for h in declared() {
+            let mut p = all.clone();
+            p.assumes.remove(&h);
+            out.push((format!("{scenario} without {}", h.key()), p));
+        }
+        out.push((format!("{scenario}, all assumed"), all));
+        out.push((format!("{scenario}, none assumed"), worst(scenario, false)));
+    }
+    out
+}
+
+/// The hypothesis sets with one withdrawn, then the two ends.
+fn split_sets() -> [Vec<(String, Problem)>; 2] {
+    let (ends, one) = hypothesis_sets()
+        .into_iter()
+        .partition(|(what, _)| what.contains(','));
+    [one, ends]
+}
+
+/// The outbox, its relays, its cleanup and its consumer, with every failure on: under all
+/// the hypotheses, without each one, and without any.
+#[test]
+fn the_same_graph_as_the_rust_model() {
+    assert_eq!(designs().len(), 16);
+    let [one, ends] = split_sets();
+    assert_eq!((one.len(), ends.len()), (9 * declared().len(), 18));
+    let states = all_compared(&one, &designs(), 60);
+    let deep = all_compared(&ends, &designs(), 400);
+    assert!(states > 50_000 && deep > 50_000, "{states}, {deep}");
+}
+
+#[test]
+#[ignore = "about 4 minutes: cargo test --release --test primitives deep -- --ignored --nocapture"]
+fn the_same_graph_as_the_rust_model_deep() {
+    let [one, ends] = split_sets();
+    println!(
+        "one withdrawn: {} states",
+        all_compared(&one, &designs(), 60_000)
+    );
+    println!(
+        "all and none: {} states",
+        all_compared(&ends, &designs(), 60_000)
+    );
+}
+
+/// Each failure off, then no crash and three.
+#[test]
+fn the_same_graph_without_each_failure() {
+    let mut all = Vec::new();
+    for scenario in ["db-first", "ordered-db-first"] {
+        let p = worst(scenario, false);
+        let mut with = |what: &str, change: &dyn Fn(&mut Problem)| {
+            let mut p = p.clone();
+            change(&mut p);
+            all.push((format!("{scenario}, {what}"), p));
+        };
+        with("no lost ACK", &|p| p.failures.lost_acks = false);
+        with("no retry", &|p| p.failures.client_retries = false);
+        with("no rollback", &|p| p.failures.db_rollback = false);
+        with("no outage", &|p| p.failures.broker_unavailable = false);
+        with("dedup expiry", &|p| p.failures.dedup_expiry = true);
+        with("no crash", &|p| p.failures.max_crashes = 0);
+        with("no crash, no lost ACK", &|p| {
+            p.failures.max_crashes = 0;
+            p.failures.lost_acks = false;
+        });
+        with("three crashes", &|p| {
+            p.failures.max_crashes = 3;
+            p.failures.lost_acks = false;
+        });
+    }
+    all_compared(&all, &designs(), 300);
+}
+
+/// The documented losses, one by one, then all of them.
+#[test]
+fn the_same_graph_with_each_documented_loss_left_out() {
+    let losses = [
+        Behavior::RelayGivesUp,
+        Behavior::RelayUnconfirmed,
+        Behavior::ExpiryBeforeDone,
+        Behavior::ConsumerAcksFailures,
+    ];
+    let mut all = Vec::new();
+    for assumes in [true, false] {
+        let p = worst("ordered-db-first", assumes);
+        for b in losses {
+            let mut p = p.clone();
+            p.excepted.insert(b);
+            all.push((format!("{} left out", b.key()), p));
+        }
+        let mut p = p.clone();
+        p.excepted = losses.into();
+        all.push(("all left out".into(), p));
+    }
+    all_compared(&all, &designs(), 400);
+}
+
+/// Three operations: the order of the steps over the operations shows.
+#[test]
+fn the_same_graph_with_three_operations() {
+    let mut all = Vec::new();
+    for (what, keys) in [("one aggregate", vec![]), ("two aggregates", vec![0, 1, 0])] {
+        let mut p = worst("ordered-db-first", false);
+        p.domain.quantities = vec![1, 2, 1];
+        p.domain.keys = keys;
+        all.push((what.to_string(), p));
+    }
+    all_compared(&all, &designs(), 400);
+}
+
+/// The rows waiting to be sent.
+fn pending(s: &State) -> usize {
+    s.durable
+        .iter()
+        .filter(|d| d.outbox == Row::Pending)
+        .count()
+}
+
+/// Three rows waiting: there the relay marks a range that skips a row, and the order in
+/// which it lists its failures shows. A walk from the start does not go that far.
+#[test]
+fn three_rows_waiting() {
+    for keys in [vec![], vec![0, 1, 0]] {
+        let mut p = worst("ordered-db-first", false);
+        p.domain.stock = 10;
+        p.domain.quantities = vec![1, 2, 1];
+        p.domain.keys = keys;
+        for d in designs() {
+            let read = same_graph_towards(keel(), &p, &d, Part::Whole, None, 400, &pending)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let relay = |w: &Worker| matches!(w, Worker::OutboxRelay { .. });
+            assert!(
+                !d.workers.iter().any(relay) || read.get(3).is_some_and(|&n| n > 50),
+                "{}: {read:?}",
+                d.id
+            );
+        }
+    }
+}
+
+/// The last crash allowed, whatever the limit: after it no step is a crash.
+#[test]
+fn as_many_crashes_as_allowed() {
+    for max in [1, 3] {
+        let mut p = worst("db-first", false);
+        p.failures.max_crashes = max;
+        let crashes = |s: &State| usize::from(s.crashes);
+        for d in designs() {
+            let read = same_graph_towards(keel(), &p, &d, Part::Whole, None, 400, &crashes)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let last = read.get(usize::from(max)).copied();
+            assert!(last.is_some_and(|n| n > 50), "{}: {read:?}", d.id);
+        }
+    }
+}
+
+/// The operations of one aggregate only.
+#[test]
+fn the_same_graph_for_one_aggregate_group() {
+    let p = worst("two-aggregates", false);
+    let groups = keel::verify::aggregate_groups(&p).unwrap();
+    assert!(groups.len() > 1);
+    for g in &groups {
+        let active: Vec<bool> = (0..p.domain.quantities.len())
+            .map(|e| g.contains(&e))
+            .collect();
+        for d in designs() {
+            same_graph_of(keel(), &p, &d, Part::Whole, Some(&active), 400)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+}
+
+/// One changed word per primitive: the comparison sees each.
+#[test]
+fn a_changed_declaration_is_seen() {
+    let changes = [
+        (
+            "the commit forgets the row",
+            "\"do\": [\"row[self] = pending\"]",
+            "\"do\": []",
+            "outbox",
+        ),
+        (
+            "the send adds no copy",
+            "\"published[e] = more(published[e])\"",
+            "\"published[e] = published[e]\"",
+            "dual-write-db-first",
+        ),
+        (
+            "the relay marks nothing",
+            "\"if !held: row[self] = sent\"",
+            "\"if held: row[self] = sent\"",
+            "outbox",
+        ),
+        (
+            "the cleanup takes pending rows",
+            "\"when\": \"!require_sent && (row",
+            "\"when\": \"(row",
+            "outbox",
+        ),
+        (
+            "the consumer records no id",
+            "\"if dedup: seen[self] = true\"",
+            "\"if !dedup: seen[self] = true\"",
+            "outbox",
+        ),
+    ];
+    let p = worst("db-first", false);
+    for (what, from, to, id) in changes {
+        assert_eq!(text().matches(from).count(), 1, "{what}");
+        let lib =
+            library::read(&text().replace(from, to)).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let d = catalog::get(id).unwrap();
+        same_graph(&p, &d, Part::Whole, 400).unwrap();
+        let e = same_graph_of(&lib, &p, &d, Part::Whole, None, 400).expect_err(what);
+        assert!(
+            e.contains(": step ") && e.contains("next model"),
+            "{what}: {e}"
+        );
+    }
+}
+
+/// The hypotheses that apply to a design are deduced from the declarations: the same as the
+/// ones `Hypothesis::applies` lists by hand.
+#[test]
+fn the_same_hypotheses_apply() {
+    let mut runs: Vec<(Problem, Vec<Protocol>)> = Vec::new();
+    for scenario in SCENARIOS {
+        let mut all = worst(scenario, true);
+        assumed(&mut all);
+        runs.push((all, designs()));
+        runs.push((worst(scenario, false), designs()));
+        runs.push((catalog::scenario(scenario).unwrap(), designs()));
+    }
+    let (p, db_first) = candidates("db-first");
+    let (q, ordered) = candidates("ordered-db-first");
+    assert_eq!((db_first.len(), ordered.len()), (84, 156));
+    runs.extend([(p, db_first), (q, ordered)]);
+    let mut seen = BTreeSet::new();
+    for (p, designs) in &runs {
+        for d in designs {
+            let mine = keel()
+                .link(&design(d), &setup(p, d))
+                .unwrap()
+                .applies()
+                .clone();
+            let theirs: BTreeSet<String> = Hypothesis::ALL
+                .into_iter()
+                .filter(|h| h.modeled() && *h != Hypothesis::MessageIdsUnique && h.applies(p, d))
+                .map(|h| h.key())
+                .collect();
+            assert_eq!(mine, theirs, "{}: {}", p.name, d.id);
+            seen.extend(mine);
+        }
+    }
+    let all: BTreeSet<String> = declared().iter().map(|h| h.key()).collect();
+    assert_eq!(seen, all);
+}
+
+/// The engine reads the declarations, it knows none of them.
+#[test]
+fn the_engine_names_no_primitive() {
+    let lib: Value = serde_json::from_str(text()).unwrap();
+    let mut names = Vec::new();
+    for list in ["primitives", "workers", "environment"] {
+        names.extend(lib[list].as_array().unwrap());
+    }
+    names.extend([&lib["consumer"], &lib["client"]]);
+    let mut words = BTreeSet::new();
+    for e in names {
+        words.insert(e["name"].as_str().unwrap());
+        words.extend(
+            e["params"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        );
+    }
+    for list in ["hypotheses", "settings"] {
+        words.extend(
+            lib[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str),
+        );
+    }
+    // The format's own keys, and two words of any Rust code.
+    for w in ["consumer", "client", "check", "dedup"] {
+        words.remove(w);
+    }
+    assert!(words.contains("outbox_relay") && words.contains("gives_up"));
+    let files = [
+        ("src/library.rs", include_str!("../src/library.rs")),
+        (
+            "src/library/applies.rs",
+            include_str!("../src/library/applies.rs"),
+        ),
+        (
+            "src/sketch_file/library.rs",
+            include_str!("../src/sketch_file/library.rs"),
+        ),
+        (
+            "src/sketch_interp.rs",
+            include_str!("../src/sketch_interp.rs"),
+        ),
+    ];
+    for (file, code) in files {
+        let used: BTreeSet<&str> = code
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
+        let both: Vec<_> = words.intersection(&used).collect();
+        assert!(
+            !code.contains("\"check\"") && !code.contains("\"dedup\""),
+            "{file}"
+        );
+        assert!(both.is_empty(), "{file} names {both:?}");
+    }
+}

@@ -15,7 +15,7 @@ pub(crate) enum Cmp {
     Ge,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CExpr {
     Const(u8),
     /// The value of a hole in the design.
@@ -64,17 +64,50 @@ pub(crate) enum CExpr {
     /// The run is at this position (1 + the item's number in its program).
     At(RunAt, u8),
     New,
+    // Libraries (`super::compile::library`). Linking a design replaces the four forms that
+    // name something of the problem or of the design; the evaluator reads the others.
+    /// One more, for a counter that stops at 2.
+    More(Box<CExpr>),
+    /// A number: compared, summed and displayed, never stored.
+    Num(Box<NExpr>),
+    NumCmp(Cmp, Box<NExpr>, Box<NExpr>),
+    /// A value above those of these ordinal slots.
+    NewOf(Vec<OrdSlot>),
+    /// The same, by the variable and the index it is assigned to (before linking).
+    NewIn(usize, Box<CExpr>),
+    /// A constant compared with `==` only: its number, and the index (before linking).
+    Key(usize, Box<CExpr>),
+    /// A derived value of one index (before linking).
+    DerivedAt(usize, Box<CExpr>),
+    /// Whether the variant being named makes no write (before linking).
+    NothingDone,
+}
+
+/// A number: a constant of the problem, or a sum of them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NExpr {
+    Const(i64),
+    /// A constant of the problem, and its index when it has one (before linking).
+    Param(usize, Option<CExpr>),
+    /// The number a derived value stands for (before linking).
+    Derived(CExpr),
+    Add(Box<NExpr>, Box<NExpr>),
+    Sub(Box<NExpr>, Box<NExpr>),
+    /// The number when the condition holds, else 0.
+    If(CExpr, Box<NExpr>),
+    /// Over every index (before linking).
+    Sum(Box<NExpr>),
 }
 
 /// A run instance: the run, and its index when it has `per`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RunAt {
     pub run: usize,
     pub arg: Option<Box<CExpr>>,
 }
 
 /// What a statement assigns.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Target {
     Slot(usize),
     Local(usize),
@@ -92,20 +125,24 @@ pub(crate) enum Target {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CStmt {
     Let(usize, CExpr),
     Set(Target, CExpr),
     If(CExpr, Box<CStmt>),
     Start(RunAt),
     Stop(RunAt),
+    /// A named list of statements, with its index (libraries, before linking).
+    Call(usize, CExpr),
+    /// Statements under one condition (libraries).
+    Block(Vec<CStmt>),
 }
 
 /// Displayed text.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CTemplate(pub Vec<CPiece>);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CPiece {
     Text(String),
     /// A value, displayed as its type says.
@@ -125,9 +162,21 @@ pub(crate) enum CPiece {
         sep: CTemplate,
         empty: Option<CTemplate>,
     },
+    /// Words the engine gives when it names a deduced step (libraries, before linking).
+    Given(Given),
 }
 
-#[derive(Clone, Debug)]
+/// What the text of a deduced step can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Given {
+    /// The label of the outcome that fails.
+    Label,
+    /// The writes made, and those that are not.
+    Done,
+    Lost,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CStr {
     Lit(CTemplate),
     Cond(CExpr, Box<CStr>, Box<CStr>),
@@ -274,7 +323,7 @@ pub(crate) struct Property {
 }
 
 /// An ordinal slot of the state, renumbered after each step.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OrdSlot {
     pub slot: usize,
     /// A `T?`: 0 is `none`, which takes no part in the renumbering.

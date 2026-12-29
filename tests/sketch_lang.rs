@@ -2,8 +2,8 @@
 //! (docs/sketch-format.md, section 3).
 
 use keel::sketch_lang::{
-    BinOp, Expr, ExprKind, Piece, RunRef, Stmt, Template, parse_binding, parse_expr, parse_stmt,
-    parse_template,
+    BinOp, Expr, ExprKind, Grammar, Piece, RunRef, Stmt, Template, parse_binding, parse_expr,
+    parse_expr_in, parse_stmt, parse_stmt_in, parse_template, parse_template_in,
 };
 
 /// An expression as an s-expression, for compact assertions.
@@ -34,6 +34,19 @@ fn show(e: &Expr) -> String {
         ExprKind::AtFirst(r) => format!("at_first({})", run(r)),
         ExprKind::At(r, k) => format!("at({}, {k})", run(r)),
         ExprKind::Str(t) => format!("'{}'", template(t)),
+        ExprKind::More(a) => format!("(more {})", show(a)),
+        ExprKind::Sum {
+            var,
+            index,
+            cond,
+            body,
+        } => format!(
+            "(sum {var} {index}{} {})",
+            cond.as_ref()
+                .map(|c| format!(" if {}", show(c)))
+                .unwrap_or_default(),
+            show(body)
+        ),
     }
 }
 
@@ -332,4 +345,55 @@ fn refs() {
     let r = keel::sketch_lang::parse_ref("cache").unwrap();
     assert!(r.arg.is_none());
     assert!(keel::sketch_lang::parse_ref("client(c) x").is_err());
+}
+
+/// What format 2 adds, and that a sketch file (format 1) still refuses with the message it
+/// always had.
+#[test]
+fn the_grammar_of_a_library() {
+    let lib = |s: &str| show(&parse_expr_in(Grammar::Library, s).unwrap());
+    assert_eq!(
+        lib("more(published[e]) > consumed[e]"),
+        "(> (more published[e]) consumed[e])"
+    );
+    assert_eq!(
+        lib("stock - sum f in op if done[f] && key[f] == key[self]: quantity[f] < quantity[self]"),
+        "(< (- stock (sum f op if (&& done[f] (== key[f] key[self])) quantity[f])) quantity[self])"
+    );
+    assert_eq!(lib("sum f in op: quantity[f]"), "(sum f op quantity[f])");
+    // A brace as text.
+    let text = |g| parse_template_in(g, r"take \{id\} {x ? 'a \{b\}' : ''}");
+    assert_eq!(
+        template(&text(Grammar::Library).unwrap()),
+        "take {id} <(? x 'a {b}' '')>"
+    );
+    assert!(text(Grammar::Sketch).is_err());
+    // `sum` and `more` stay plain names where they are not used as such.
+    assert_eq!(lib("sum || more"), "(|| sum more)");
+    match parse_stmt_in(Grammar::Library, "publish(self)").unwrap() {
+        Stmt::Call(name, arg) => {
+            assert_eq!((name.as_str(), show(&arg)), ("publish", "self".into()))
+        }
+        other => panic!("{other:?}"),
+    }
+    let err = |r: Result<Expr, _>| match r {
+        Err(e) => format!("{e}"),
+        Ok(e) => panic!("{}", show(&e)),
+    };
+    assert_eq!(
+        err(parse_expr("more(x)")),
+        "column 1: unknown function 'more': the only functions are running, at_first and at"
+    );
+    assert_eq!(
+        err(parse_expr("a - sum f in s: x")),
+        "column 9: unexpected 'f'"
+    );
+    assert_eq!(
+        format!("{}", parse_stmt("publish(self)").unwrap_err()),
+        "column 8: expected '=', found '('"
+    );
+    assert_eq!(
+        err(parse_expr_in(Grammar::Library, "stock - 1")),
+        "column 9: no numbers in the file: a number is a constant of the problem"
+    );
 }

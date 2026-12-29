@@ -237,8 +237,11 @@ Some failures would add nothing. They are left out by these rules, which `model.
 follows case by case:
 
 - a worker that stops after a refusal wrote nothing and keeps nothing: no step;
-- a failure that reaches the same state as the outcome it replaces is that outcome: no step. F3
-  followed by `leave` or `ignore` is one case, a `RELEASE` refused for lack of evidence another;
+- a failure of a program that goes on after it is not told apart from the outcome: F3 followed by
+  `leave` or `ignore` gives no step. Nor does a refusal, when the program stops on it and the outcome
+  already ended as failed: a `RELEASE` refused for lack of evidence. **Any other failure is a step,
+  even when it reaches the state of another one** (decided on 2026-12-29: `model.rs` lists both, and
+  a shorter rule would have changed its steps);
 - with `lost_acks`, F2 has no crash variant for a process without memory: it would reach the same
   state for one more crash;
 - two steps with the same label and the same next state are one.
@@ -258,9 +261,10 @@ problem's settings (`lost_acks`, `per_key_order`, `dedup`, the documented except
 
 - The 12 hypotheses Keel models move to the library. The other 22 have no trace: they stay in
   Rust, and give UNKNOWN as today.
-- A modeled hypothesis **applies** to a design when a step of it reads the hypothesis, once the
-  parameters and the number of operations are known. This is deduced; `Hypothesis::applies` lists
-  it by hand, and wrong VERIFIED 1 comes from there.
+- A modeled hypothesis **applies** to a design when a part of it that can act reads the hypothesis,
+  once the parameters are known (decided on 2026-12-29; `src/library/applies.rs` has the rules). This
+  is deduced; `Hypothesis::applies` lists it by hand, and wrong VERIFIED 1 comes from there. A fact
+  counts, since the properties read it.
 - `commit_replay_is_noop` replaces an outcome (skip) by another (commit again). It does not only
   add traces. The library keeps this as it is.
 
@@ -456,9 +460,11 @@ finishes (`c32`; it does again with 1,200,000 states). The state counts that mov
 So the last two lines stay: the limit was a quarter on `db-first`. With a budget made small on purpose,
 one recorded synthesis leaves 10 more candidates out of 3,636 inconclusive.
 
-The engine version is `model/4`.
+The engine version was then `model/4`.
 
 ### Slice 1: the transactional outbox
+
+**Done**, on a local branch. The results are [below](#what-slice-1-gave).
 
 `db_commit`, `publish`, the outbox relay (all its variants but `skips_aged`), the cleanup, the
 consumer, the crash and the client's retry. It covers the dual writes and the outbox family. Used by
@@ -471,6 +477,61 @@ tests only.
 
 **It stops the project if** the limits of cost are exceeded on those designs, or if a rule of the
 engine has to name a primitive. Then approach D stands, with slice 0 already merged.
+
+#### What slice 1 gave
+
+The library is `library/keel.json`, its engine `src/library.rs`, the comparison
+`tests/primitives.rs`.
+
+**Neither condition stops the project.**
+
+| Condition | Measured |
+|---|---|
+| at most 3 times the time of Rust | 0.67 on the 84 candidates of `db-first` (2.88 s, 1.92 s), 0.45 on 39 of the 156 of `ordered-db-first` (21.3 s, 9.5 s). Medians of five runs, by turns |
+| at most twice the memory | 0.63: the peak of a process that explores the largest candidate, 176,837 states, is 81.7 MB in Rust and 51.9 MB with the library |
+| no rule of the engine names a primitive | none does, nor a parameter, a setting or a hypothesis: a test reads the sources |
+
+The library is faster because its state is smaller (one byte per variable and operation), and because
+linking a design replaces its parameters, its hypotheses and its constants by their values. The Rust
+version was not optimised for this, so this is no claim about what Rust could do.
+
+**The same steps, in the same order, with the same texts:**
+
+- 16 designs (8 reference designs, and their weaker forms) on 9 scenarios, with every hypothesis,
+  without each one, without any: 19,825,774 states compared, up to 60,000 per graph. The suite reads
+  fewer; the longer test is `#[ignore]`d;
+- each failure off, no crash, three crashes; each documented loss left out; three operations; one
+  aggregate group. Two tests go straight to the states where three rows wait to be sent, and to the last
+  crash allowed, which a short walk from the start does not reach;
+- every list of one or two steps among a send and the 32 forms of the commit (1,122);
+- the 240 candidates of the two syntheses, to the end of their graphs: 4,821,682 states.
+
+The list of the hypotheses that apply is the same too, on the designs compared. On others it can be
+shorter than the one of Rust, for instance for a relay whose commit writes no row: slice 6 will change
+those reports. A second test, on the library made for the tests, changes each hypothesis that is not
+listed and checks that the graph stays the same. Five changed declarations, one per primitive, are all
+seen.
+
+**What differed on the way, and changed in Rust** (each in its own commit):
+
+- a relay that marks a range listed its steps by kind of failure, then by row: now by row. Only the
+  order moved. The engine version is `model/5`, because a counterexample of the same length may differ;
+- `consumer_dedup_kept` was listed for a design that sends nothing, where no consumer ever acts.
+
+**Lines of a declaration, against `model.rs`:**
+
+| Mechanism | Library | Rust |
+|---|---|---|
+| `db_commit` | 30 | 151 |
+| `publish`, with the list of statements it shares | 13 | 25 |
+| the outbox relay | 37 | 94 |
+| the cleanup | 11 | 16 |
+| the consumer | 22 | 98 |
+
+The engine and its checks are about 3,400 lines, which these five mechanisms alone do not repay.
+
+**Not compared:** the whole judgement (each verdict and its premises), which is a function of the
+graphs and of that list; a range of stocks; `aborted`; id collisions.
 
 ### Then
 
@@ -497,11 +558,11 @@ engine has to name a primitive. Then approach D stands, with slice 0 already mer
   lost; here F4 costs a crash, and F3 gives a shorter path. The reachable states should be the same,
   the lengths may not be. Either the Rust version changes in slice 3, or this variant is compared on
   verdicts only, and the report says so.
-- **The library becomes as hard to read as the Rust.** `db_commit` takes about 30 lines below for
-  about 140 in Rust, but it has the most cases. Measured at slice 1.
+- **The library becomes as hard to read as the Rust.** `db_commit` takes 30 lines for 151 in
+  Rust, but it has the most cases: the cleanup takes 11 for 16 ([slice 1](#what-slice-1-gave)).
 - **Speed.** M3 measured 1.3 to 1.8 times the native sketch, on graphs of 58,000 to 8.5 million
   states. A synthesis is the opposite: many tiny graphs. Nothing is known there, hence the limit
-  at slice 1.
+  at slice 1. Measured there: the library is faster than Rust.
 - **Equality hides a common error.** Both versions can be wrong together: slice 0 shows it. The
   comparison proves the migration, not the model.
 

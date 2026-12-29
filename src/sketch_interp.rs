@@ -11,7 +11,7 @@ use crate::liveness::{Bottoms, bottom_components, fair_cycle_in};
 use crate::predictions::design_name;
 use crate::sketch_file::ir::{
     Action, ActionItem, ActorAt, Body, CExpr, CPiece, CStmt, CStr, CTemplate, Cmp, Fault, Item,
-    Program, PropKind, Property, Rule, RunAt, Target,
+    NExpr, OrdSlot, Program, PropKind, Property, Rule, RunAt, Target,
 };
 use crate::sketch_file::{Design, Sketch, Ty};
 use serde::Serialize;
@@ -22,6 +22,46 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 type R<T> = Result<T, String>;
+
+/// Where a counter stops: none, one, many.
+const MANY: u8 = 2;
+
+fn holds<T: PartialOrd>(op: Cmp, a: T, b: T) -> bool {
+    match op {
+        Cmp::Lt => a < b,
+        Cmp::Le => a <= b,
+        Cmp::Gt => a > b,
+        Cmp::Ge => a >= b,
+    }
+}
+
+/// The rank an ordinal slot holds, if it holds one.
+fn rank(o: &OrdSlot, v: u8) -> Option<u8> {
+    match (o.opt, v) {
+        (true, 0) => None,
+        (true, v) => Some(v - 1),
+        (false, v) => Some(v),
+    }
+}
+
+/// A rank above those of `slots`.
+fn above<'o>(slots: impl Iterator<Item = &'o OrdSlot>, s: &[u8]) -> u8 {
+    let top = slots.filter_map(|o| rank(o, s[o.slot])).max();
+    top.map_or(0, |t| t + 1)
+}
+
+/// Renumbers `slots` densely, keeping their order.
+pub(crate) fn renumber<'o>(slots: impl Iterator<Item = &'o OrdSlot> + Clone, t: &mut [u8]) {
+    let mut values: Vec<u8> = slots.clone().filter_map(|o| rank(o, t[o.slot])).collect();
+    values.sort_unstable();
+    values.dedup();
+    for o in slots {
+        if let Some(v) = rank(o, t[o.slot]) {
+            let r = values.iter().position(|&x| x == v).unwrap_or(0) as u8;
+            t[o.slot] = if o.opt { r + 1 } else { r };
+        }
+    }
+}
 
 /// What a check runs with: parameter values, the faults and optional actors present, and
 /// the effective value of each hypothesis (after `implies`).
@@ -170,10 +210,10 @@ pub struct Succ {
 
 /// The evaluation context: the run being stepped, `self`, the `let`s and bound variables.
 #[derive(Default)]
-struct Cx {
+pub(crate) struct Cx {
     run: Option<(usize, usize)>,
     this: Option<usize>,
-    lets: Vec<u8>,
+    pub(crate) lets: Vec<u8>,
     env: Vec<u8>,
     /// The number an index's `show` displays.
     number: Option<usize>,
@@ -193,7 +233,7 @@ impl Cx {
 }
 
 /// The read-only part: the sketch, the design and the configuration.
-struct Ev<'a> {
+pub(crate) struct Ev<'a> {
     sk: &'a Sketch,
     p: &'a Program,
     d: &'a Design,
@@ -225,6 +265,28 @@ impl<'a> Ev<'a> {
             cfg,
             sizes,
             by_pos,
+            stepping: Cell::new(None),
+        }
+    }
+
+    /// For the expressions of a linked library, which name neither a hole, a parameter nor
+    /// a run.
+    pub(crate) fn linked(sk: &'a Sketch) -> Ev<'a> {
+        static DESIGN: Design = Design(Vec::new());
+        static CONFIG: RunConfig = RunConfig {
+            params: Vec::new(),
+            faults: Vec::new(),
+            actors: Vec::new(),
+            hypotheses: Vec::new(),
+            max_states: 0,
+        };
+        Ev {
+            sk,
+            p: &sk.program,
+            d: &DESIGN,
+            cfg: &CONFIG,
+            sizes: sk.indexes.iter().map(|i| sk.params[i.param].max).collect(),
+            by_pos: Vec::new(),
             stepping: Cell::new(None),
         }
     }
@@ -265,7 +327,7 @@ impl<'a> Ev<'a> {
         Ok((x, self.p.runs[ra.run].slot(x)))
     }
 
-    fn eval(&self, e: &CExpr, s: &[u8], cx: &mut Cx) -> R<u8> {
+    pub(crate) fn eval(&self, e: &CExpr, s: &[u8], cx: &mut Cx) -> R<u8> {
         Ok(match e {
             CExpr::Const(v) => *v,
             CExpr::Hole(h) => self.d.0[*h],
@@ -296,12 +358,7 @@ impl<'a> Ev<'a> {
             CExpr::Ne(a, b) => u8::from(self.eval(a, s, cx)? != self.eval(b, s, cx)?),
             CExpr::Cmp(op, a, b) => {
                 let (a, b) = (self.eval(a, s, cx)?, self.eval(b, s, cx)?);
-                u8::from(match op {
-                    Cmp::Lt => a < b,
-                    Cmp::Le => a <= b,
-                    Cmp::Gt => a > b,
-                    Cmp::Ge => a >= b,
-                })
+                u8::from(holds(*op, a, b))
             }
             CExpr::Unwrap(a, path, col) => match self.eval(a, s, cx)? {
                 0 => {
@@ -365,54 +422,51 @@ impl<'a> Ev<'a> {
                 u8::from(s[slot] == *pos)
             }
             CExpr::New => self.new_ordinal(s),
+            CExpr::More(a) => (self.eval(a, s, cx)? + 1).min(MANY),
+            CExpr::NumCmp(op, a, b) => {
+                u8::from(holds(*op, self.number(a, s, cx)?, self.number(b, s, cx)?))
+            }
+            CExpr::NewOf(slots) => above(slots.iter(), s),
+            CExpr::Num(_)
+            | CExpr::NewIn(..)
+            | CExpr::Key(..)
+            | CExpr::DerivedAt(..)
+            | CExpr::NothingDone => return Err("a form that linking replaces".into()),
         })
+    }
+
+    /// A number of a linked library.
+    fn number(&self, e: &NExpr, s: &[u8], cx: &mut Cx) -> R<i64> {
+        Ok(match e {
+            NExpr::Const(v) => *v,
+            NExpr::Add(a, b) => self.number(a, s, cx)? + self.number(b, s, cx)?,
+            NExpr::Sub(a, b) => self.number(a, s, cx)? - self.number(b, s, cx)?,
+            NExpr::If(c, a) => {
+                if self.eval(c, s, cx)? != 0 {
+                    self.number(a, s, cx)?
+                } else {
+                    0
+                }
+            }
+            NExpr::Param(..) | NExpr::Derived(_) | NExpr::Sum(_) => {
+                return Err("a number that linking replaces".into());
+            }
+        })
+    }
+
+    /// The ordinal slots in use at these sizes.
+    fn ords(&self) -> impl Iterator<Item = &OrdSlot> + Clone {
+        self.p.ords.iter().filter(|o| self.active(o.slot))
     }
 
     /// A value above every ordinal of the state.
     fn new_ordinal(&self, s: &[u8]) -> u8 {
-        let mut top: Option<u8> = None;
-        for o in &self.p.ords {
-            if !self.active(o.slot) {
-                continue;
-            }
-            let v = s[o.slot];
-            let rank = if o.opt {
-                if v == 0 {
-                    continue;
-                }
-                v - 1
-            } else {
-                v
-            };
-            top = Some(top.map_or(rank, |t| t.max(rank)));
-        }
-        top.map_or(0, |t| t + 1)
+        above(self.ords(), s)
     }
 
     /// Renumbers the ordinals densely, keeping their order.
     fn renumber(&self, t: &mut [u8]) {
-        let rank = |o: &crate::sketch_file::ir::OrdSlot, v: u8| -> Option<u8> {
-            match (o.opt, v) {
-                (true, 0) => None,
-                (true, v) => Some(v - 1),
-                (false, v) => Some(v),
-            }
-        };
-        let mut values: Vec<u8> = self
-            .p
-            .ords
-            .iter()
-            .filter(|o| self.active(o.slot))
-            .filter_map(|o| rank(o, t[o.slot]))
-            .collect();
-        values.sort_unstable();
-        values.dedup();
-        for o in self.p.ords.iter().filter(|o| self.active(o.slot)) {
-            if let Some(v) = rank(o, t[o.slot]) {
-                let r = values.iter().position(|&x| x == v).unwrap_or(0) as u8;
-                t[o.slot] = if o.opt { r + 1 } else { r };
-            }
-        }
+        renumber(self.ords(), t);
     }
 
     // ------------------------------------------------------------ runs
@@ -545,7 +599,7 @@ impl<'a> Ev<'a> {
         }
     }
 
-    fn exec(&self, st: &CStmt, t: &mut [u8], cx: &mut Cx) -> R<()> {
+    pub(crate) fn exec(&self, st: &CStmt, t: &mut [u8], cx: &mut Cx) -> R<()> {
         match st {
             CStmt::Let(k, e) => cx.lets[*k] = self.eval(e, t, cx)?,
             CStmt::If(c, s) => {
@@ -560,6 +614,12 @@ impl<'a> Ev<'a> {
             CStmt::Stop(ra) => {
                 let (x, _) = self.run_slot(ra, t, cx)?;
                 self.stop_run(ra.run, x, t);
+            }
+            CStmt::Call(..) => return Err("a call that linking replaces".into()),
+            CStmt::Block(v) => {
+                for s in v {
+                    self.exec(s, t, cx)?;
+                }
             }
             CStmt::Set(target, value) => {
                 let v = self.eval(value, t, cx)?;
@@ -624,11 +684,15 @@ impl<'a> Ev<'a> {
 
     // ------------------------------------------------------------ text
 
-    fn render(&self, tpl: &CTemplate, s: &[u8], cx: &mut Cx) -> R<String> {
+    pub(crate) fn render(&self, tpl: &CTemplate, s: &[u8], cx: &mut Cx) -> R<String> {
         let mut out = String::new();
         for piece in &tpl.0 {
             match piece {
                 CPiece::Text(x) => out.push_str(x),
+                CPiece::Value(CExpr::Num(n), _) => {
+                    let v = self.number(n, s, cx)?;
+                    out.push_str(&v.to_string());
+                }
                 CPiece::Value(e, ty) => {
                     let v = self.eval(e, s, cx)?;
                     out.push_str(&self.display(v, ty)?);
@@ -639,6 +703,7 @@ impl<'a> Ev<'a> {
                     out.push_str(&self.run_title(r, x, s)?);
                 }
                 CPiece::Param(k) => out.push_str(&self.cfg.params[*k].to_string()),
+                CPiece::Given(_) => return Err("words that linking replaces".into()),
                 CPiece::Number => {
                     out.push_str(&(cx.number.ok_or("{n} outside an index")? + 1).to_string())
                 }
@@ -695,7 +760,7 @@ impl<'a> Ev<'a> {
         }
     }
 
-    fn show_index(&self, index: usize, x: usize, s: &[u8]) -> R<String> {
+    pub(crate) fn show_index(&self, index: usize, x: usize, s: &[u8]) -> R<String> {
         let mut cx = Cx {
             number: Some(x),
             ..Cx::default()

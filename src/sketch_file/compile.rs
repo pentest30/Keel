@@ -4,11 +4,14 @@
 //! locals, derived values, state variables and phases, holes; then enum values, phase
 //! values and options, read according to the type the expression expects.
 
+#[path = "library.rs"]
+pub(crate) mod library;
+
 use super::ir::*;
 use super::{CheckError, Seen, Sketch, Ty, at, hole_tri, item, parse_type};
 use crate::sketch_lang::{
-    BinOp, Expr, ExprKind, Piece, RunRef, Stmt, Template, parse_binding, parse_expr, parse_ref,
-    parse_stmt, parse_template,
+    BinOp, Expr, ExprKind, Grammar, Piece, RunRef, Stmt, Template, parse_binding, parse_expr,
+    parse_expr_in, parse_ref, parse_stmt, parse_stmt_in, parse_template, parse_template_in,
 };
 use serde_json::{Map, Value};
 
@@ -46,6 +49,9 @@ pub(super) struct Compiler<'a> {
     /// The values to read at some steps, and the key of the step being compiled.
     seen: &'a [Seen],
     key: String,
+    /// What only a library declares.
+    grammar: Grammar,
+    lib: library::Scope,
 }
 
 fn col(e: &Expr) -> usize {
@@ -63,6 +69,9 @@ fn ty_name(sk: &Sketch, t: &Ty) -> String {
         Ty::Opt(t) => format!("{}?", ty_name(sk, t)),
         Ty::Set(i) => format!("set {}", sk.indexes[*i].name),
         Ty::Arr(i, t) => format!("{} -> {}", sk.indexes[*i].name, ty_name(sk, t)),
+        Ty::Count => "count".into(),
+        Ty::Num => "number".into(),
+        Ty::Key => "key".into(),
     }
 }
 
@@ -83,6 +92,15 @@ fn set_index(t: &Ty) -> Option<usize> {
         Ty::Set(i) => Some(*i),
         Ty::Arr(_, t) => set_index(t),
         _ => None,
+    }
+}
+
+fn order(op: BinOp) -> Cmp {
+    match op {
+        BinOp::Lt => Cmp::Lt,
+        BinOp::Le => Cmp::Le,
+        BinOp::Gt => Cmp::Gt,
+        _ => Cmp::Ge,
     }
 }
 
@@ -109,6 +127,8 @@ impl<'a> Compiler<'a> {
             here: 0,
             seen,
             key: String::new(),
+            grammar: Grammar::Sketch,
+            lib: library::Scope::default(),
         }
     }
 
@@ -613,6 +633,11 @@ impl<'a> Compiler<'a> {
         {
             return Ok((CExpr::Local(k), self.heads[r].locals[k].1.clone()));
         }
+        if self.grammar == Grammar::Library
+            && let Some(x) = self.library_name(e, n)?
+        {
+            return Ok(x);
+        }
         if let Some(k) = self.derived.iter().position(|(x, _)| x == n) {
             self.shared(e, n)?;
             return Ok((CExpr::Derived(k), self.derived[k].1.clone()));
@@ -654,6 +679,9 @@ impl<'a> Compiler<'a> {
                     ));
                 }
             },
+            ExprKind::New if self.grammar == Grammar::Library => {
+                return Err((c, "new is assigned alone: rank[e] = new".into()));
+            }
             ExprKind::New => match want {
                 Some(Ty::Ordinal) => (CExpr::New, Ty::Ordinal),
                 Some(t) if *t == Ty::Opt(Box::new(Ty::Ordinal)) => {
@@ -670,6 +698,9 @@ impl<'a> Compiler<'a> {
                 let ExprKind::Name(n) = &a.kind else {
                     return Err((c, "only a state array or a phase takes [index]".into()));
                 };
+                if let Some(x) = self.library_index(n, i)? {
+                    return Ok(x);
+                }
                 let (base, over, elem) = self.array_var(a, n)?;
                 let ix = self.index_value(i, over)?;
                 (CExpr::Arr(base, b(ix)), elem)
@@ -705,6 +736,9 @@ impl<'a> Compiler<'a> {
                         (xc, tx, yc, ty)
                     }
                 };
+                if tx == Ty::Num {
+                    return Err((c, "numbers are compared with <, <=, > and >=".into()));
+                }
                 let (x, y, _) = self.unify(c, x, tx, y, ty)?;
                 let r = if *op == BinOp::Eq {
                     CExpr::Eq(b(x), b(y))
@@ -714,15 +748,12 @@ impl<'a> Compiler<'a> {
                 (r, Ty::Bool)
             }
             ExprKind::Bin(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), x, y) => {
+                if let Some(r) = self.compared(*op, x, y)? {
+                    return Ok((r, Ty::Bool));
+                }
                 let x = self.ordinal_value(x)?;
                 let y = self.ordinal_value(y)?;
-                let op = match op {
-                    BinOp::Lt => Cmp::Lt,
-                    BinOp::Le => Cmp::Le,
-                    BinOp::Gt => Cmp::Gt,
-                    _ => Cmp::Ge,
-                };
-                (CExpr::Cmp(op, b(x), b(y)), Ty::Bool)
+                (CExpr::Cmp(order(*op), b(x), b(y)), Ty::Bool)
             }
             ExprKind::Bin(BinOp::In, x, s) => {
                 let (s, ts) = self.expr(s, None)?;
@@ -736,6 +767,9 @@ impl<'a> Compiler<'a> {
                 (CExpr::In(b(x), b(s)), Ty::Bool)
             }
             ExprKind::Bin(op @ (BinOp::Union | BinOp::Diff), x, y) => {
+                if let Some(r) = self.added(*op, x, y)? {
+                    return Ok((r, Ty::Num));
+                }
                 let (xc, tx, yc) = match self.expr(x, want) {
                     Ok((xc, tx)) => {
                         let (yc, ty) = self.expr(y, Some(&tx))?;
@@ -841,6 +875,7 @@ impl<'a> Compiler<'a> {
             ExprKind::Str(_) => {
                 return Err((c, "text appears only where it is displayed".into()));
             }
+            ExprKind::More(_) | ExprKind::Sum { .. } => return self.library_expr(e),
         })
     }
 
@@ -921,6 +956,12 @@ impl<'a> Compiler<'a> {
         Ok(match s {
             Stmt::Let(n, e) => {
                 let (x, t) = self.expr(e, None)?;
+                if t == Ty::Num {
+                    return Err((
+                        0,
+                        "a let does not hold a number: use a derived value".into(),
+                    ));
+                }
                 self.lets.push((n.clone(), t));
                 CStmt::Let(self.lets.len() - 1, x)
             }
@@ -942,6 +983,16 @@ impl<'a> Compiler<'a> {
                     CStmt::Stop(ra)
                 }
             }
+            Stmt::Call(name, arg) => return self.call(name, arg),
+            Stmt::Assign {
+                target,
+                index: Some(i),
+                value:
+                    Expr {
+                        kind: ExprKind::New,
+                        ..
+                    },
+            } if self.grammar == Grammar::Library => return self.new_ordinal(target, i),
             Stmt::Assign {
                 target,
                 index,
@@ -1045,7 +1096,7 @@ impl<'a> Compiler<'a> {
                 continue;
             };
             self.at_field(&p);
-            match parse_stmt(s) {
+            match parse_stmt_in(self.grammar, s) {
                 Ok(st) => match self.stmt(&st) {
                     Ok(c) => out.push(c),
                     Err(e) => self.at_col(&p, e),
@@ -1060,7 +1111,7 @@ impl<'a> Compiler<'a> {
         let s = self.str_of(o, path, key)?;
         let p = at(path, key);
         self.at_field(&p);
-        match parse_expr(s) {
+        match parse_expr_in(self.grammar, s) {
             Ok(e) => match self.boolean(&e) {
                 Ok(c) => Some(c),
                 Err(err) => {
@@ -1130,6 +1181,11 @@ impl<'a> Compiler<'a> {
     }
 
     fn display(&mut self, e: &Expr) -> E<CPiece> {
+        if let ExprKind::Name(n) = &e.kind
+            && let Some(g) = self.lib.given(n)
+        {
+            return Ok(CPiece::Given(g));
+        }
         if Self::textual(e) {
             return Ok(CPiece::Str(self.text(e)?));
         }
@@ -1138,6 +1194,8 @@ impl<'a> Compiler<'a> {
             Ty::Ordinal => Err((col(e), "an ordinal is not displayed".into())),
             Ty::Opt(_) => Err((col(e), "a value that may be none is not displayed".into())),
             Ty::Arr(..) => Err((col(e), "an array is not displayed whole".into())),
+            Ty::Count => Err((col(e), "a count is not displayed: it stops at many".into())),
+            Ty::Key => Err((col(e), "a key is not displayed".into())),
             _ => Ok(CPiece::Value(x, t)),
         }
     }
@@ -1156,7 +1214,7 @@ impl<'a> Compiler<'a> {
 
     fn template_at(&mut self, path: &str, s: &str) -> CTemplate {
         self.at_field(path);
-        match parse_template(s) {
+        match parse_template_in(self.grammar, s) {
             Ok(t) => match self.template(&t) {
                 Ok(c) => c,
                 Err(e) => {
@@ -1737,9 +1795,9 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn texts(&mut self, m: &Map<String, Value>) {
+    /// Index display names: text and {n} only.
+    fn index_shows(&mut self) {
         let sk = self.sk;
-        // Index display names: text and {n} only.
         for (i, x) in sk.indexes.iter().enumerate() {
             let mut out = Vec::new();
             for p in &x.show.0 {
@@ -1756,6 +1814,11 @@ impl<'a> Compiler<'a> {
             }
             self.prog.index_show.push(CTemplate(out));
         }
+    }
+
+    fn texts(&mut self, m: &Map<String, Value>) {
+        let sk = self.sk;
+        self.index_shows();
         for (i, a) in sk.actors.iter().enumerate() {
             self.scope(None, a.per, false);
             let t = self.template_at(&at(&item("actors", i), "title"), &a.title);
