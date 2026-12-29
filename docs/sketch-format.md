@@ -662,3 +662,94 @@ keel sketch presence.sketch.json --predictions p.json
   hypothesis.
 
 Not available on a file: the run report (`--report`) and `--every-value`.
+
+## 16. Libraries: `format: 2`
+
+A sketch has fixed programs, with holes. A library declares **parts**: the steps of a request, the
+workers, the consumer. A design is a list of references to them, with their parameters, and the
+engine deduces what can fail. [`library/keel.json`](../library/keel.json) holds the first ones, for the
+transactional outbox. Only tests read a library today
+([design](superpowers/specs/2026-12-23-declarative-primitives-design.md)). A `format: 1` file has none of
+this, and reads as before.
+
+### The file
+
+| Field | Content |
+|---|---|
+| `library`, `note` | its name; `note` is free text, allowed on every object |
+| `index` | the operations: `[{ "name": "op", "show": "op{n}" }]`. `show` also gives the prefix of every label |
+| `enums`, `derived` | as in a sketch. A derived value may have an index, `"for": "e in op"`, and is read `earlier[e]` |
+| `constants` | the problem's: `number`, `op -> number` or `op -> key`. Numbers are added and compared, never stored; a key is only compared, with `==` |
+| `settings`, `hypotheses` | names of booleans the problem gives |
+| `stores` | `{ name, refuses, outcome_known }`. `refuses` is when a call can be refused, never by default. `outcome_known` is when the program is sure to learn that a call succeeded, never by default |
+| `state` | `{ name, type, in }`: `in` is a store, `authority` (any operation may write it), or `facts` (kept for the properties: no guard may read it). An ordinal takes `per`, a key constant: it is numbered within the operations of one key |
+| `defs` | named statements: `{ "def": "publish(e in op)", "do": [...] }`, called by `publish(self)` |
+| `primitives`, `workers` | lists of elements |
+| `consumer` | an element, or a list of them: a design names one |
+| `client` | what restarts a request |
+| `environment` | elements always there, such as a record that expires |
+
+### An element
+
+`name`; `params`, booleans, false when the design does not give them; `let`, values read before the
+step; `guard`, which may use them; then one outcome, or `outcomes` (every one that holds is offered),
+or `cases` (the first that holds, each with one outcome or `outcomes`). Its operation is `self`.
+
+| Field of an outcome | Meaning |
+|---|---|
+| `when` | when it holds |
+| `for` | `f in op`: once for each operation |
+| `operations` | what it does, in order, each on one store |
+| `asks` | the store that a step which writes nothing calls. Required when it reads one |
+| `do` | sets the request: `request[self] = rejected` ends the program |
+| `label`, `fair` | as in a sketch; a step is fair unless told otherwise |
+| `loses` | the documented loss it is: the outcome disappears when the problem leaves that loss out |
+| `text` | the words of its failures: `refused`, `unknown`, `cut: { lost_ack, crash }`. Without them the engine writes a plain sentence. They may be on the element instead |
+
+| Field of an operation | Meaning |
+|---|---|
+| `in`, `do` | its store, and what it writes there |
+| `writes` | parts that can fail alone: `{ if, name, do, always }`. `if` reads parameters and settings only; one that is `always` never fails alone |
+| `refuses`, `outcome_known` | in place of the store's |
+| `on_error` | what the program does when the operation is refused, or stops there. Only the first operation's is read |
+| `on_write_error` | the same, for one of its `writes` |
+
+A reaction is `{ when, do, then, loses, text, unknown }`. `then` is `stop` (by default), `leave` (go on
+with the next step) or `ignore` (go on inside the step). Every reaction that holds is offered; `stop` is,
+when none does. `unknown` is the text when the outcome is not known either.
+
+`request`, and its values `running`, `completed`, `rejected`, `failed` and `crashed`, belong to the
+engine.
+
+### What the language gains
+
+- `count`: `zero`, `one`, `many`, with an order; `more(x)` is one more, and `many` stays `many`.
+- `sum f in op if P: n`, a number; `n < m` and the others.
+- `rank[e] = new`: after every ordinal of its key.
+- In a label, `{done}` lists the names of the writes that are made, and `nothing_done` says there is
+  none. In a failure's text, `{label}` is the label of the outcome; for `on_write_error`, `{lost}` lists
+  the writes that failed.
+- `\{` and `\}` are braces as text (one backslash, doubled in JSON).
+
+### What the engine deduces
+
+F1 to F5 are explained in the design, section 3. The order of the steps out of a state:
+
+1. for each operation, the step of its request, or its client;
+2. the crash: inside a step, for each request (F5), then the crash of the process (F4);
+3. each worker, for each operation;
+4. for each operation, the consumer, then the environment.
+
+And for an element, for each outcome that holds: the outcome; the same with its outcome unknown (F3);
+each set of its `writes` that is not whole, smallest first in binary order, each with its own F3; its
+refusal (F1), once per reaction, in the order of the file; its cut (F2). Two steps of one element with
+the same label and the same next state are one.
+
+### What reading a library rejects
+
+Besides what [section 9](#9-what-keel-sketch-check-rejects) says of names and types: a guard, a `when` or a
+`let` that reads a fact; an operation that writes a variable of another store (`facts` and `authority`
+excepted); a store whose `refuses` or `outcome_known` reads the state; a case that reads a store and has
+neither an operation nor `asks`; a name declared twice, or one the engine keeps. Linking a design refuses
+an element or a parameter that the library does not have, and a setting, a hypothesis or a constant that
+is missing.
