@@ -11,6 +11,8 @@
   ],
   "settings": [
     "decides_in_database",
+    "decides_in_broker",
+    "decides_in_journal",
     "dedup",
     "tracks_order",
     "per_key_order",
@@ -18,7 +20,9 @@
     "client_retries",
     "db_rollback",
     "broker_unavailable",
-    "dedup_expiry"
+    "dedup_expiry",
+    "journal_unavailable",
+    "append_dedup_window"
   ],
   "hypotheses": [
     "commit_replay_is_noop",
@@ -33,7 +37,8 @@
   "stores": [
     { "name": "database", "refuses": "db_rollback", "outcome_known": "commit_outcome_known" },
     { "name": "broker", "refuses": "broker_unavailable", "outcome_known": "send_outcome_known" },
-    { "name": "consumer_database", "refuses": "db_rollback" }
+    { "name": "consumer_database", "refuses": "db_rollback" },
+    { "name": "journal", "refuses": "journal_unavailable", "outcome_known": "send_outcome_known" }
   ],
   "state": [
     { "name": "authorized", "type": "op -> bool", "in": "authority" },
@@ -42,11 +47,17 @@
     { "name": "effect_in_db", "type": "op -> bool", "in": "database" },
     { "name": "row", "type": "op -> row", "in": "database", "note": "the outbox row" },
     { "name": "change", "type": "op -> bool", "in": "database", "note": "the change history" },
+    { "name": "history_ckpt", "type": "op -> bool", "in": "database", "note": "the history relay confirmed the change is published" },
+    { "name": "log", "type": "op -> bool", "in": "broker", "note": "the authoritative log entry" },
+    { "name": "journal_entry", "type": "op -> bool", "in": "journal" },
+    { "name": "journal_ckpt", "type": "op -> bool", "in": "journal", "note": "the journal relay confirmed the entry is published" },
+    { "name": "window_lapsed", "type": "op -> bool", "in": "authority", "note": "the deduplication window of the append, kept by the store of the authority: an append is made only under the broker's authority, a journal entry under the journal's" },
     { "name": "published", "type": "op -> count", "in": "broker" },
     { "name": "consumed", "type": "op -> count", "in": "broker" },
     { "name": "effects", "type": "op -> count", "in": "consumer_database" },
     { "name": "seen", "type": "op -> bool", "in": "consumer_database" },
     { "name": "applied", "type": "op -> count", "in": "facts", "note": "times the business transaction committed" },
+    { "name": "duplicate_record", "type": "op -> bool", "in": "facts", "note": "a second authoritative record of the same decision" },
     { "name": "stale_delivery", "type": "op -> bool", "in": "facts", "note": "published after a later decision of its aggregate, and the consumer applies it" },
     { "name": "last_applied", "type": "op -> bool", "in": "facts", "note": "the copy its aggregate's consumer applies last" }
   ],
@@ -73,6 +84,17 @@
     ] }
   ],
   "primitives": [
+    { "name": "read_check",
+      "note": "reads the authority's state outside any transaction; its verdict, kept in memory, is read by no later step",
+      "text": { "refused": "AUTHORIZE fails: the {decides_in_database ? 'database' : decides_in_broker ? 'broker' : 'journal'} does not answer" },
+      "cases": [
+        { "when": "available[self] >= quantity[self]",
+          "asks": "authority",
+          "label": "AUTHORIZE reads available={available[self]} ≥ {quantity[self]}: ok (no lock held)" },
+        { "asks": "authority",
+          "do": ["request[self] = rejected"],
+          "label": "AUTHORIZE reads available={available[self]} < {quantity[self]}: rejected" }
+      ] },
     { "name": "db_commit",
       "params": ["check", "effect", "outbox", "history", "swallows_errors"],
       "text": { "refused": "DB_COMMIT rolls back (nothing persisted)" },

@@ -64,6 +64,8 @@ fn setup(p: &Problem, d: &Protocol) -> Setup {
     let r = &p.requirements;
     let settings = [
         ("decides_in_database", d.authority == Authority::Database),
+        ("decides_in_broker", d.authority == Authority::Broker),
+        ("decides_in_journal", d.authority == Authority::Journal),
         ("dedup", d.dedup == Dedup::Atomic),
         ("tracks_order", r.tracks_order()),
         ("per_key_order", r.per_key_order),
@@ -72,6 +74,8 @@ fn setup(p: &Problem, d: &Protocol) -> Setup {
         ("db_rollback", f.db_rollback),
         ("broker_unavailable", f.broker_unavailable),
         ("dedup_expiry", f.dedup_expiry),
+        ("journal_unavailable", f.journal_unavailable),
+        ("append_dedup_window", f.append_dedup_window),
     ];
     let lib: Value = serde_json::from_str(text()).unwrap();
     let hypotheses = lib["hypotheses"].as_array().unwrap().iter().map(|h| {
@@ -95,16 +99,24 @@ fn setup(p: &Problem, d: &Protocol) -> Setup {
         lost_acks: f.lost_acks,
         max_crashes: f.max_crashes,
         active: None,
-        authority: None,
+        authority: Some(
+            match d.authority {
+                Authority::Database => "database",
+                Authority::Broker => "broker",
+                Authority::Journal => "journal",
+            }
+            .into(),
+        ),
     }
 }
 
-fn state(p: &Problem, l: &Linked, s: &[u8]) -> State {
+fn state(p: &Problem, d: &Protocol, l: &Linked, s: &[u8]) -> State {
     let mut out = State::initial(p);
     out.crashes = s[s.len() - 1];
     for e in 0..out.durable.len() {
         let get = |name: &str| l.value(s, name, e);
         let is = |name: &str| get(name) != 0;
+        let steps = &d.steps;
         let d = &mut out.durable[e];
         d.authorized = is("authorized");
         d.seq = get("rank");
@@ -112,6 +124,12 @@ fn state(p: &Problem, l: &Linked, s: &[u8]) -> State {
         d.db_effect = is("effect_in_db");
         d.outbox = [Row::Absent, Row::Pending, Row::Sent, Row::Failed][usize::from(get("row"))];
         d.history = is("change");
+        d.history_ckpt = is("history_ckpt");
+        d.log = is("log");
+        d.journal = is("journal_entry");
+        d.journal_ckpt = is("journal_ckpt");
+        d.window_lapsed = is("window_lapsed");
+        d.dup_entry = is("duplicate_record");
         d.published = get("published");
         d.consumed = get("consumed");
         d.effects = get("effects");
@@ -128,6 +146,9 @@ fn state(p: &Problem, l: &Linked, s: &[u8]) -> State {
             HandlerStatus::Failed,
             HandlerStatus::Crashed,
         ][usize::from(get("request"))];
+        // Written by AUTHORIZE and read nowhere: it holds while the request runs past it.
+        v.read_ok = v.status == HandlerStatus::Running
+            && steps[..usize::from(v.pc)].contains(&Step::ReadCheck);
     }
     out
 }
@@ -146,7 +167,15 @@ enum Part {
 impl Part {
     fn has(self, label: &str) -> bool {
         let text = label.split_once(": ").map_or(label, |(_, t)| t);
-        let others = ["RELAY", "EXPIRE", "CONSUME", "consumer dedup"];
+        let others = [
+            "RELAY",
+            "EXPIRE",
+            "CONSUME",
+            "consumer dedup",
+            "PROJECT",
+            "RECONSTRUCT",
+            "append dedup window",
+        ];
         match self {
             Part::Request => !others.iter().any(|o| text.starts_with(o)),
             Part::Whole => true,
@@ -188,7 +217,7 @@ fn same_graph_towards(
         .link(&design(d), &setup)
         .map_err(|e| format!("{}: {e}", d.id))?;
     let init = l.initial();
-    if state(p, &l, &init) != State::initial(p) {
+    if state(p, d, &l, &init) != State::initial(p) {
         return Err(format!("{}: another initial state", d.id));
     }
     let mut of: HashMap<State, Box<[u8]>> = HashMap::from([(State::initial(p), init.clone())]);
@@ -199,7 +228,7 @@ fn same_graph_towards(
         if read.iter().sum::<usize>() == limit {
             break;
         }
-        let from = state(p, &l, &s);
+        let from = state(p, d, &l, &s);
         let k = score(&from);
         if read.len() <= k {
             read.resize(k + 1, 0);
@@ -218,7 +247,7 @@ fn same_graph_towards(
             let (a, b) = (mine.get(k), theirs.get(k));
             let same = match (a, b) {
                 (Some(a), Some(b)) => {
-                    a.label == b.label && a.fair == b.fair && state(p, &l, &a.next) == b.next
+                    a.label == b.label && a.fair == b.fair && state(p, d, &l, &a.next) == b.next
                 }
                 _ => false,
             };
@@ -235,7 +264,7 @@ fn same_graph_towards(
                         .iter()
                         .map(|x: &Transition| show(x.fair, &x.label))
                         .collect::<Vec<_>>(),
-                    a.map(|a| state(p, &l, &a.next)),
+                    a.map(|a| state(p, d, &l, &a.next)),
                     b.map(|b| &b.next),
                 ));
             }
@@ -269,7 +298,7 @@ fn same_graph_towards(
 /// weaker form: an error swallowed, a send not confirmed, a relay that gives up, a consumer
 /// that acknowledges its failures.
 fn designs() -> Vec<Protocol> {
-    let ids = [
+    designs_of(&[
         "dual-write-db-first",
         "dual-write-publish-first",
         "outbox",
@@ -278,8 +307,12 @@ fn designs() -> Vec<Protocol> {
         "outbox-ordered",
         "outbox-ordered-no-dedup",
         "outbox-positional-no-dedup",
-    ];
-    let mut out: Vec<Protocol> = ids.map(|id| catalog::get(id).unwrap()).into();
+    ])
+}
+
+/// These reference designs, then the same with every weaker form.
+fn designs_of(ids: &[&str]) -> Vec<Protocol> {
+    let mut out: Vec<Protocol> = ids.iter().map(|id| catalog::get(id).unwrap()).collect();
     for mut d in out.clone() {
         d.id += " (weaker)";
         d.acks_failures = true;
@@ -386,6 +419,7 @@ fn worst(scenario: &str, assumed: bool) -> Problem {
     p.failures.lost_acks = true;
     p.failures.db_rollback = true;
     p.failures.broker_unavailable = true;
+    p.failures.journal_unavailable = true;
     if !assumed {
         p.assumes.retain(|h| *h == Hypothesis::MessageIdsUnique);
     }
@@ -486,6 +520,32 @@ fn commits_and_sends_give_the_same_steps() {
     assert_eq!(all.len(), 2 + 33 + 33 * 33);
     let states = compared(&worst("ordered-db-first", false), &all, Part::Request, 400);
     assert!(states > 100_000, "{states} states only");
+}
+
+/// `read_check` before each of the 32 commits; alone, under each authority; and the design
+/// that reads before it commits, on every scenario.
+#[test]
+fn reads_give_the_same_steps() {
+    let mut all: Vec<Protocol> = request_steps()[1..]
+        .iter()
+        .map(|&c| of_steps(vec![Step::ReadCheck, c]))
+        .collect();
+    for a in [Authority::Database, Authority::Broker, Authority::Journal] {
+        let mut d = of_steps(vec![Step::ReadCheck]);
+        d.authority = a;
+        d.id += &format!(" ({a:?})");
+        all.push(d);
+    }
+    let states = compared(&worst("ordered-db-first", false), &all, Part::Request, 400);
+    assert!(states > 5_000, "{states} states only");
+    let unchecked = designs_of(&["outbox-unchecked"]);
+    for scenario in SCENARIOS {
+        for assumed in [true, false] {
+            let p = worst(scenario, assumed);
+            let states = compared(&p, &unchecked, Part::Request, 400);
+            assert!(states > 50, "{scenario}: {states} states only");
+        }
+    }
 }
 
 /// The same steps with the hypotheses, and on another problem.
