@@ -274,3 +274,47 @@ fn the_default_budget_finishes_the_graphs_it_was_chosen_for() {
         assert!(g.states.len() > 500_000, "{design}: {}", g.states.len());
     }
 }
+
+/// A relay whose mark covers a range: each other row in turn, sent then dropped. The
+/// declarative version lists an outcome with its failures, then the next one.
+#[test]
+fn a_ranged_mark_lists_each_row_with_its_failures() {
+    let mut p = worst("db-first", true);
+    p.domain.quantities = vec![10, 10, 10];
+    p.assumes.remove(&Hypothesis::RelayMarksOnlySentRows);
+    let mut d = catalog::get("outbox").unwrap();
+    for w in &mut d.workers {
+        if let Worker::OutboxRelay { unconfirmed, .. } = w {
+            *unconfirmed = true;
+        }
+    }
+    let g = explore(&p, &d, 50_000);
+    let pending = |s: &&State| s.durable.iter().all(|x| x.outbox == Row::Pending);
+    let s = g.states.iter().find(pending).expect("three pending rows");
+    let found: Vec<(&str, &str)> = successors(&p, &d, s)
+        .iter()
+        .filter(|t| t.label.starts_with("op1: ") && t.label.contains("the range it marks sent"))
+        .map(|t| {
+            let row = if t.label.contains("op2's row") {
+                "op2"
+            } else {
+                "op3"
+            };
+            let what = if t.label.contains("ACK received") {
+                "sent"
+            } else {
+                "dropped"
+            };
+            (row, what)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("op2", "sent"),
+            ("op2", "dropped"),
+            ("op3", "sent"),
+            ("op3", "dropped")
+        ]
+    );
+}

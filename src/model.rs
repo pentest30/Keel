@@ -1424,35 +1424,6 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
             let behind =
                 w.is_positional() && s.earlier_unconfirmed(p, e, |d| d.outbox != Row::Pending);
             if d.outbox == Row::Pending && !(behind && d.p()) {
-                // Without `relay_marks_only_sent_rows`, marking this row sent may mark
-                // another pending row too (a range, a batch, a watermark that a late commit
-                // fell behind), though that row was never sent. It does whether the broker
-                // took the message or dropped it: the mark is the same.
-                let mut ranged = Vec::new();
-                let mut mark_range = |sent: bool, what: &str| {
-                    if behind || p.assumes(H::RelayMarksOnlySentRows) {
-                        return;
-                    }
-                    for f in (0..s.durable.len()).filter(|&f| f != e) {
-                        if s.durable[f].outbox != Row::Pending {
-                            continue;
-                        }
-                        let mut t = s.clone();
-                        if sent {
-                            t.durable[e].publish();
-                        }
-                        t.durable[e].outbox = Row::Sent;
-                        t.durable[f].outbox = Row::Sent;
-                        ranged.push(Transition {
-                            label: format!(
-                                "{name}: RELAY outbox row -> broker, {what}; the range it marks sent also covers {}'s row, never sent",
-                                op_name(f)
-                            ),
-                            fair: false,
-                            next: t,
-                        });
-                    }
-                };
                 if behind {
                     // The recorded position cannot move past an unconfirmed earlier row:
                     // this row is re-sent with it when the relay replays.
@@ -1471,23 +1442,20 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                             d.outbox = Row::Sent;
                         },
                     );
-                    mark_range(true, "ACK received [P]");
                 }
                 // The weaker relays lose the row while the broker is down: one marks it
                 // sent though the broker dropped it, the other stops retrying it. Without
                 // `relay_loses_only_in_outage`, they may lose it without an outage.
-                let loses = p.failures.broker_unavailable || !p.assumes(H::RelayLosesOnlyInOutage);
-                if loses && !behind {
-                    if unconfirmed && !p.excepts(Behavior::RelayUnconfirmed) {
+                let loses = !behind
+                    && (p.failures.broker_unavailable || !p.assumes(H::RelayLosesOnlyInOutage));
+                let drops = loses && unconfirmed && !p.excepts(Behavior::RelayUnconfirmed);
+                if loses {
+                    if drops {
                         emit(
                             "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent"
                                 .into(),
                             false,
                             &|d| d.outbox = Row::Sent,
-                        );
-                        mark_range(
-                            false,
-                            "no confirmation awaited: the broker drops it, row marked sent",
                         );
                     }
                     if gives_up && !p.excepts(Behavior::RelayGivesUp) {
@@ -1507,7 +1475,39 @@ fn worker(p: &Problem, w: Worker, s: &State, e: usize, out: &mut Vec<Transition>
                     "RELAY outbox row -> broker, relay crashes before marking it (row stays pending)",
                     &|d| d.publish(),
                 ));
-                out.extend(ranged);
+                // Without `relay_marks_only_sent_rows`, marking this row sent may mark another
+                // pending row too (a range, a batch, a watermark that a late commit fell
+                // behind), though that row was never sent. It does whether the broker took
+                // the message or dropped it: the mark is the same.
+                if behind || p.assumes(H::RelayMarksOnlySentRows) {
+                    return;
+                }
+                let others =
+                    (0..s.durable.len()).filter(|&f| f != e && s.durable[f].outbox == Row::Pending);
+                for f in others {
+                    let mut t = s.clone();
+                    t.durable[e].outbox = Row::Sent;
+                    t.durable[f].outbox = Row::Sent;
+                    let mut ranged = |next: State, what: &str| {
+                        out.push(Transition {
+                            label: format!(
+                                "{name}: RELAY outbox row -> broker, {what}; the range it marks sent also covers {}'s row, never sent",
+                                op_name(f)
+                            ),
+                            fair: false,
+                            next,
+                        });
+                    };
+                    let mut sent = t.clone();
+                    sent.durable[e].publish();
+                    ranged(sent, "ACK received [P]");
+                    if drops {
+                        ranged(
+                            t,
+                            "no confirmation awaited: the broker drops it, row marked sent",
+                        );
+                    }
+                }
             }
         }
         Worker::OutboxCleanup { require_sent } => {
