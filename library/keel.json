@@ -1,0 +1,115 @@
+{
+  "format": 2,
+  "library": "keel",
+  "note": "The primitives of Keel's catalogue, as declarations. src/model.rs is the reference: tests/primitives.rs compares the two, step by step. What can fail is not written here: src/library.rs deduces it from the operations and the stores.",
+  "index": [{ "name": "op", "show": "op{n}" }],
+  "enums": [{ "name": "row", "values": ["absent", "pending", "sent", "given_up"] }],
+  "constants": [
+    { "name": "stock", "type": "number", "note": "units on each aggregate" },
+    { "name": "quantity", "type": "op -> number", "note": "units asked by each operation" },
+    { "name": "key", "type": "op -> key", "note": "its aggregate" }
+  ],
+  "settings": [
+    "decides_in_database",
+    "dedup",
+    "tracks_order",
+    "per_key_order",
+    "per_key_convergence",
+    "client_retries",
+    "db_rollback",
+    "broker_unavailable",
+    "dedup_expiry"
+  ],
+  "hypotheses": [
+    "commit_replay_is_noop",
+    "commit_outcome_known",
+    "commit_errors_propagate",
+    "send_outcome_known",
+    "consumer_dedup_kept"
+  ],
+  "stores": [
+    { "name": "database", "refuses": "db_rollback", "outcome_known": "commit_outcome_known" },
+    { "name": "broker", "refuses": "broker_unavailable", "outcome_known": "send_outcome_known" },
+    { "name": "consumer_database", "refuses": "db_rollback" }
+  ],
+  "state": [
+    { "name": "authorized", "type": "op -> bool", "in": "authority" },
+    { "name": "rank", "type": "op -> ordinal?", "in": "authority", "per": "key", "note": "the order of the decisions of one aggregate" },
+    { "name": "id_done", "type": "op -> bool", "in": "database", "note": "the operation id is committed" },
+    { "name": "effect_in_db", "type": "op -> bool", "in": "database" },
+    { "name": "row", "type": "op -> row", "in": "database", "note": "the outbox row" },
+    { "name": "change", "type": "op -> bool", "in": "database", "note": "the change history" },
+    { "name": "published", "type": "op -> count", "in": "broker" },
+    { "name": "consumed", "type": "op -> count", "in": "broker" },
+    { "name": "effects", "type": "op -> count", "in": "consumer_database" },
+    { "name": "seen", "type": "op -> bool", "in": "consumer_database" },
+    { "name": "applied", "type": "op -> count", "in": "facts", "note": "times the business transaction committed" },
+    { "name": "stale_delivery", "type": "op -> bool", "in": "facts", "note": "published after a later decision of its aggregate, and the consumer applies it" },
+    { "name": "last_applied", "type": "op -> bool", "in": "facts", "note": "the copy its aggregate's consumer applies last" }
+  ],
+  "derived": [
+    { "name": "available", "for": "e in op",
+      "value": "stock - sum f in op if authorized[f] && key[f] == key[e]: quantity[f]" },
+    { "name": "seen_expires", "value": "dedup_expiry || !consumer_dedup_kept" }
+  ],
+  "defs": [
+    { "def": "authorize(e in op)", "do": [
+        "if !authorized[e] && tracks_order: rank[e] = new",
+        "authorized[e] = true"
+    ] },
+    { "def": "publish(e in op)", "do": [
+        "if per_key_order && !dedup && rank[e] != none && (exists f in op: f != e && key[f] == key[e] && published[f] > zero && rank[f] != none && rank[f] > rank[e]): stale_delivery[e] = true",
+        "if per_key_convergence && (!dedup || published[e] == zero || seen_expires): last_applied[{f in op | key[f] == key[e] && f != e}] = false",
+        "if per_key_convergence && (!dedup || published[e] == zero || seen_expires): last_applied[e] = true",
+        "published[e] = more(published[e])"
+    ] }
+  ],
+  "primitives": [
+    { "name": "db_commit",
+      "params": ["check", "effect", "outbox", "history", "swallows_errors"],
+      "text": { "refused": "DB_COMMIT rolls back (nothing persisted)" },
+      "cases": [
+        { "when": "id_done[self] && commit_replay_is_noop",
+          "asks": "database",
+          "label": "DB_COMMIT skipped: operation id already committed" },
+        { "when": "check && available[self] < quantity[self]",
+          "asks": "database",
+          "do": ["request[self] = rejected"],
+          "label": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT rejected by in-transaction check (available={available[self]} < {quantity[self]})" },
+        { "operations": [
+            { "in": "database",
+              "do": ["id_done[self] = true", "applied[self] = more(applied[self])"],
+              "writes": [
+                { "if": "decides_in_database", "name": "A", "always": true, "do": ["authorize(self)"] },
+                { "if": "effect", "name": "D", "do": ["effect_in_db[self] = true"] },
+                { "if": "outbox", "name": "outbox row", "do": ["row[self] = pending"] },
+                { "if": "history", "name": "change history", "do": ["change[self] = true"] }
+              ],
+              "on_write_error": [
+                { "when": "swallows_errors || !commit_errors_propagate",
+                  "then": "ignore",
+                  "text": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT: a write fails, the error is swallowed and the transaction commits {nothing_done ? 'nothing' : '[{done}]'} without [{lost}]",
+                  "unknown": "{label}; the handler sees a failure (response lost)" }
+              ] }
+          ],
+          "label": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT commits [{done}]",
+          "text": { "unknown": "{label}, but the handler sees a failure (response lost)" } }
+      ] },
+    { "name": "publish",
+      "operations": [{ "in": "broker", "do": ["publish(self)"] }],
+      "label": "PUBLISH accepted [P]",
+      "text": {
+        "refused": "PUBLISH fails: broker unavailable (no recovery record)",
+        "unknown": "{label}, but the handler sees a failure (response lost)"
+      } }
+  ],
+  "workers": [],
+  "consumer": { "name": "consumer", "guard": "false", "label": "CONSUME" },
+  "client": {
+    "name": "client",
+    "guard": "client_retries && (request[self] == failed || request[self] == crashed)",
+    "do": ["request[self] = running"],
+    "fair": false,
+    "label": "client retries with the same operation id"
+  }
+}
