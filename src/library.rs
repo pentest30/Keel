@@ -1088,7 +1088,7 @@ impl<'a, 's> Linker<'a, 's> {
                 self.stmt(s, &mut inner)?;
                 match (c, inner.len()) {
                     (_, 0) => {}
-                    (CExpr::Const(_), _) => out.append(&mut inner),
+                    (CExpr::Const(_), _) => out.extend(inner),
                     (c, 1) => out.push(CStmt::If(c, Box::new(inner.remove(0)))),
                     (c, _) => out.push(CStmt::If(c, Box::new(CStmt::Block(inner)))),
                 }

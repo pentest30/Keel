@@ -25,15 +25,17 @@ fn keel() -> &'static Library {
 
 // ---------------------------------------------------------------- the translation
 
-/// A step or a worker as the library names it: the name of its JSON, and its fields.
+/// A step or a worker as the library names it: the name of its JSON, and its fields. `guard`,
+/// a word of the format, is `expected_version` in the library.
 fn element(v: Value, tag: &str) -> Element {
     let o = v.as_object().unwrap();
+    let name = |k: &str| if k == "guard" { "expected_version" } else { k }.to_string();
     Element {
         name: o[tag].as_str().unwrap().to_string(),
         params: o
             .iter()
             .filter(|(k, _)| *k != tag)
-            .map(|(k, v)| (k.clone(), v.as_bool().unwrap()))
+            .map(|(k, v)| (name(k), v.as_bool().unwrap()))
             .collect(),
     }
 }
@@ -195,7 +197,30 @@ fn same_graph_of(
     active: Option<&[bool]>,
     limit: usize,
 ) -> Result<usize, String> {
-    same_graph_towards(lib, p, d, part, active, limit, &|_| 0).map(|read| read[0])
+    same_graph_towards(lib, p, d, part, active, limit, &|_| 0).map(|w| w.read[0])
+}
+
+/// What a walk read: the states per score, and the labels it compared, without the name of
+/// their operation.
+struct Walk {
+    read: Vec<usize>,
+    labels: BTreeSet<String>,
+}
+
+/// A label without the name of its operation (`op1: `).
+fn bare(label: &str) -> String {
+    match label.split_once(": ") {
+        Some((op, rest)) if op.starts_with("op") && op[2..].chars().all(|c| c.is_ascii_digit()) => {
+            rest.to_string()
+        }
+        _ => label.to_string(),
+    }
+}
+
+/// Fails, naming them, when the walk compared none of these labels.
+fn saw(w: &Walk, what: &str, labels: &[&str]) {
+    let missing: Vec<&&str> = labels.iter().filter(|l| !w.labels.contains(**l)).collect();
+    assert!(missing.is_empty(), "{what}: never compared {missing:?}");
 }
 
 /// Walks both graphs together, at most `limit` states, and says where they differ first.
@@ -210,7 +235,7 @@ fn same_graph_towards(
     active: Option<&[bool]>,
     limit: usize,
     score: &dyn Fn(&State) -> usize,
-) -> Result<Vec<usize>, String> {
+) -> Result<Walk, String> {
     let mut setup = setup(p, d);
     setup.active = active.map(<[bool]>::to_vec);
     let l = lib
@@ -224,6 +249,7 @@ fn same_graph_towards(
     // Per score, in the order found.
     let mut queue = vec![VecDeque::from([init])];
     let mut read = vec![0];
+    let mut labels = BTreeSet::new();
     while let Some(s) = queue.iter_mut().rev().find_map(VecDeque::pop_front) {
         if read.iter().sum::<usize>() == limit {
             break;
@@ -269,6 +295,7 @@ fn same_graph_towards(
                 ));
             }
         }
+        labels.extend(theirs.iter().map(|x| bare(&x.label)));
         for (a, b) in mine.into_iter().zip(theirs) {
             match of.get(&b.next) {
                 Some(x) if *x == a.next => {}
@@ -289,7 +316,7 @@ fn same_graph_towards(
             }
         }
     }
-    Ok(read)
+    Ok(Walk { read, labels })
 }
 
 // ---------------------------------------------------------------- the problems
@@ -307,6 +334,9 @@ fn designs() -> Vec<Protocol> {
         "outbox-ordered",
         "outbox-ordered-no-dedup",
         "outbox-positional-no-dedup",
+        // Slice 2.
+        "listen-to-yourself",
+        "listen-to-yourself-unchecked",
     ])
 }
 
@@ -651,7 +681,7 @@ fn split_sets() -> [Vec<(String, Problem)>; 2] {
 /// the hypotheses, without each one, and without any.
 #[test]
 fn the_same_graph_as_the_rust_model() {
-    assert_eq!(designs().len(), 16);
+    assert_eq!(designs().len(), 20);
     let [one, ends] = split_sets();
     assert_eq!((one.len(), ends.len()), (9 * declared().len(), 18));
     let states = all_compared(&one, &designs(), 60);
@@ -739,6 +769,82 @@ fn the_same_graph_with_three_operations() {
     all_compared(&all, &designs(), 400);
 }
 
+// ---------------------------------------------------------------- slice 2
+
+/// The append, the projector and the log's expiry: under all the hypotheses, without each
+/// one, and without any.
+#[test]
+fn the_log_gives_the_same_graph() {
+    let log = designs_of(&["listen-to-yourself", "listen-to-yourself-unchecked"]);
+    let [one, ends] = split_sets();
+    let states = all_compared(&one, &log, 60);
+    let deep = all_compared(&ends, &log, 400);
+    assert!(states > 5_000 && deep > 5_000, "{states}, {deep}");
+}
+
+/// Towards a retry after the append window lapsed: a lapsed window counts, and more when the
+/// request runs again. A window lapses only once the entry is written, so a request running
+/// then is a retry.
+fn lapsed(s: &State) -> usize {
+    let n = s.durable.iter().zip(&s.volatile);
+    n.map(|(d, v)| match (d.window_lapsed, v.status) {
+        (false, _) | (true, HandlerStatus::Completed) => 0,
+        (true, HandlerStatus::Running) => 2,
+        (true, _) => 1,
+    })
+    .max()
+    .unwrap_or(0)
+}
+
+/// A client retry after the append window lapsed, with each guard, and its lost answer.
+#[test]
+fn a_late_retry_gives_the_same_steps() {
+    let mut p = worst("event-first", false);
+    // A retry reads its own decision: the stock must hold both.
+    p.domain.stock = 250;
+    p.failures.append_dedup_window = true;
+    let mut seen = BTreeSet::new();
+    for id in ["listen-to-yourself", "listen-to-yourself-unchecked"] {
+        let d = catalog::get(id).unwrap();
+        let w = same_graph_towards(keel(), &p, &d, Part::Whole, None, 2_000, &lapsed)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(w.read.get(2).is_some_and(|&n| n > 20), "{id}: {:?}", w.read);
+        seen.extend(w.labels);
+    }
+    let w = Walk {
+        read: Vec::new(),
+        labels: seen,
+    };
+    saw(
+        &w,
+        "late retries",
+        &[
+            "append dedup window lapses",
+            "APPEND retry after the dedup window: same event id at the expected position -> idempotent",
+            "APPEND retry after the dedup window: appended again [second record]",
+            "APPEND retry after the dedup window: appended again [second record], response to client lost",
+            "APPEND deduplicated by operation id",
+            "APPEND fails: broker unavailable",
+            "APPEND accepted [A, P, log entry], response to client lost",
+        ],
+    );
+}
+
+/// The broker decides, and orders the decisions of one aggregate: a copy published after a
+/// later decision reaches the consumer after it. Without dedup, it is applied out of order.
+#[test]
+fn the_broker_orders_its_decisions() {
+    let mut p = worst("ordered-db-first", false);
+    p.domain.stock = 100;
+    assert!(p.requirements.per_key_order);
+    let mut d = catalog::get("listen-to-yourself-unchecked").unwrap();
+    d.dedup = keel::protocol::Dedup::None;
+    let stale = |s: &State| s.durable.iter().filter(|d| d.stale_delivery).count();
+    let w = same_graph_towards(keel(), &p, &d, Part::Whole, None, 3_000, &stale)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(w.read.get(1).is_some_and(|&n| n > 50), "{:?}", w.read);
+}
+
 /// The rows waiting to be sent.
 fn pending(s: &State) -> usize {
     s.durable
@@ -758,7 +864,8 @@ fn three_rows_waiting() {
         p.domain.keys = keys;
         for d in designs() {
             let read = same_graph_towards(keel(), &p, &d, Part::Whole, None, 400, &pending)
-                .unwrap_or_else(|e| panic!("{e}"));
+                .unwrap_or_else(|e| panic!("{e}"))
+                .read;
             let relay = |w: &Worker| matches!(w, Worker::OutboxRelay { .. });
             assert!(
                 !d.workers.iter().any(relay) || read.get(3).is_some_and(|&n| n > 50),
@@ -778,7 +885,8 @@ fn as_many_crashes_as_allowed() {
         let crashes = |s: &State| usize::from(s.crashes);
         for d in designs() {
             let read = same_graph_towards(keel(), &p, &d, Part::Whole, None, 400, &crashes)
-                .unwrap_or_else(|e| panic!("{e}"));
+                .unwrap_or_else(|e| panic!("{e}"))
+                .read;
             let last = read.get(usize::from(max)).copied();
             assert!(last.is_some_and(|n| n > 50), "{}: {read:?}", d.id);
         }
