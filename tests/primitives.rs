@@ -340,9 +340,25 @@ fn designs() -> Vec<Protocol> {
         "cdc-reconstruction",
         "cdc-unsafe-retention",
         "cdc-ordered",
+        "event-sourcing-journal",
+        "event-sourcing-journal-db-first",
+        "event-sourcing-journal-unguarded",
+        "journal-unsafe-retention",
     ]);
     base.push(positional_history());
+    base.push(ordered_journal());
     weaker(base)
+}
+
+/// A journal relay that sends one aggregate's entries in order: no reference design has one.
+fn ordered_journal() -> Protocol {
+    let mut d = catalog::get("event-sourcing-journal").unwrap();
+    d.id = "event-sourcing-journal-ordered".into();
+    d.workers[1] = Worker::JournalRelay {
+        ordered: true,
+        after_projection: false,
+    };
+    d
 }
 
 /// A history relay that keeps one position per aggregate: no reference design has one.
@@ -705,7 +721,7 @@ fn split_sets() -> [Vec<(String, Problem)>; 2] {
 /// the hypotheses, without each one, and without any.
 #[test]
 fn the_same_graph_as_the_rust_model() {
-    assert_eq!(designs().len(), 28);
+    assert_eq!(designs().len(), 38);
     let [one, ends] = split_sets();
     assert_eq!((one.len(), ends.len()), (9 * declared().len(), 18));
     let states = all_compared(&one, &designs(), 60);
@@ -925,6 +941,57 @@ fn a_held_change_gives_the_same_steps() {
             "RECONSTRUCT + RELAY, ACK received; position held at an earlier change [P]",
             "RECONSTRUCT from history + RELAY, ACK received [P]",
             "RECONSTRUCT from history + RELAY, ACK lost",
+        ],
+    );
+}
+
+/// The journal, its projector, its relay and its expiry: under all the hypotheses, without
+/// each one, and without any.
+#[test]
+fn the_journal_gives_the_same_graph() {
+    let mut base = bases(&[
+        "event-sourcing-journal",
+        "event-sourcing-journal-db-first",
+        "event-sourcing-journal-unguarded",
+        "journal-unsafe-retention",
+    ]);
+    base.push(ordered_journal());
+    let journal = weaker(base);
+    let [one, ends] = split_sets();
+    let states = all_compared(&one, &journal, 60);
+    let deep = all_compared(&ends, &journal, 400);
+    assert!(states > 5_000 && deep > 5_000, "{states}, {deep}");
+}
+
+/// A client retry after the journal's window lapsed, with each guard, and its lost answer.
+#[test]
+fn a_late_journal_retry_gives_the_same_steps() {
+    let mut p = worst("journal", false);
+    p.domain.stock = 250;
+    p.failures.append_dedup_window = true;
+    let mut seen = BTreeSet::new();
+    for id in ["event-sourcing-journal", "event-sourcing-journal-unguarded"] {
+        let d = catalog::get(id).unwrap();
+        let w = same_graph_towards(keel(), &p, &d, Part::Whole, None, 2_000, &lapsed)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(w.read.get(2).is_some_and(|&n| n > 20), "{id}: {:?}", w.read);
+        seen.extend(w.labels);
+    }
+    let w = Walk {
+        read: Vec::new(),
+        labels: seen,
+    };
+    saw(
+        &w,
+        "late journal retries",
+        &[
+            "append dedup window lapses",
+            "JOURNAL retry after the dedup window: same event id at the expected position -> idempotent",
+            "JOURNAL retry after the dedup window: appended again [second record]",
+            "JOURNAL retry after the dedup window: appended again [second record], response to client lost",
+            "JOURNAL append deduplicated by operation id",
+            "JOURNAL append fails: journal unavailable",
+            "JOURNAL append accepted [A, journal entry], response to client lost",
         ],
     );
 }
