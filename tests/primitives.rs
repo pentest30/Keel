@@ -335,6 +335,7 @@ fn designs() -> Vec<Protocol> {
         "outbox-ordered-no-dedup",
         "outbox-positional-no-dedup",
         // Slice 2.
+        "outbox-unchecked",
         "listen-to-yourself",
         "listen-to-yourself-unchecked",
         "cdc-reconstruction",
@@ -347,7 +348,18 @@ fn designs() -> Vec<Protocol> {
     ]);
     base.push(positional_history());
     base.push(ordered_journal());
+    base.push(unsafe_log_expiry());
     weaker(base)
+}
+
+/// A log that expires entries not yet projected: no reference design has one.
+fn unsafe_log_expiry() -> Protocol {
+    let mut d = catalog::get("listen-to-yourself").unwrap();
+    d.id = "listen-to-yourself-unsafe-retention".into();
+    d.workers[1] = Worker::LogExpiry {
+        require_projected: false,
+    };
+    d
 }
 
 /// A journal relay that sends one aggregate's entries in order: no reference design has one.
@@ -721,7 +733,7 @@ fn split_sets() -> [Vec<(String, Problem)>; 2] {
 /// the hypotheses, without each one, and without any.
 #[test]
 fn the_same_graph_as_the_rust_model() {
-    assert_eq!(designs().len(), 38);
+    assert_eq!(designs().len(), 42);
     let [one, ends] = split_sets();
     assert_eq!((one.len(), ends.len()), (9 * declared().len(), 18));
     let states = all_compared(&one, &designs(), 60);
@@ -759,6 +771,12 @@ fn the_same_graph_without_each_failure() {
         with("no rollback", &|p| p.failures.db_rollback = false);
         with("no outage", &|p| p.failures.broker_unavailable = false);
         with("dedup expiry", &|p| p.failures.dedup_expiry = true);
+        with("no journal outage", &|p| {
+            p.failures.journal_unavailable = false
+        });
+        with("an append window", &|p| {
+            p.failures.append_dedup_window = true
+        });
         with("no crash", &|p| p.failures.max_crashes = 0);
         with("no crash, no lost ACK", &|p| {
             p.failures.max_crashes = 0;
@@ -810,17 +828,6 @@ fn the_same_graph_with_three_operations() {
 }
 
 // ---------------------------------------------------------------- slice 2
-
-/// The append, the projector and the log's expiry: under all the hypotheses, without each
-/// one, and without any.
-#[test]
-fn the_log_gives_the_same_graph() {
-    let log = designs_of(&["listen-to-yourself", "listen-to-yourself-unchecked"]);
-    let [one, ends] = split_sets();
-    let states = all_compared(&one, &log, 60);
-    let deep = all_compared(&ends, &log, 400);
-    assert!(states > 5_000 && deep > 5_000, "{states}, {deep}");
-}
 
 /// Towards a retry after the append window lapsed: a lapsed window counts, and more when the
 /// request runs again. A window lapses only once the entry is written, so a request running
@@ -885,19 +892,6 @@ fn the_broker_orders_its_decisions() {
     assert!(w.read.get(1).is_some_and(|&n| n > 50), "{:?}", w.read);
 }
 
-/// The history relay and its expiry: under all the hypotheses, without each one, and without
-/// any.
-#[test]
-fn the_history_gives_the_same_graph() {
-    let mut base = bases(&["cdc-reconstruction", "cdc-unsafe-retention", "cdc-ordered"]);
-    base.push(positional_history());
-    let history = weaker(base);
-    let [one, ends] = split_sets();
-    let states = all_compared(&one, &history, 60);
-    let deep = all_compared(&ends, &history, 400);
-    assert!(states > 5_000 && deep > 5_000, "{states}, {deep}");
-}
-
 /// Changes published and not checkpointed: held behind an earlier change, or whose ACK was
 /// lost.
 fn unrecorded_changes(s: &State) -> usize {
@@ -945,24 +939,6 @@ fn a_held_change_gives_the_same_steps() {
     );
 }
 
-/// The journal, its projector, its relay and its expiry: under all the hypotheses, without
-/// each one, and without any.
-#[test]
-fn the_journal_gives_the_same_graph() {
-    let mut base = bases(&[
-        "event-sourcing-journal",
-        "event-sourcing-journal-db-first",
-        "event-sourcing-journal-unguarded",
-        "journal-unsafe-retention",
-    ]);
-    base.push(ordered_journal());
-    let journal = weaker(base);
-    let [one, ends] = split_sets();
-    let states = all_compared(&one, &journal, 60);
-    let deep = all_compared(&ends, &journal, 400);
-    assert!(states > 5_000 && deep > 5_000, "{states}, {deep}");
-}
-
 /// A client retry after the journal's window lapsed, with each guard, and its lost answer.
 #[test]
 fn a_late_journal_retry_gives_the_same_steps() {
@@ -994,6 +970,343 @@ fn a_late_journal_retry_gives_the_same_steps() {
             "JOURNAL append accepted [A, journal entry], response to client lost",
         ],
     );
+}
+
+/// Whether `label` fits `pattern`, where `*` stands for any text.
+fn fits(pattern: &str, label: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = label.strip_prefix(first) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.collect();
+    for (k, part) in parts.iter().enumerate() {
+        if k == parts.len() - 1 {
+            return rest.ends_with(part);
+        }
+        match rest.find(part) {
+            Some(i) => rest = &rest[i + part.len()..],
+            None => return false,
+        }
+    }
+    rest.is_empty()
+}
+
+/// Every label `model.rs` writes for the elements of slices 1 and 2, but those of an
+/// `aborted` operation (slice 3) and of an id collision (slice 4).
+const LABELS: &[&str] = &[
+    "client retries with the same operation id",
+    "CRASH: application process (volatile state lost)",
+    "DB_COMMIT commits [*]",
+    "DB_COMMIT commits [*], but the handler sees a failure (response lost)",
+    "DB_COMMIT replayed: DB_COMMIT commits [*]",
+    "DB_COMMIT rejected by in-transaction check (available=* < *)",
+    "DB_COMMIT: a write fails, the error is swallowed and the transaction commits * without [*]",
+    "DB_COMMIT rolls back (nothing persisted)",
+    "DB_COMMIT skipped: operation id already committed",
+    "PUBLISH accepted [P]",
+    "PUBLISH accepted [P], but the handler sees a failure (response lost)",
+    "PUBLISH fails: broker unavailable (no recovery record)",
+    "AUTHORIZE reads available=* \u{2265} *: ok (no lock held)",
+    "AUTHORIZE reads available=* < *: rejected",
+    "AUTHORIZE fails: the database does not answer",
+    "AUTHORIZE fails: the broker does not answer",
+    "AUTHORIZE fails: the journal does not answer",
+    "APPEND accepted [A, P, log entry]",
+    "APPEND accepted [A, P, log entry], response to client lost",
+    "APPEND deduplicated by operation id",
+    "APPEND fails: broker unavailable",
+    "APPEND rejected: expected-version guard failed (available=* < *)",
+    "APPEND retry after the dedup window: same event id at the expected position -> idempotent",
+    "APPEND retry after the dedup window: appended again [second record]",
+    "APPEND retry after the dedup window: appended again [second record], response to client lost",
+    "JOURNAL append accepted [A, journal entry]",
+    "JOURNAL append accepted [A, journal entry], response to client lost",
+    "JOURNAL append deduplicated by operation id",
+    "JOURNAL append fails: journal unavailable",
+    "JOURNAL append rejected: expected-version guard failed (available=* < *)",
+    "JOURNAL retry after the dedup window: same event id at the expected position -> idempotent",
+    "JOURNAL retry after the dedup window: appended again [second record]",
+    "JOURNAL retry after the dedup window: appended again [second record], response to client lost",
+    "RELAY outbox row -> broker, ACK received [P]",
+    "RELAY outbox row -> broker, ACK lost (row stays pending)",
+    "RELAY outbox row -> broker, relay crashes before marking it (row stays pending)",
+    "RELAY outbox row -> broker, ACK received; position held at an earlier row [P]",
+    "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent",
+    "RELAY outbox row: every retry fails (broker unavailable), row marked failed and never sent again",
+    "RELAY outbox row -> broker, ACK received [P]; the range it marks sent also covers *'s row, never sent",
+    "RELAY outbox row -> broker, no confirmation awaited: the broker drops it, row marked sent; the range it marks sent also covers *'s row, never sent",
+    "EXPIRE sent outbox row",
+    "EXPIRE UNSENT outbox row",
+    "PROJECT log entry -> database [D] + checkpoint",
+    "EXPIRE projected log entry",
+    "EXPIRE UNPROJECTED log entry",
+    "RECONSTRUCT from history + RELAY, ACK received [P]",
+    "RECONSTRUCT + RELAY, ACK received; position held at an earlier change [P]",
+    "RECONSTRUCT from history + RELAY, ACK lost",
+    "RECONSTRUCT from history + RELAY, relay crashes before its checkpoint",
+    "EXPIRE published change history",
+    "EXPIRE UNPUBLISHED change history",
+    "PROJECT journal entry -> database [D] + checkpoint",
+    "RELAY journal entry -> broker, ACK received [P]",
+    "RELAY journal entry -> broker, ACK lost (no checkpoint)",
+    "RELAY journal entry -> broker, relay crashes before its checkpoint",
+    "EXPIRE projected and published journal entry",
+    "EXPIRE UNFINISHED journal entry",
+    "CONSUME: atomic {record id + business effect} + ACK [N+1]",
+    "CONSUME: atomic {record id + effect}, ACK lost -> redelivery",
+    "CONSUME: atomic {record id + effect}, consumer crashes before its ACK -> redelivery",
+    "CONSUME: business effect + ACK [N+1]",
+    "CONSUME: business effect, ACK lost -> redelivery [N+1]",
+    "CONSUME: business effect, consumer crashes before its ACK -> redelivery [N+1]",
+    "CONSUME: duplicate id detected, ACK (no effect)",
+    "CONSUME: handler fails, {record id + effect} rolled back, ACK sent anyway (copy dropped)",
+    "CONSUME: handler fails, ACK sent anyway (copy dropped, no effect)",
+    "append dedup window lapses",
+    "consumer dedup record expires (retention lapsed)",
+];
+
+/// The comparisons reach every label the model writes for these elements: a short walk of
+/// each design, with lost ACKs and without, then the walks that go far on purpose.
+#[test]
+fn every_label_of_the_model_is_compared() {
+    let mut seen = BTreeSet::new();
+    let mut walk = |p: &Problem, d: &Protocol, limit: usize, score: &dyn Fn(&State) -> usize| {
+        let w = same_graph_towards(keel(), p, d, Part::Whole, None, limit, score)
+            .unwrap_or_else(|e| panic!("{e}"));
+        seen.extend(w.labels);
+    };
+    // Enough stock for both decisions, with lost ACKs and without; then enough for one only,
+    // under every hypothesis.
+    let mut problems = Vec::new();
+    for lost_acks in [true, false] {
+        let mut p = worst("ordered-db-first", false);
+        p.domain.stock = 250;
+        p.failures.lost_acks = lost_acks;
+        problems.push(p);
+    }
+    let mut all = worst("ordered-db-first", true);
+    assumed(&mut all);
+    assert_eq!(all.domain.quantities, [30, 30]);
+    all.domain.stock = 40;
+    problems.push(all);
+    for p in &problems {
+        for d in designs() {
+            walk(p, &d, 400, &|_| 0);
+        }
+    }
+    // A retry after the append window, an entry held, three rows waiting.
+    let mut p = worst("event-first", false);
+    p.domain.stock = 250;
+    p.failures.append_dedup_window = true;
+    for id in [
+        "listen-to-yourself",
+        "listen-to-yourself-unchecked",
+        "event-sourcing-journal",
+        "event-sourcing-journal-unguarded",
+    ] {
+        walk(&p, &catalog::get(id).unwrap(), 2_000, &lapsed);
+    }
+    let mut p = worst("ordered-db-first", false);
+    p.domain.stock = 10;
+    p.domain.quantities = vec![1, 2, 1];
+    for d in [
+        positional_history(),
+        catalog::get("outbox-positional-no-dedup").unwrap(),
+    ] {
+        walk(&p, &d, 2_000, &unrecorded_changes);
+        walk(&p, &d, 2_000, &pending);
+    }
+    let missing: Vec<&&str> = LABELS
+        .iter()
+        .filter(|l| !seen.iter().any(|x| fits(l, x)))
+        .collect();
+    assert!(missing.is_empty(), "never compared: {missing:#?}");
+}
+
+/// A change of one declaration of slice 2, and where the comparison must see it.
+struct Change {
+    what: &'static str,
+    from: &'static str,
+    to: &'static str,
+    design: fn() -> Protocol,
+    problem: fn() -> Problem,
+    score: fn(&State) -> usize,
+}
+
+fn none(_: &State) -> usize {
+    0
+}
+
+fn db_first() -> Problem {
+    worst("db-first", false)
+}
+
+/// A late retry: the window is declared, and the stock holds a second decision.
+fn late() -> Problem {
+    let mut p = worst("event-first", false);
+    p.domain.stock = 250;
+    p.failures.append_dedup_window = true;
+    p
+}
+
+fn three_ops() -> Problem {
+    let mut p = worst("ordered-db-first", false);
+    p.domain.stock = 10;
+    p.domain.quantities = vec![1, 2, 1];
+    p
+}
+
+fn get(id: &'static str) -> impl Fn() -> Protocol {
+    move || catalog::get(id).unwrap()
+}
+
+/// One changed word per declaration of slice 2: the comparison sees each.
+#[test]
+fn a_changed_declaration_of_slice_two_is_seen() {
+    let changes = [
+        Change {
+            what: "the check reads the wrong side",
+            from: "\"when\": \"available[self] >= quantity[self]\"",
+            to: "\"when\": \"available[self] < quantity[self]\"",
+            design: || catalog::get("outbox-unchecked").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the append writes no log entry",
+            from: "\"if decides_in_broker: authorize(self)\", \"log[self] = true\", \"publish(self)\"",
+            to: "\"if decides_in_broker: authorize(self)\", \"publish(self)\"",
+            design: || catalog::get("listen-to-yourself").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "a late retry writes no second record",
+            from: "\"do\": [\"duplicate_record[self] = true\", \"publish(self)\"]",
+            to: "\"do\": [\"publish(self)\"]",
+            design: || catalog::get("listen-to-yourself-unchecked").unwrap(),
+            problem: late,
+            score: lapsed,
+        },
+        Change {
+            what: "the journal never authorizes",
+            from: "\"journal_entry[self] = true\", \"if decides_in_journal: authorize(self)\"",
+            to: "\"journal_entry[self] = true\"",
+            design: || catalog::get("event-sourcing-journal").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the projector projects twice",
+            from: "\"guard\": \"log[self] && !effect_in_db[self]\"",
+            to: "\"guard\": \"log[self]\"",
+            design: || catalog::get("listen-to-yourself").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the log expires unprojected entries",
+            from: "\"when\": \"!require_projected && log[self]",
+            to: "\"when\": \"log[self]",
+            design: || catalog::get("listen-to-yourself").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the history relay never checkpoints",
+            from: "\"if !held: history_ckpt[self] = true\"",
+            to: "\"if held: history_ckpt[self] = true\"",
+            design: || catalog::get("cdc-reconstruction").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the positional relay never holds",
+            from: "\"let held = positional && earlier_unrelayed_change[self]\"",
+            to: "\"let held = false && earlier_unrelayed_change[self]\"",
+            design: positional_history,
+            problem: three_ops,
+            score: unrecorded_changes,
+        },
+        Change {
+            what: "the history expires unpublished changes",
+            from: "\"when\": \"!require_published && change[self]",
+            to: "\"when\": \"change[self]",
+            design: || catalog::get("cdc-reconstruction").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the journal relay ignores after_projection",
+            from: "(effect_in_db[self] || !after_projection)",
+            to: "(effect_in_db[self] || true)",
+            design: || catalog::get("event-sourcing-journal-db-first").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the journal expires unfinished entries",
+            from: "\"when\": \"!require_done && journal_entry[self]",
+            to: "\"when\": \"journal_entry[self]",
+            design: || catalog::get("event-sourcing-journal").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the window never lapses",
+            from: "\"guard\": \"append_window && (log[self]",
+            to: "\"guard\": \"false && (log[self]",
+            design: || catalog::get("listen-to-yourself").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+    ];
+    for c in changes {
+        let what = c.what;
+        assert_eq!(text().matches(c.from).count(), 1, "{what}");
+        let lib = library::read(&text().replace(c.from, c.to))
+            .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let (p, d) = ((c.problem)(), (c.design)());
+        same_graph_towards(keel(), &p, &d, Part::Whole, None, 2_000, &c.score)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        let e = same_graph_towards(&lib, &p, &d, Part::Whole, None, 2_000, &c.score)
+            .err()
+            .unwrap_or_else(|| panic!("{what}: not seen"));
+        assert!(
+            e.contains(": step ") && e.contains("next model"),
+            "{what}: {e}"
+        );
+    }
+}
+
+/// With the append window declared, the answer of an append or a journal entry is always lost:
+/// no step reads `send_outcome_known`, and the library does not list it. `Hypothesis::applies`
+/// lists it for every design that sends (decision 4 of the plan of slice 2).
+#[test]
+fn with_an_append_window_send_outcome_known_is_not_listed() {
+    let mut p = worst("event-first", false);
+    p.failures.append_dedup_window = true;
+    for id in [
+        "listen-to-yourself",
+        "listen-to-yourself-unchecked",
+        "event-sourcing-journal",
+        "event-sourcing-journal-unguarded",
+    ] {
+        let d = catalog::get(id).unwrap();
+        let mine = keel()
+            .link(&design(&d), &setup(&p, &d))
+            .unwrap()
+            .applies()
+            .clone();
+        let mut theirs: BTreeSet<String> = Hypothesis::ALL
+            .into_iter()
+            .filter(|h| h.modeled() && *h != Hypothesis::MessageIdsUnique && h.applies(&p, &d))
+            .map(|h| h.key())
+            .collect();
+        assert!(theirs.remove("send_outcome_known"), "{id}: {theirs:?}");
+        assert_eq!(mine, theirs, "{id}");
+    }
 }
 
 /// The rows waiting to be sent.
