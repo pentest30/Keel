@@ -448,27 +448,113 @@ fn assumed(p: &mut Problem) {
     p.assumes = Hypothesis::ALL.into();
 }
 
-/// The candidates of a synthesis made of the library's primitives only.
+/// Whether a design is made of the primitives of slice 1 only.
+fn of_slice_one(d: &Protocol) -> bool {
+    d.steps
+        .iter()
+        .all(|s| matches!(s, Step::DbCommit { .. } | Step::Publish))
+        && d.workers.iter().all(|w| {
+            matches!(
+                w,
+                Worker::OutboxRelay {
+                    skips_aged: false,
+                    ..
+                } | Worker::OutboxCleanup { .. }
+            )
+        })
+}
+
+/// The candidates of a synthesis made of the primitives of slice 1 only.
 fn candidates(scenario: &str) -> (Problem, Vec<Protocol>) {
     let p = catalog::scenario(scenario).unwrap();
     let all = keel::synthesis::enumerate(&p, &p.allowed_authorities, true);
-    let ours = |d: &Protocol| {
-        d.steps
-            .iter()
-            .all(|s| matches!(s, Step::DbCommit { .. } | Step::Publish))
-            && d.workers.iter().all(|w| {
-                matches!(
-                    w,
-                    Worker::OutboxRelay {
-                        skips_aged: false,
-                        ..
-                    } | Worker::OutboxCleanup { .. }
-                )
-            })
-    };
-    let ours = all.candidates.into_iter().filter(ours).collect();
+    let ours = all.candidates.into_iter().filter(of_slice_one).collect();
     (p, ours)
 }
+
+/// Whether a design is made of the library's elements only (slices 1 and 2).
+fn in_library(d: &Protocol) -> bool {
+    d.steps.iter().all(|s| {
+        matches!(
+            s,
+            Step::DbCommit { .. }
+                | Step::Publish
+                | Step::ReadCheck
+                | Step::Append { .. }
+                | Step::Journal { .. }
+        )
+    }) && d.workers.iter().all(|w| {
+        !matches!(
+            w,
+            Worker::OutboxRelay {
+                skips_aged: true,
+                ..
+            } | Worker::Resolver { .. }
+        )
+    })
+}
+
+/// The candidates of a synthesis made of the library's elements, with one of slice 2 at
+/// least.
+fn candidates_of_slice_two(scenario: &str) -> (Problem, Vec<Protocol>) {
+    let p = catalog::scenario(scenario).unwrap();
+    let all = keel::synthesis::enumerate(&p, &p.allowed_authorities, true);
+    let ours = all
+        .candidates
+        .into_iter()
+        .filter(|d| in_library(d) && !of_slice_one(d))
+        .collect();
+    (p, ours)
+}
+
+/// The syntheses with candidates of slice 2, and how many.
+const SLICE_TWO: [(&str, usize); 6] = [
+    ("db-first", 576),
+    ("ordered-db-first", 1_692),
+    ("journal", 13_644),
+    ("journal-db-first", 13_644),
+    ("event-first", 576),
+    ("broker-only-db-first", 102),
+];
+
+/// The hypotheses that apply, on every candidate of slice 2: the suite reads a sample.
+#[test]
+#[ignore = "about a minute: cargo test --release --test primitives every_candidate -- --ignored"]
+fn every_candidate_of_slice_two_has_the_same_hypotheses() {
+    for (scenario, n) in SLICE_TWO {
+        let (p, all) = candidates_of_slice_two(scenario);
+        assert_eq!(all.len(), n, "{scenario}");
+        for d in &all {
+            let mine = keel()
+                .link(&design(d), &setup(&p, d))
+                .unwrap()
+                .applies()
+                .clone();
+            let theirs: BTreeSet<String> = Hypothesis::ALL
+                .into_iter()
+                .filter(|h| h.modeled() && *h != Hypothesis::MessageIdsUnique && h.applies(&p, d))
+                .map(|h| h.key())
+                .collect();
+            assert_eq!(mine, theirs, "{scenario}: {}", d.id);
+        }
+    }
+}
+
+/// The candidates of slice 2 of one synthesis that are compared to the end and measured: all of
+/// a small one, one in twenty of the others.
+fn sample_of_slice_two(scenario: &str) -> (Problem, Vec<Protocol>) {
+    let (p, all) = candidates_of_slice_two(scenario);
+    let step = if all.len() > 1_000 { 20 } else { 1 };
+    (p, all.into_iter().step_by(step).collect())
+}
+
+/// The syntheses the suite reads: enumerating the journal's takes long.
+const QUICK: [&str; 4] = [
+    "db-first",
+    "ordered-db-first",
+    "event-first",
+    "broker-only-db-first",
+];
 
 /// Compares every problem with every design, on several threads, and counts the states.
 fn all_compared(problems: &[(String, Problem)], designs: &[Protocol], limit: usize) -> usize {
@@ -677,6 +763,41 @@ fn measure_db_first() {
 fn measure_ordered() {
     let all: Vec<_> = of("ordered-db-first").into_iter().step_by(4).collect();
     measure("ordered-db-first, one in four", &all, 5);
+}
+
+/// The sample of slice 2's candidates, to the end of their graphs.
+#[test]
+#[ignore = "long: cargo test --release --test primitives the_candidates_of_slice_two -- --ignored --nocapture"]
+fn the_candidates_of_slice_two() {
+    let mut runs = Vec::new();
+    for (scenario, _) in SLICE_TWO {
+        let (p, all) = sample_of_slice_two(scenario);
+        runs.extend(all.into_iter().map(|d| (p.clone(), d)));
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut states = 0;
+        while let Some((p, d)) = runs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            states += same_graph(p, d, Part::Whole, 1_200_000)
+                .unwrap_or_else(|e| panic!("{}: {e}", p.name));
+        }
+        states
+    };
+    let states: usize = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    println!("{} candidates, {states} states", runs.len());
+}
+
+#[test]
+#[ignore = "a measure: cargo test --release --test primitives measure_slice_two -- --ignored --nocapture"]
+fn measure_slice_two() {
+    for (scenario, _) in SLICE_TWO {
+        let (p, all) = sample_of_slice_two(scenario);
+        let runs: Vec<_> = all.into_iter().map(|d| (p.clone(), d)).collect();
+        measure(scenario, &runs, 5);
+    }
 }
 
 /// One version alone, for the memory of its process: `KEEL_LIBRARY=1` for the library.
@@ -1440,6 +1561,9 @@ fn the_same_hypotheses_apply() {
     let (q, ordered) = candidates("ordered-db-first");
     assert_eq!((db_first.len(), ordered.len()), (84, 156));
     runs.extend([(p, db_first), (q, ordered)]);
+    for scenario in QUICK {
+        runs.push(sample_of_slice_two(scenario));
+    }
     let mut seen = BTreeSet::new();
     for (p, designs) in &runs {
         for d in designs {
