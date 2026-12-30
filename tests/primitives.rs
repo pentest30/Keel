@@ -805,7 +805,11 @@ fn measure_slice_two() {
 #[ignore = "for the memory of a process: see the design document"]
 fn measure_memory() {
     let library = std::env::var("KEEL_LIBRARY").is_ok();
-    let (p, all) = candidates("ordered-db-first");
+    // `KEEL_SLICE_TWO=<synthesis>`: the sample of slice 2's candidates of that synthesis.
+    let (p, all) = match std::env::var("KEEL_SLICE_TWO") {
+        Ok(scenario) => sample_of_slice_two(&scenario),
+        Err(_) => candidates("ordered-db-first"),
+    };
     let size = |d: &Protocol| keel::explore::explore(&p, d, 1_200_000).states.len();
     let largest = std::env::var("KEEL_DESIGN")
         .unwrap_or_else(|_| all.iter().max_by_key(|d| size(d)).unwrap().id.clone());
