@@ -325,7 +325,7 @@ fn same_graph_towards(
 /// weaker form: an error swallowed, a send not confirmed, a relay that gives up, a consumer
 /// that acknowledges its failures.
 fn designs() -> Vec<Protocol> {
-    designs_of(&[
+    let mut base = bases(&[
         "dual-write-db-first",
         "dual-write-publish-first",
         "outbox",
@@ -337,12 +337,36 @@ fn designs() -> Vec<Protocol> {
         // Slice 2.
         "listen-to-yourself",
         "listen-to-yourself-unchecked",
-    ])
+        "cdc-reconstruction",
+        "cdc-unsafe-retention",
+        "cdc-ordered",
+    ]);
+    base.push(positional_history());
+    weaker(base)
+}
+
+/// A history relay that keeps one position per aggregate: no reference design has one.
+fn positional_history() -> Protocol {
+    let mut d = catalog::get("cdc-ordered").unwrap();
+    d.id = "cdc-positional".into();
+    d.workers[0] = Worker::HistoryRelay {
+        ordered: true,
+        positional: true,
+    };
+    d
+}
+
+fn bases(ids: &[&str]) -> Vec<Protocol> {
+    ids.iter().map(|id| catalog::get(id).unwrap()).collect()
 }
 
 /// These reference designs, then the same with every weaker form.
 fn designs_of(ids: &[&str]) -> Vec<Protocol> {
-    let mut out: Vec<Protocol> = ids.iter().map(|id| catalog::get(id).unwrap()).collect();
+    weaker(bases(ids))
+}
+
+/// The designs, then the same with every weaker form.
+fn weaker(mut out: Vec<Protocol>) -> Vec<Protocol> {
     for mut d in out.clone() {
         d.id += " (weaker)";
         d.acks_failures = true;
@@ -681,7 +705,7 @@ fn split_sets() -> [Vec<(String, Problem)>; 2] {
 /// the hypotheses, without each one, and without any.
 #[test]
 fn the_same_graph_as_the_rust_model() {
-    assert_eq!(designs().len(), 20);
+    assert_eq!(designs().len(), 28);
     let [one, ends] = split_sets();
     assert_eq!((one.len(), ends.len()), (9 * declared().len(), 18));
     let states = all_compared(&one, &designs(), 60);
@@ -843,6 +867,66 @@ fn the_broker_orders_its_decisions() {
     let w = same_graph_towards(keel(), &p, &d, Part::Whole, None, 3_000, &stale)
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(w.read.get(1).is_some_and(|&n| n > 50), "{:?}", w.read);
+}
+
+/// The history relay and its expiry: under all the hypotheses, without each one, and without
+/// any.
+#[test]
+fn the_history_gives_the_same_graph() {
+    let mut base = bases(&["cdc-reconstruction", "cdc-unsafe-retention", "cdc-ordered"]);
+    base.push(positional_history());
+    let history = weaker(base);
+    let [one, ends] = split_sets();
+    let states = all_compared(&one, &history, 60);
+    let deep = all_compared(&ends, &history, 400);
+    assert!(states > 5_000 && deep > 5_000, "{states}, {deep}");
+}
+
+/// Changes published and not checkpointed: held behind an earlier change, or whose ACK was
+/// lost.
+fn unrecorded_changes(s: &State) -> usize {
+    let n = s.durable.iter();
+    n.filter(|d| d.history && !d.history_ckpt && d.p()).count()
+}
+
+/// Three changes of one aggregate, by a relay that keeps one position: a change held behind
+/// an earlier one, and its cut.
+#[test]
+fn a_held_change_gives_the_same_steps() {
+    let mut seen = BTreeSet::new();
+    for keys in [vec![], vec![0, 1, 0]] {
+        let mut p = worst("ordered-db-first", false);
+        p.domain.stock = 10;
+        p.domain.quantities = vec![1, 2, 1];
+        p.domain.keys = keys;
+        let d = positional_history();
+        let w = same_graph_towards(
+            keel(),
+            &p,
+            &d,
+            Part::Whole,
+            None,
+            2_000,
+            &unrecorded_changes,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let two = w.read.iter().skip(2).sum::<usize>();
+        assert!(two > 50, "{:?}", w.read);
+        seen.extend(w.labels);
+    }
+    let w = Walk {
+        read: Vec::new(),
+        labels: seen,
+    };
+    saw(
+        &w,
+        "held changes",
+        &[
+            "RECONSTRUCT + RELAY, ACK received; position held at an earlier change [P]",
+            "RECONSTRUCT from history + RELAY, ACK received [P]",
+            "RECONSTRUCT from history + RELAY, ACK lost",
+        ],
+    );
 }
 
 /// The rows waiting to be sent.

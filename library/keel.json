@@ -70,6 +70,9 @@
       "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && published[f] == zero && row[f] != given_up)" },
     { "name": "earlier_pending", "for": "e in op",
       "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && row[f] == pending)" },
+    { "name": "earlier_unrelayed_change", "for": "e in op",
+      "note": "a change of the same aggregate made before, whose publication the history relay has not checkpointed",
+      "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && change[f] && !history_ckpt[f])" },
     { "name": "seen_expires", "value": "dedup_expiry || !consumer_dedup_kept" },
     { "name": "append_window", "value": "append_dedup_window || !append_dedup_unbounded",
       "note": "an append is deduplicated only within a window: declared, or not excluded" }
@@ -214,6 +217,30 @@
           "loses": "expiry_before_done",
           "operations": [{ "in": "broker", "do": ["log[self] = false"] }],
           "label": "EXPIRE UNPROJECTED log entry" }
+      ] },
+    { "name": "history_relay",
+      "params": ["ordered", "positional"],
+      "note": "reconstructs the event from the retained change history; positional: one recorded position per aggregate",
+      "let": ["let held = positional && earlier_unrelayed_change[self]"],
+      "guard": "change[self] && !history_ckpt[self] && !(ordered && earlier_unpublished[self]) && !(held && published[self] > zero)",
+      "text": { "cut": {
+        "lost_ack": "RECONSTRUCT from history + RELAY, ACK lost",
+        "crash": "RECONSTRUCT from history + RELAY, relay crashes before its checkpoint" } },
+      "operations": [
+        { "in": "broker", "do": ["publish(self)"] },
+        { "in": "database", "do": ["if !held: history_ckpt[self] = true"] }
+      ],
+      "label": "{held ? 'RECONSTRUCT + RELAY, ACK received; position held at an earlier change [P]' : 'RECONSTRUCT from history + RELAY, ACK received [P]'}" },
+    { "name": "history_expiry",
+      "params": ["require_published"],
+      "outcomes": [
+        { "when": "change[self] && history_ckpt[self]",
+          "operations": [{ "in": "database", "do": ["change[self] = false"] }],
+          "label": "EXPIRE published change history" },
+        { "when": "!require_published && change[self] && !history_ckpt[self]",
+          "loses": "expiry_before_done",
+          "operations": [{ "in": "database", "do": ["change[self] = false"] }],
+          "label": "EXPIRE UNPUBLISHED change history" }
       ] },
     { "name": "outbox_cleanup",
       "params": ["require_sent"],
