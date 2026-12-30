@@ -667,8 +667,8 @@ Not available on a file: the run report (`--report`) and `--every-value`.
 
 A sketch has fixed programs, with holes. A library declares **parts**: the steps of a request, the
 workers, the consumer. A design is a list of references to them, with their parameters, and the
-engine deduces what can fail. [`library/keel.json`](../library/keel.json) holds the first ones, for the
-transactional outbox. Only tests read a library today
+engine deduces what can fail. [`library/keel.json`](../library/keel.json) holds the first ones: the
+transactional outbox (slice 1), the log, the change history and the journal (slice 2). Only tests read a library today
 ([design](superpowers/specs/2026-12-23-declarative-primitives-design.md)). A `format: 1` file has none of
 this, and reads as before.
 
@@ -700,7 +700,7 @@ or `cases` (the first that holds, each with one outcome or `outcomes`). Its oper
 | `when` | when it holds |
 | `for` | `f in op`: once for each operation |
 | `operations` | what it does, in order, each on one store |
-| `asks` | the store that a step which writes nothing calls. Required when it reads one |
+| `asks` | the store that a step which writes nothing calls. Required when it reads one. `authority` names the store of the design's authority |
 | `do` | sets the request: `request[self] = rejected` ends the program |
 | `label`, `fair` | as in a sketch; a step is fair unless told otherwise |
 | `loses` | the documented loss it is: the outcome disappears when the problem leaves that loss out |
@@ -708,7 +708,7 @@ or `cases` (the first that holds, each with one outcome or `outcomes`). Its oper
 
 | Field of an operation | Meaning |
 |---|---|
-| `in`, `do` | its store, and what it writes there |
+| `in`, `do` | its store, and what it writes there. `in: authority` is the store of the design's authority; it may write only variables kept in `authority` or in `facts` |
 | `writes` | parts that can fail alone: `{ if, name, do, always }`. `if` reads parameters and settings only; one that is `always` never fails alone. A `let` of one is not read by the next |
 | `refuses`, `outcome_known` | in place of the store's: `refuses` on the first operation, `outcome_known` on the last one of a step of the request |
 | `on_error` | what the program does when the operation is refused, or stops there. Only the first operation's is read |
@@ -754,3 +754,9 @@ operation that writes a variable of another store (`facts` and `authority` excep
 `guard`, or the `when` of a case up to its own) and has neither an operation nor `asks`; a name declared
 twice, or one the engine keeps. Linking a design refuses an element or a parameter that the library does
 not have, and a setting, a hypothesis or a constant that is missing.
+
+**The store of the authority.** `AUTHORIZE` reads the database, the broker or the journal, by the
+design's authority, and is refused by that store's failure. A step that `asks: authority`, and an
+operation `in: authority`, take the store the design names when it is linked: its `refuses` and its
+`outcome_known`. A design that names no authority links only if none of its steps reads it; one that names
+a store the library does not have is refused, with the stores it has.

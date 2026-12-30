@@ -540,11 +540,12 @@ fn every_candidate_of_slice_two_has_the_same_hypotheses() {
     }
 }
 
-/// The candidates of slice 2 of one synthesis that are compared to the end and measured: all of
-/// a small one, one in twenty of the others.
+/// The candidates of slice 2 of one synthesis that are compared to the end and measured: at most
+/// 40, evenly spaced. Every candidate, to the end, would take hours and more memory than a desktop
+/// has; the hypotheses of every candidate are compared by their own test.
 fn sample_of_slice_two(scenario: &str) -> (Problem, Vec<Protocol>) {
     let (p, all) = candidates_of_slice_two(scenario);
-    let step = if all.len() > 1_000 { 20 } else { 1 };
+    let step = all.len().div_ceil(40).max(1);
     (p, all.into_iter().step_by(step).collect())
 }
 
@@ -784,7 +785,12 @@ fn the_candidates_of_slice_two() {
         states
     };
     let states: usize = std::thread::scope(|s| {
-        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        // `KEEL_THREADS`: fewer threads hold fewer graphs at once.
+        let threads = std::env::var("KEEL_THREADS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(4);
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
         all.into_iter().map(|t| t.join().unwrap()).sum()
     });
     println!("{} candidates, {states} states", runs.len());
