@@ -71,26 +71,32 @@ pub(crate) struct Call {
     pub(crate) callee: String,
     #[serde(default)]
     overrides: Vec<String>,
-    /// The HTTP request that the method called is declared to be: its verb and its route.
+    /// The request to another program that the method called is known to be: its verb and its route,
+    /// or `WCF` and its contract.
     pub(crate) request: Option<String>,
+    /// The database lock that it takes or gives back, when its text does nothing else.
+    pub(crate) lock: Option<String>,
     pub(crate) source: String,
     pub(crate) line: u32,
     end_line: Option<u32>,
     quote: String,
     #[serde(default, rename = "loop")]
     in_loop: bool,
-    unresolved: Option<String>,
+    pub(crate) unresolved: Option<String>,
     /// The places of the calls that receive the function this one is written in.
     #[serde(default)]
     given_to: Vec<String>,
     /// What it runs is a function written where the caller hands it over, and listed there.
     #[serde(default)]
-    read_elsewhere: bool,
+    pub(crate) read_elsewhere: bool,
     /// Why the path may be wrong.
     approximate: Option<String>,
+    /// The class that handles what a mediator is given is known, and followed.
+    #[serde(default)]
+    pub(crate) handled: bool,
     /// The methods that a person declares it to lead to.
     #[serde(default)]
-    leads_to: Vec<String>,
+    pub(crate) leads_to: Vec<String>,
     /// The places of the declared calls that the path goes through.
     #[serde(default)]
     through: Vec<String>,

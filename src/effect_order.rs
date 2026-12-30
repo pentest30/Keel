@@ -167,11 +167,19 @@ pub struct Effect {
     pub line: u32,
 }
 
-/// A call of the method that writes, itself or further down.
+/// A call of the method that writes, itself or further down. When several classes may answer one
+/// call, there is one for each class that writes, with the same letter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Write {
     pub call: String,
+    /// Its name in the text.
+    pub letter: String,
     pub line: u32,
+    /// The call as it is written, when several classes may answer it, and how many may.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_of: Option<usize>,
     pub effects: Vec<Effect>,
     pub conditions: Vec<Condition>,
 }
@@ -237,6 +245,17 @@ pub struct Method {
     pub writes: Vec<Write>,
     pub windows: Vec<Window>,
     pub overlaps: Vec<Overlap>,
+    /// The same by letters: one for two calls, whatever the number of classes that answer them.
+    #[serde(skip)]
+    pub told: Told,
+    /// The calls from here on down that the catalogue does not know: they may write too.
+    pub may_write: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    pub windows: Vec<Window>,
+    pub overlaps: Vec<Overlap>,
 }
 
 /// Where to start reading for an entry.
@@ -244,8 +263,12 @@ pub struct Method {
 pub struct Start {
     pub entry: String,
     /// The entry itself or, when no write follows another there, the methods that its writes
-    /// lead to, and so on down. None: no write follows another anywhere below.
+    /// lead to, and so on down. None: no write is known to follow another anywhere below.
     pub methods: Vec<String>,
+    /// How many calls on its paths the catalogue does not know, and what they call: they may
+    /// write too, what matters most first. With one of them, the absence of a window says nothing.
+    pub unknown: usize,
+    pub may_write: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -261,6 +284,10 @@ pub struct Report {
     pub quiet: Vec<String>,
     /// The calls the catalogue does not know: they may write too.
     pub may_write: Vec<String>,
+    /// Those that only log or print, and are not counted among them.
+    pub only_say: Vec<String>,
+    /// Those that run a function told where it is written, at least once.
+    pub told_elsewhere: Vec<String>,
     pub scope: &'static str,
 }
 
@@ -298,13 +325,29 @@ struct Transactions {
     closes: HashSet<usize>,
 }
 
+/// The classes that may answer one call.
+#[derive(Clone, Copy)]
+struct Choice<'a> {
+    hops: &'a [String],
+    quote: Option<&'a str>,
+    /// One of them runs: there is no other.
+    sure: bool,
+}
+
+impl Choice<'_> {
+    fn holds(&self, hop: &str) -> bool {
+        has(self.hops, hop)
+    }
+}
+
 struct Body<'a> {
     flow: &'a Flow,
     /// The points that hold each hop; none for one the reader could not place.
     at: BTreeMap<&'a str, Vec<usize>>,
     /// The hops that run from each fork on.
     forked: HashMap<usize, HashSet<&'a str>>,
-    states: RefCell<HashMap<&'a str, Rc<States>>>,
+    /// For a call or, with `true`, for whichever class answers it.
+    states: RefCell<HashMap<(&'a str, bool), Rc<States>>>,
 }
 
 fn has(hops: &[String], hop: &str) -> bool {
@@ -376,17 +419,42 @@ impl<'a> Body<'a> {
         self.at.get(hop).map_or(&[], Vec::as_slice)
     }
 
-    fn states(&self, hop: &'a str) -> Rc<States> {
-        if let Some(known) = self.states.borrow().get(hop) {
+    /// The classes among which one answers the call that this one answers, if there are several.
+    /// Next to a call that runs, what `maybe` runs is not another answer to it.
+    fn choice(&self, hop: &str) -> Option<Choice<'a>> {
+        let held = self.held(hop);
+        let of = |i: &usize| {
+            let p = &self.points()[*i];
+            let sure = has(&p.one_of, hop);
+            let alone = p.calls.is_empty() && p.one_of.is_empty() && has(&p.maybe, hop);
+            (sure || alone).then(|| Choice {
+                hops: if sure { &p.one_of } else { &p.maybe },
+                quote: p.quote.as_deref(),
+                sure,
+            })
+        };
+        let first = held.first().and_then(of)?;
+        let same = |c: Choice| (c.hops, c.quote, c.sure) == (first.hops, first.quote, first.sure);
+        let one = first.hops.len() > 1
+            && held.iter().all(|p| of(p).is_some_and(same))
+            && first.hops.iter().all(|h| self.held(h) == held);
+        one.then_some(first)
+    }
+
+    fn states(&self, hop: &'a str, whoever: bool) -> Rc<States> {
+        let key = (hop, whoever);
+        if let Some(known) = self.states.borrow().get(&key) {
             return known.clone();
         }
-        let found = Rc::new(self.follow(hop));
-        self.states.borrow_mut().insert(hop, found.clone());
+        let choice = self.choice(hop).filter(|_| whoever);
+        let found = Rc::new(self.follow(hop, choice));
+        self.states.borrow_mut().insert(key, found.clone());
         found
     }
 
-    /// Follows every way from the start with how the call stands.
-    fn follow(&self, hop: &str) -> States {
+    /// Follows every way from the start with how the call stands; with `whoever`, whichever
+    /// class answers it.
+    fn follow(&self, hop: &str, whoever: Option<Choice>) -> States {
         let points = self.points();
         let mut whys: Vec<String> = Vec::new();
         let mut running = |why: &str| {
@@ -405,7 +473,7 @@ impl<'a> Body<'a> {
             at[i] |= state;
             let p = &points[i];
             let (runs, may) = (
-                has(&p.calls, hop),
+                has(&p.calls, hop) || (has(&p.one_of, hop) && whoever.is_some_and(|c| c.sure)),
                 has(&p.one_of, hop) || has(&p.maybe, hop),
             );
             let mut left = vec![state];
@@ -447,17 +515,23 @@ impl<'a> Body<'a> {
 
     /// How `a` stands when `b` starts.
     fn order(&self, a: &'a str, b: &'a str) -> Option<Before> {
+        self.order_of(a, false, b)
+    }
+
+    /// The same; with `whoever`, for whichever class answers the first call.
+    fn order_of(&self, a: &'a str, whoever: bool, b: &'a str) -> Option<Before> {
         if let Some(why) = &self.flow.unknown {
             return (a < b).then(|| Before::Unknown(format!("{}: {why}", self.flow.of)));
         }
         if self.held(a).is_empty() || self.held(b).is_empty() {
             return (a < b).then(|| Before::Unknown(NOWHERE.into()));
         }
-        let states = self.states(a);
+        let states = self.states(a, whoever);
         let bits = self.held(b).iter().fold(0, |bits, p| bits | states.at[*p]);
         let together = self.held(b).iter().map(|p| &self.points()[*p]).any(|p| {
             let place = |hop: &str| p.hops().position(|h| h == hop);
-            let either = has(&p.one_of, a) && has(&p.one_of, b);
+            let either = has(&p.one_of, a) && has(&p.one_of, b)
+                || self.choice(a).is_some_and(|c| c.holds(b));
             a != b && !either && place(a) < place(b) && place(a).is_some()
         });
         match states.order(bits) {
@@ -472,7 +546,7 @@ impl<'a> Body<'a> {
         if self.flow.unknown.is_some() || self.held(hop).is_empty() {
             return Some(Before::Maybe);
         }
-        let states = self.states(hop);
+        let states = self.states(hop, false);
         // A method that never ends normally lets nothing follow.
         if states.at[1] == 0 {
             Some(Before::Always)
@@ -523,11 +597,12 @@ impl<'a> Body<'a> {
     fn conditions(&self, hop: &str) -> Vec<Condition> {
         let points = self.points();
         let n = points.len();
-        // The first catch that an exception leads to from each point.
+        // The first catch that an exception leads to from each point. Where the next run starts,
+        // the exception is over: a catch met from there is the one of another exception.
         let caught: Vec<Option<usize>> = (0..n)
             .map(|p| {
                 let seen = reached(n, [p], |q| {
-                    if points[q].catch.is_some() {
+                    if points[q].catch.is_some() || points[q].again {
                         vec![]
                     } else {
                         points[q].all().collect()
@@ -537,70 +612,78 @@ impl<'a> Body<'a> {
             })
             .collect();
         let choices: Vec<_> = (0..n).map(|p| self.choices(p, &caught)).collect();
-        let from = back(n, |p| choices[p].iter().map(|c| c.0).collect());
+        // A call that fails goes elsewhere: this is told for the call. It does not make a condition
+        // of the tests before it. A `throw` is a way like another.
+        let fails = |p: usize, to: usize| {
+            let p = &points[p];
+            p.throws.contains(&to) && !p.next.is_empty() && !p.next.contains(&to)
+        };
+        let from = back(n, |p| {
+            let ways = choices[p].iter().map(|c| c.0);
+            ways.filter(|to| !fails(p, *to)).collect()
+        });
         let functions: HashSet<usize> =
             points.iter().flat_map(|p| &p.forks).map(|f| f.to).collect();
         let ends = |p: usize| {
             choices[p].is_empty()
                 || (points[p].again && choices[p].iter().all(|c| functions.contains(&c.0)))
         };
-        let mut found: BTreeMap<usize, Vec<Condition>> = BTreeMap::new();
-        let mut seen = HashSet::new();
-        let mut next: Vec<Vec<usize>> = vec![self.held(hop).to_vec()];
-        while let Some(set) = next.pop() {
-            let within = |p: usize| set.contains(&p);
+        // A test read only after them, as in the next turn of a loop, does not decide whether they run.
+        let before = reached(n, functions.iter().copied().chain([0]), |p| {
+            if self.held(hop).contains(&p) {
+                vec![]
+            } else {
+                choices[p].iter().map(|c| c.0).collect()
+            }
+        });
+        let mut found: BTreeMap<usize, Condition> = BTreeMap::new();
+        // The calls, then with them the points that decide whether they run: a test whose two sides
+        // lead to one of these decides nothing.
+        let mut set: HashSet<usize> = self.held(hop).iter().copied().collect();
+        loop {
             let leads = reached(n, set.iter().copied(), |p| from[p].clone());
-            let avoids = reached(n, (0..n).filter(|p| ends(*p) && !within(*p)), |p| {
-                from[p].iter().copied().filter(|q| !within(*q)).collect()
+            // A function that is only given on the way, and does not lead there, avoids nothing:
+            // the way goes on without it.
+            let given =
+                |p: usize, to: usize| !leads[to] && points[p].forks.iter().any(|f| f.to == to);
+            let avoids = reached(n, (0..n).filter(|p| ends(*p) && !set.contains(p)), |p| {
+                let on_way = from[p].iter().copied();
+                on_way
+                    .filter(|q| !set.contains(q) && !given(*q, p))
+                    .collect()
             });
-            // A test read only after them, as in the next turn of a loop, does not decide whether they run.
-            let before = reached(n, functions.iter().copied().chain([0]), |p| {
-                if within(p) {
-                    vec![]
-                } else {
-                    choices[p].iter().map(|c| c.0).collect()
-                }
-            });
-            for p in (0..n).filter(|p| before[*p] && !within(*p) && choices[*p].len() > 1) {
-                let sure = |to: usize| leads[to] && (within(to) || !avoids[to]);
-                if choices[p].iter().any(|c| sure(c.0))
-                    && choices[p].iter().any(|c| avoids[c.0])
-                    && seen.insert(p)
-                {
-                    next.push(vec![p]);
-                    let sides: Vec<_> = choices[p]
-                        .iter()
-                        .filter(|c| sure(c.0))
-                        .filter_map(|c| c.1.clone())
-                        .collect();
-                    // A call that did not throw is no condition worth telling.
-                    if let Some(first) = sides.first().cloned() {
-                        let is: Vec<_> = sides
-                            .iter()
-                            .filter(|s| s.test == first.test)
-                            .map(|s| s.is.as_str())
-                            .collect();
-                        found.entry(p).or_default().push(Condition {
-                            is: is.join(" or "),
-                            ..first
-                        });
-                    }
+            let sure = |to: usize| leads[to] && (set.contains(&to) || !avoids[to]);
+            let may_not = |p: usize, to: usize| avoids[to] && !given(p, to) && !fails(p, to);
+            let decide: Vec<usize> = (0..n)
+                .filter(|p| before[*p] && !set.contains(p))
+                .filter(|p| choices[*p].iter().any(|c| sure(c.0)))
+                .filter(|p| choices[*p].iter().any(|c| may_not(*p, c.0)))
+                .collect();
+            if decide.is_empty() {
+                break;
+            }
+            for p in &decide {
+                let sides = choices[*p].iter().filter(|c| sure(c.0));
+                let sides: Vec<_> = sides.filter_map(|c| c.1.clone()).collect();
+                // A way that no test chooses has no text.
+                if let Some(first) = sides.first().cloned() {
+                    let same = sides.iter().filter(|s| s.test == first.test);
+                    let is: Vec<_> = same.map(|s| s.is.as_str()).collect();
+                    let is = is.join(" or ");
+                    found.insert(*p, Condition { is, ..first });
                 }
             }
+            set.extend(decide);
         }
-        let mut all: Vec<Condition> = found.into_values().flatten().collect();
-        all.dedup();
-        for p in self
-            .held(hop)
-            .iter()
-            .map(|p| &points[*p])
-            .filter(|p| has(&p.one_of, hop))
-        {
-            let c = Condition {
-                test: p.quote.clone().unwrap_or_default(),
-                is: bare(hop),
-                line: p.line,
-            };
+        let held = self.held(hop).iter().map(|p| &points[*p]);
+        let chosen = held.filter(|p| has(&p.one_of, hop)).map(|p| Condition {
+            test: p.quote.clone().unwrap_or_default(),
+            is: bare(hop),
+            line: p.line,
+        });
+        // Several ways may lead to one catch: it is told once.
+        let mut all: Vec<Condition> = Vec::new();
+        for c in found.into_values().chain(chosen) {
             if !all.contains(&c) {
                 all.push(c);
             }
@@ -627,10 +710,201 @@ pub struct Orders<'a> {
     calls: HashMap<&'a str, &'a Call>,
 }
 
+/// Whether the catalogue leaves open what a call does: it may write. A mediator's send whose
+/// handler is followed does not count, nor a call that a person has said where it leads.
+fn may_write(c: &Call) -> bool {
+    kind_of(c) == "unknown" && !c.handled && c.leads_to.is_empty() && !only_says(c)
+}
+
+/// Whether a call only gives a line to a log or to the console. Where that line goes is the
+/// business of the log: it is no state of the program.
+fn only_says(c: &Call) -> bool {
+    let Some((class, name)) = c.callee.rsplit_once('.') else {
+        return false;
+    };
+    let levels = [
+        "Verbose",
+        "Trace",
+        "Debug",
+        "Info",
+        "Information",
+        "Warn",
+        "Warning",
+        "Error",
+        "Fatal",
+    ];
+    let leveled = |suffix: &str| levels.contains(&name.strip_suffix(suffix).unwrap_or(name));
+    match class {
+        "Microsoft.Extensions.Logging.LoggerExtensions" => {
+            name.starts_with("Log") || name == "BeginScope"
+        }
+        "Microsoft.Extensions.Logging.ILogger" => {
+            ["Log", "IsEnabled", "BeginScope"].contains(&name)
+        }
+        "Serilog.Log" | "Serilog.ILogger" => {
+            leveled("") || ["Write", "IsEnabled", "ForContext"].contains(&name)
+        }
+        "NLog.Logger" | "NLog.ILogger" | "NLog.ILoggerBase" => {
+            leveled("") || ["Log", "IsEnabled"].contains(&name)
+        }
+        "log4net.ILog" => leveled("Format"),
+        "System.Console" => name == "Write" || name == "WriteLine",
+        _ => false,
+    }
+}
+
+/// Which unknown calls to name first: a send to code that was not found, then what may reach
+/// another program or runs a function from elsewhere, and last what is named like a read or mostly
+/// turns text and streams into values.
+fn weight(c: &Call) -> usize {
+    let mut parts = c.callee.rsplit('.');
+    let name = parts.next().unwrap_or_default();
+    let class = parts.next().unwrap_or_default();
+    let class = &class[..class.find('<').unwrap_or(class.len())];
+    let name = name.strip_suffix("Async").unwrap_or(name);
+    let starts = |of: &[&str]| of.iter().any(|l| c.callee.starts_with(l));
+    // `IsIn` asks, `Issue` does.
+    let asks = [
+        "Get", "Find", "Read", "Exists", "Is", "Has", "Contains", "Try",
+    ]
+    .iter()
+    .filter_map(|a| name.strip_prefix(a))
+    .any(|left| !left.starts_with(char::is_lowercase));
+    if ["Send", "Publish", "Dispatch"].contains(&name) {
+        0
+    } else if c.unresolved.is_some()
+        || name == "Invoke"
+        || starts(&["System.Net."])
+        || class.starts_with("ExecutionStrategy")
+        || class == "IExecutionStrategy"
+        || ["Client", "Channel", "Proxy"]
+            .iter()
+            .any(|e| class.ends_with(e))
+    {
+        1
+    } else if asks
+        || starts(&[
+            "System.IO.",
+            "System.Text.",
+            "System.Xml.",
+            "Newtonsoft.Json.",
+            // It runs the converters of the code, which are not followed.
+            "AutoMapper.",
+        ])
+    {
+        3
+    } else {
+        2
+    }
+}
+
+/// Whether a write to a cache that other programs share stays: Redis, `IDistributedCache`,
+/// `HybridCache`. What a program keeps in its own memory goes with it.
+fn stays_in_cache(callee: &str, name: &str) -> bool {
+    let name = name.strip_suffix("Async").unwrap_or(name);
+    if !callee.starts_with("StackExchange.Redis.") {
+        let shared = ["Distributed.", "Hybrid."]
+            .iter()
+            .any(|l| callee.starts_with(&format!("Microsoft.Extensions.Caching.{l}")));
+        return shared && !name.starts_with("Get") && name != "Refresh";
+    }
+    // In doubt a command writes: only these leave everything as it is.
+    let begins = [
+        "HashScan",
+        "HashRandomField",
+        "SetRandomMember",
+        "SortedSetRandomMember",
+        "SortedSetLength",
+        "StreamPending",
+        "StringLongestCommonSubsequence",
+    ];
+    let reads = [
+        "StringGet",
+        "StringGetBit",
+        "StringGetLease",
+        "StringGetRange",
+        "StringGetWithExpiry",
+        "StringLength",
+        "StringBitCount",
+        "StringBitPosition",
+        "HashGet",
+        "HashGetAll",
+        "HashGetLease",
+        "HashExists",
+        "HashKeys",
+        "HashValues",
+        "HashLength",
+        "HashStringLength",
+        "HashFieldGetExpireDateTime",
+        "HashFieldGetTimeToLive",
+        "KeyExists",
+        "KeyType",
+        "KeyTimeToLive",
+        "KeyExpireTime",
+        "KeyIdleTime",
+        "KeyDump",
+        "KeyEncoding",
+        "KeyFrequency",
+        "KeyRefCount",
+        "KeyRandom",
+        "ListRange",
+        "ListGetByIndex",
+        "ListLength",
+        "ListPosition",
+        "ListPositions",
+        "SetMembers",
+        "SetContains",
+        "SetLength",
+        "SetScan",
+        "SetCombine",
+        "SetIntersectionLength",
+        "SortedSetRangeByRank",
+        "SortedSetRangeByRankWithScores",
+        "SortedSetRangeByScore",
+        "SortedSetRangeByScoreWithScores",
+        "SortedSetRangeByValue",
+        "SortedSetRank",
+        "SortedSetScore",
+        "SortedSetScores",
+        "SortedSetScan",
+        "SortedSetCombine",
+        "SortedSetCombineWithScores",
+        "SortedSetIntersectionLength",
+        "StreamRead",
+        "StreamRange",
+        "StreamInfo",
+        "StreamGroupInfo",
+        "StreamConsumerInfo",
+        "StreamLength",
+        "GeoDistance",
+        "GeoHash",
+        "GeoPosition",
+        "GeoRadius",
+        "GeoSearch",
+        "HyperLogLogLength",
+        "Sort",
+        "LockQuery",
+        "ScriptEvaluateReadOnly",
+        "DebugObject",
+        "IdentifyEndpoint",
+        "IsConnected",
+        "Ping",
+        "CreateBatch",
+        "CreateTransaction",
+    ];
+    !reads.contains(&name) && !begins.iter().any(|b| name.starts_with(b))
+}
+
 /// Whether what a call does stays when the program stops. In doubt it does.
 fn lasts(c: &Call) -> bool {
     let kind = kind_of(c);
     let name = c.callee.rsplit('.').next().unwrap_or_default();
+    if c.lock.is_some() {
+        return false;
+    }
+    if kind == "cache" {
+        return stays_in_cache(&c.callee, name);
+    }
     // Hangfire and Quartz keep their jobs in a database.
     let job = matches!(kind, "background" | "timer")
         && ["Hangfire.", "Quartz."]
@@ -692,6 +966,9 @@ impl<'a> Orders<'a> {
             calls: inventory
                 .calls
                 .iter()
+                // One place may send what is handled on one path, and what is not on another.
+                .filter(|c| c.handled)
+                .chain(inventory.calls.iter().filter(|c| !c.handled))
                 .map(|c| (c.place.as_str(), c))
                 .collect(),
         })
@@ -711,11 +988,12 @@ impl<'a> Orders<'a> {
 
     /// The calls that write under a hop, itself or further down, each once.
     fn writes(&self, body: &Body<'a>, hop: &str) -> Vec<&'a Call> {
-        let mut found: Vec<&Call> = self
-            .call(body, hop)
-            .filter(|c| lasts(c))
-            .into_iter()
-            .collect();
+        self.under(body, hop, lasts)
+    }
+
+    /// The calls of a kind under a hop, itself or further down, each once.
+    fn under(&self, body: &Body<'a>, hop: &str, is: fn(&Call) -> bool) -> Vec<&'a Call> {
+        let mut found: Vec<&Call> = self.call(body, hop).filter(|c| is(c)).into_iter().collect();
         let mut seen = HashSet::new();
         let mut next: Vec<&str> = body
             .flow
@@ -730,7 +1008,7 @@ impl<'a> Orders<'a> {
                 let own =
                     b.at.keys()
                         .filter_map(|h| self.call(b, h))
-                        .filter(|c| lasts(c));
+                        .filter(|c| is(c));
                 found.extend(own);
                 next.extend(b.flow.leads.values().map(String::as_str));
             }
@@ -1109,6 +1387,83 @@ impl<'a> Orders<'a> {
         found
     }
 
+    /// Whether the second write never starts without the call of the first one being over and
+    /// having written, whichever class answers it.
+    fn always(&self, body: &Body<'a>, a: &'a str, b: &'a str) -> bool {
+        let writes = |hop: &str| match body.flow.leads.get(hop) {
+            Some(of) => self.always_writes(of, &mut HashSet::new()),
+            None => self.call(body, hop).is_some_and(lasts),
+        };
+        body.order_of(a, true, b) == Some(Before::Always)
+            && match body.choice(a) {
+                Some(c) => c.hops.iter().all(|h| writes(h)),
+                None => writes(a),
+            }
+    }
+
+    /// The windows and the overlaps by letters: what the classes that answer one call have in
+    /// common is said once. Those that do not stop in the same places stay apart.
+    fn told(
+        &self,
+        body: &Body<'a>,
+        letters: &BTreeMap<&'a str, String>,
+        windows: &[Window],
+        overlaps: &[Overlap],
+    ) -> Told {
+        let hop = |call: &str| {
+            let is = |h: &&&str| shown(h) == call;
+            letters.iter().find(|(h, _)| is(h)).expect("a write")
+        };
+        let mut told = Told::default();
+        for w in windows {
+            let ((a, first), (b, then)) = (hop(&w.first), hop(&w.then));
+            let (after, mut others): (Vec<Stop>, Vec<Stop>) = w
+                .stops
+                .iter()
+                .cloned()
+                .partition(|s| s.kind == StopKind::AfterWrite);
+            let mut same = told.windows.iter_mut().filter(|o| {
+                let left = o.stops.iter().filter(|s| s.kind != StopKind::AfterWrite);
+                (&o.first, &o.then) == (first, then)
+                    && (o.after_exception, o.next_turn) == (w.after_exception, w.next_turn)
+                    && (o.transaction, o.retry) == (w.transaction, w.retry)
+                    && left.eq(&others)
+            });
+            if let Some(known) = same.next() {
+                for s in after.into_iter().rev() {
+                    if !known.stops.contains(&s) {
+                        let last = known
+                            .stops
+                            .iter()
+                            .rposition(|s| s.kind == StopKind::AfterWrite);
+                        known.stops.insert(last.map_or(0, |i| i + 1), s);
+                    }
+                }
+                continue;
+            }
+            let mut stops = after;
+            stops.append(&mut others);
+            told.windows.push(Window {
+                first: first.clone(),
+                then: then.clone(),
+                always: w.always || self.always(body, a, b),
+                stops,
+                ..w.clone()
+            });
+        }
+        for o in overlaps {
+            let o = Overlap {
+                first: hop(&o.first).1.clone(),
+                then: hop(&o.then).1.clone(),
+                why: o.why.clone(),
+            };
+            if !told.overlaps.contains(&o) {
+                told.overlaps.push(o);
+            }
+        }
+        told
+    }
+
     /// Whether a method writes each time it ends normally.
     fn always_writes(&self, of: &'a str, seen: &mut HashSet<&'a str>) -> bool {
         let body = &self.bodies[of];
@@ -1206,20 +1561,39 @@ impl<'a> Orders<'a> {
                 }
             }
         }
+        let doubts = body.at.keys();
+        let doubts = doubts.flat_map(|hop| self.under(body, hop, may_write));
+        let mut letters: BTreeMap<&str, String> = BTreeMap::new();
+        for hop in &hops {
+            if !letters.contains_key(hop) {
+                let next = letter(letters.values().collect::<BTreeSet<_>>().len());
+                let one: Vec<&str> = match body.choice(hop) {
+                    Some(c) => hops.iter().copied().filter(|h| c.holds(h)).collect(),
+                    None => vec![hop],
+                };
+                letters.extend(one.into_iter().map(|h| (h, next.clone())));
+            }
+        }
+        let windows = if known {
+            self.windows(body, &hops)
+        } else {
+            Vec::new()
+        };
         Some(Method {
+            may_write: ranked(doubts),
             method: body.flow.of.clone(),
             source: body.flow.source.clone(),
             unknown: body.flow.unknown.clone(),
-            windows: if known {
-                self.windows(body, &hops)
-            } else {
-                Vec::new()
-            },
+            told: self.told(body, &letters, &windows, &overlaps),
+            windows,
             overlaps,
             writes: writers
                 .into_iter()
                 .map(|(at, hop, calls)| Write {
                     call: shown(hop).into(),
+                    letter: letters[hop].clone(),
+                    quote: body.choice(hop).and_then(|c| c.quote).map(Into::into),
+                    one_of: body.choice(hop).map(|c| c.hops.len()),
                     line: body.points().get(at).map_or(0, |p| p.line),
                     effects: calls
                         .into_iter()
@@ -1277,10 +1651,8 @@ impl<'a> Orders<'a> {
                     .filter_map(|w| leads.get(&format!(" > {}", w.call)))
                     .map(String::as_str),
             );
-            if m.unknown.is_some() && m.writes.len() > 1
-                || !m.windows.is_empty()
-                || !m.overlaps.is_empty()
-            {
+            // One write whose order is not known may be run twice.
+            if m.unknown.is_some() || !m.windows.is_empty() || !m.overlaps.is_empty() {
                 methods.push(m);
             } else {
                 let to = m.writes.iter();
@@ -1306,17 +1678,20 @@ impl<'a> Orders<'a> {
                         None => {}
                     }
                 }
+                let below = self.below(entry);
                 Start {
                     entry: entry.into(),
                     methods: first,
+                    unknown: below.iter().map(|c| &c.place).collect::<HashSet<_>>().len(),
+                    may_write: ranked(below),
                 }
             })
             .collect();
-        let unknown = self
-            .inventory
-            .calls
-            .iter()
-            .filter(|c| kind_of(c) == "unknown");
+        let names = |is: &dyn Fn(&Call) -> bool| -> Vec<String> {
+            let all = self.inventory.calls.iter().filter(|c| is(c));
+            let names: BTreeSet<String> = all.map(|c| c.callee.clone()).collect();
+            names.into_iter().collect()
+        };
         Report {
             program: self.inventory.program.clone(),
             commit: self.inventory.commit.clone(),
@@ -1325,17 +1700,39 @@ impl<'a> Orders<'a> {
             starts,
             methods,
             quiet,
-            may_write: unknown
-                .map(|c| c.callee.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+            may_write: names(&may_write),
+            only_say: names(&|c| kind_of(c) == "unknown" && only_says(c)),
+            told_elsewhere: names(&|c| c.read_elsewhere),
             scope: SCOPE,
         }
     }
 }
 
+/// What some calls call, each once, what matters most first.
+fn ranked<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Vec<String> {
+    let all: BTreeSet<(usize, &str)> = calls
+        .into_iter()
+        .map(|c| (weight(c), c.callee.as_str()))
+        .collect();
+    all.into_iter().map(|(_, callee)| callee.into()).collect()
+}
+
 impl Orders<'_> {
+    /// The unknown calls on the paths of an entry.
+    fn below(&self, entry: &str) -> Vec<&Call> {
+        let calls = &self.inventory.calls;
+        let place = self.bodies[entry].flow.place();
+        let ids: Vec<String> = calls
+            .iter()
+            .filter(|c| c.form == Form::Entry && c.place == place)
+            .map(|c| format!("{} > ", c.id))
+            .collect();
+        calls
+            .iter()
+            .filter(|c| may_write(c) && ids.iter().any(|id| c.id.starts_with(id)))
+            .collect()
+    }
+
     /// The methods of the report that have this name, whole or its last parts: one per class it
     /// runs for.
     pub fn named(&self, r: &Report, name: &str) -> Vec<Method> {
@@ -1354,7 +1751,9 @@ impl Orders<'_> {
 
 /// The name of a method, without the class it runs for.
 fn place(method: &str) -> &str {
-    let end = [" as ", " after "].iter().filter_map(|w| method.find(w));
+    let end = [" as ", " given ", " after "]
+        .iter()
+        .filter_map(|w| method.find(w));
     &method[..end.min().unwrap_or(method.len())]
 }
 
@@ -1407,60 +1806,161 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-/// One method in full. Without `all`, the windows that only a retry of the transaction gives
-/// are counted, not told.
-fn block(out: &mut String, m: &Method, all: bool) {
-    let _ = writeln!(out, "\n{}  ({})", m.method, m.source);
-    let name = |call: &str| {
-        m.writes
-            .iter()
-            .position(|w| w.call == call)
-            .map_or_else(|| call.into(), letter)
+/// The writes of a method by letter: one call each, whatever the number of classes that answer it.
+fn by_letter(m: &Method) -> Vec<Vec<&Write>> {
+    let mut all: Vec<Vec<&Write>> = Vec::new();
+    for w in &m.writes {
+        match all.iter_mut().find(|c| c[0].letter == w.letter) {
+            Some(one) => one.push(w),
+            None => all.push(vec![w]),
+        }
+    }
+    all
+}
+
+/// What a call depends on. Among several classes that write, which one answers is said by their
+/// names; the rest is the same for all of them.
+fn conditions_of<'m>(classes: &[&'m Write]) -> Vec<&'m Condition> {
+    let w = classes[0];
+    let chosen = |c: &Condition| {
+        let it = (c.test.as_str(), &c.is, c.line);
+        classes.len() > 1
+            && it
+                == (
+                    w.quote.as_deref().unwrap_or_default(),
+                    &bare(&w.call),
+                    w.line,
+                )
     };
-    let shared =
-        |c: &&Condition| m.writes.len() > 1 && m.writes.iter().all(|w| w.conditions.contains(c));
-    for c in m
-        .writes
-        .iter()
-        .take(1)
-        .flat_map(|w| &w.conditions)
-        .filter(shared)
-    {
+    w.conditions.iter().filter(|c| !chosen(c)).collect()
+}
+
+/// `1 to 3, 7`, from numbers in order.
+fn ranges(numbers: &[usize]) -> String {
+    let runs = numbers.chunk_by(|a, b| a + 1 == *b);
+    let runs = runs.map(|run| match (run[0], run[run.len() - 1]) {
+        (from, to) if from == to => from.to_string(),
+        (from, to) => format!("{from} to {to}"),
+    });
+    runs.collect::<Vec<_>>().join(", ")
+}
+
+/// The lines of the writes of one call: one for each method called, or for each place with `all`.
+/// A write that the call itself is has none, when its name is already told.
+fn effects(out: &mut String, classes: &[&Write], named: bool, all: bool) {
+    let mut seen: Vec<&Effect> = Vec::new();
+    for w in classes {
+        for e in &w.effects {
+            let told = !named || e.kind == "cache" || !e.callee.ends_with(&bare(&w.call));
+            if told && !seen.contains(&e) {
+                seen.push(e);
+            }
+        }
+    }
+    while let Some(e) = seen.first().copied() {
+        let same = |o: &&Effect| !all && (&o.callee, &o.kind) == (&e.callee, &e.kind);
+        let places = seen.iter().filter(|o| same(o)).count().max(1);
+        let first = if places > 1 {
+            format!(" in {places} places, first")
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             out,
-            "  if      {}: {} (line {})",
-            short(&c.test),
-            c.is,
-            c.line
+            "       writes  {} [{}]{first} {}:{}",
+            e.callee, e.kind, e.source, e.line
         );
+        let mut at = 0;
+        seen.retain(|o| {
+            at += 1;
+            at > 1 && !same(o)
+        });
     }
-    for (i, w) in m.writes.iter().enumerate() {
-        let _ = writeln!(out, "  {}  line {:<4} {}", letter(i), w.line, w.call);
-        for e in w
-            .effects
-            .iter()
-            .filter(|e| !e.callee.ends_with(&bare(&w.call)))
-        {
-            let _ = writeln!(
-                out,
-                "       writes  {} [{}] {}:{}",
-                e.callee, e.kind, e.source, e.line
-            );
+}
+
+/// One method in full. Without `all`, the windows that only a retry of the transaction gives
+/// are counted, not told, and what a call writes in several places is one line.
+fn block(out: &mut String, m: &Method, all: bool) {
+    let _ = writeln!(out, "\n{}  ({})", m.method, m.source);
+    let calls = by_letter(m);
+    let conditions: Vec<Vec<&Condition>> = calls.iter().map(|c| conditions_of(c)).collect();
+    let shared = |c: &Condition| calls.len() > 1 && conditions.iter().all(|all| all.contains(&c));
+    let text = |c: &Condition| format!("{}: {} (line {})", short(&c.test), c.is, c.line);
+    for c in conditions.iter().take(1).flatten().filter(|c| shared(c)) {
+        let _ = writeln!(out, "  if      {}", text(c));
+    }
+    // Those that an earlier write has are told by their number when there are several.
+    let mut told: Vec<&Condition> = Vec::new();
+    let mut known: Vec<Vec<usize>> = Vec::new();
+    for own in &conditions {
+        let own = own.iter().filter(|c| !shared(c));
+        let (old, new): (Vec<_>, Vec<_>) = own.partition(|c| told.contains(*c));
+        let mut old: Vec<usize> = (0..told.len())
+            .filter(|i| old.contains(&&told[*i]))
+            .collect();
+        if old.len() < 2 {
+            old.clear();
         }
-        for c in w.conditions.iter().filter(|c| !shared(c)) {
-            let _ = writeln!(
-                out,
-                "       if      {}: {} (line {})",
-                short(&c.test),
-                c.is,
-                c.line
-            );
+        known.push(old);
+        told.extend(new);
+    }
+    let used: BTreeSet<usize> = known.iter().flatten().copied().collect();
+    let mut numbered: HashSet<usize> = HashSet::new();
+    let number = |i: &usize| used.range(..=i).count();
+    for ((classes, own), known) in calls.iter().zip(&conditions).zip(&known) {
+        let w = classes[0];
+        let one = classes.len() > 1;
+        let call = w.quote.as_deref().filter(|_| one);
+        let call = call.map_or_else(|| w.call.clone(), short);
+        let _ = writeln!(out, "  {}  line {:<4} {call}", w.letter, w.line);
+        let left = w.one_of.map_or(0, |n| n - classes.len());
+        let verb = if left == 1 { "has" } else { "have" };
+        let silent = format!("{left} more {verb} no known write");
+        if one && all {
+            for class in classes {
+                let _ = writeln!(out, "       one of  {}", class.call);
+                effects(out, &[class], false, true);
+            }
+            if left > 0 {
+                let _ = writeln!(out, "       {silent}");
+            }
+        } else {
+            if one {
+                let names: Vec<String> = classes.iter().map(|c| c.call.clone()).collect();
+                let _ = write!(out, "       one of  {}", first_of(&names));
+                if left > 0 {
+                    let _ = write!(out, " ({silent})");
+                }
+                out.push('\n');
+            }
+            effects(out, classes, !one, all);
+        }
+        if !known.is_empty() {
+            let numbers: Vec<usize> = known.iter().map(number).collect();
+            let _ = writeln!(out, "       if      {} above", ranges(&numbers));
+        }
+        for c in own.iter().filter(|c| !shared(c)) {
+            let place = told.iter().position(|o| o == c).expect("told");
+            if known.contains(&place) {
+                continue;
+            }
+            // The first time it is told, with the number that the next ones give.
+            let first = used.contains(&place) && !numbered.contains(&place);
+            let n = if first {
+                number(&place).to_string()
+            } else {
+                String::new()
+            };
+            if first {
+                numbered.insert(place);
+            }
+            let _ = writeln!(out, "       if {n:<5}{}", text(c));
         }
     }
     if let Some(why) = &m.unknown {
         let _ = writeln!(out, "  The order is not known here: {why}");
     }
-    for w in m.windows.iter().filter(|w| all || w.retry.is_none()) {
+    for w in m.told.windows.iter().filter(|w| all || w.retry.is_none()) {
         let mut marks = Vec::new();
         if w.after_exception {
             marks.push("after an exception");
@@ -1474,12 +1974,7 @@ fn block(out: &mut String, m: &Method, all: bool) {
             marks += &format!("; if both writes use it, in the transaction opened line {line}");
         }
         let when = if w.always { "always" } else { "maybe" };
-        let _ = writeln!(
-            out,
-            "  {} then {}, {when}{marks}",
-            name(&w.first),
-            name(&w.then)
-        );
+        let _ = writeln!(out, "  {} then {}, {when}{marks}", w.first, w.then);
         let texts = |kind: StopKind| -> Vec<String> {
             let of_kind = w.stops.iter().filter(move |s| s.kind == kind);
             of_kind
@@ -1508,9 +2003,9 @@ fn block(out: &mut String, m: &Method, all: bool) {
         }
     }
     let mut retries: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-    for w in m.windows.iter().filter(|_| !all) {
+    for w in m.told.windows.iter().filter(|_| !all) {
         if let Some(line) = w.retry {
-            let both = format!("{} then {}", name(&w.first), name(&w.then));
+            let both = format!("{} then {}", w.first, w.then);
             retries.entry(line).or_default().push(both);
         }
     }
@@ -1523,17 +2018,70 @@ fn block(out: &mut String, m: &Method, all: bool) {
         );
     }
     if m.windows.is_empty() && m.overlaps.is_empty() && m.unknown.is_none() {
-        let _ = writeln!(out, "  No write follows another here");
+        let said = if m.may_write.is_empty() {
+            "No write follows another here".into()
+        } else {
+            format!(
+                "Cannot conclude here: no write is known to follow another, but these calls are unknown and may write: {}",
+                first_of(&m.may_write)
+            )
+        };
+        let _ = writeln!(out, "  {said}");
     }
-    for o in &m.overlaps {
+    for o in &m.told.overlaps {
         let _ = writeln!(
             out,
             "  {} and {}, order unknown: {}",
-            name(&o.first),
-            name(&o.then),
-            o.why
+            o.first, o.then, o.why
         );
     }
+}
+
+/// The first names of a list, and how many are left.
+fn first_of(names: &[String]) -> String {
+    let told = names[..names.len().min(5)].join(", ");
+    match names.len() - names.len().min(5) {
+        0 => told,
+        left => format!("{told} and {left} more"),
+    }
+}
+
+/// What can be said of an entry before any method is told. `short`: where its windows are, too.
+fn opening(s: &Start, short: bool) -> Option<String> {
+    let itself = matches!(&s.methods[..], [only] if *only == s.entry);
+    let below = s.methods.join(", ");
+    if s.unknown == 0 {
+        return match &s.methods[..] {
+            _ if itself || !short => None,
+            [] => Some(format!(
+                "No write follows another in {}, nor in what it calls.",
+                s.entry
+            )),
+            _ => Some(format!(
+                "No write follows another in {} itself. It leads to {below}.",
+                s.entry
+            )),
+        };
+    }
+    let known = match &s.methods[..] {
+        _ if itself => "windows may be missing, since",
+        [] => "no write is known to follow another, but",
+        _ => "no write is known to follow another in it, but",
+    };
+    let calls = if s.unknown == 1 {
+        "1 call on its paths is".into()
+    } else {
+        format!("{} calls on its paths are", s.unknown)
+    };
+    let mut said = format!(
+        "Cannot conclude for {}: {known} {calls} unknown and may write: {}.",
+        s.entry,
+        first_of(&s.may_write)
+    );
+    if short && !itself && !s.methods.is_empty() {
+        let _ = write!(said, " It leads to {below}.");
+    }
+    Some(said)
 }
 
 /// What the text tells: the methods where the entries start in full and a line for each other
@@ -1547,11 +2095,11 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
         r.commit,
         r.entries.join(", ")
     );
-    let total: usize = r.methods.iter().map(|m| m.windows.len()).sum();
-    let overlaps: usize = r.methods.iter().map(|m| m.overlaps.len()).sum();
+    let total: usize = r.methods.iter().map(|m| m.told.windows.len()).sum();
+    let overlaps: usize = r.methods.iter().map(|m| m.told.overlaps.len()).sum();
     let _ = writeln!(
         out,
-        "{} methods with several writes, {total} windows between two of them, {overlaps} orders unknown. {} other methods write, with no write after another.",
+        "{} methods with several writes, {total} windows between two of them, {overlaps} orders unknown. {} other methods write, with no known write after another.",
         r.methods.len(),
         r.quiet.len()
     );
@@ -1561,7 +2109,7 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
         None => r.methods.iter().partition(|m| all || first(m)),
     };
     if asked.is_none() && !all {
-        let of_full = full.iter().flat_map(|m| &m.windows);
+        let of_full = full.iter().flat_map(|m| &m.told.windows);
         let told = of_full.filter(|w| w.retry.is_none()).count();
         if told < total {
             let _ = writeln!(
@@ -1571,13 +2119,10 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
                 total - told
             );
         }
-        for s in &r.starts {
-            let said = match &s.methods[..] {
-                [] => format!("{}, nor in what it calls.", s.entry),
-                [only] if *only == s.entry => continue,
-                below => format!("{} itself. It leads to {}.", s.entry, below.join(", ")),
-            };
-            let _ = writeln!(out, "No write follows another in {said}");
+    }
+    if asked.is_none() {
+        for said in r.starts.iter().filter_map(|s| opening(s, !all)) {
+            let _ = writeln!(out, "{said}");
         }
     }
     for m in full {
@@ -1603,15 +2148,15 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
         let _ = write!(
             out,
             "  {}, {}",
-            count(m.writes.len(), "write"),
-            count(m.windows.len(), "window")
+            count(by_letter(m).len(), "write"),
+            count(m.told.windows.len(), "window")
         );
-        let again = m.windows.iter().filter(|w| w.retry.is_some()).count();
+        let again = m.told.windows.iter().filter(|w| w.retry.is_some()).count();
         if again > 0 {
             let _ = write!(out, " ({again} only when a transaction is run again)");
         }
-        if !m.overlaps.is_empty() {
-            let _ = write!(out, ", {} unknown", count(m.overlaps.len(), "order"));
+        if !m.told.overlaps.is_empty() {
+            let _ = write!(out, ", {} unknown", count(m.told.overlaps.len(), "order"));
         }
         if let Some(why) = &m.unknown {
             let _ = write!(out, ", order not known: {why}");
@@ -1625,6 +2170,30 @@ pub fn render(r: &Report, asked: Option<&[Method]>, all: bool) -> String {
             r.may_write.len(),
             r.may_write.join(", ")
         );
+    }
+    for (names, one, several, said) in [
+        (
+            &r.only_say,
+            "only logs or prints, and is",
+            "only log or print, and are",
+            "not counted as unknown",
+        ),
+        (
+            &r.told_elsewhere,
+            "runs a function that is",
+            "run a function that is",
+            "told where it is written, on some paths",
+        ),
+    ] {
+        if !names.is_empty() {
+            let _ = writeln!(
+                out,
+                "{} called {} {said}: {}",
+                count(names.len(), "method"),
+                if names.len() == 1 { one } else { several },
+                names.join(", ")
+            );
+        }
     }
     let _ = writeln!(out, "\n{}", r.scope);
     out

@@ -44,10 +44,12 @@ public sealed record ReadScope(
 /// One line of the inventory. <c>Form</c> is <c>entry</c>, <c>call</c>, <c>catch</c> or
 /// <c>recursion</c>; <c>Id</c> is the path, <c>Place</c> the method that holds the call and the
 /// call in it, the same for every path; <c>Callee</c> is what is called, or the exception caught;
-/// <c>Overrides</c> the methods of base types that the callee overrides; <c>Request</c> the HTTP
-/// request that the callee is declared to be; <c>GivenTo</c> the places of the library calls that
+/// <c>Overrides</c> the methods of base types that the callee overrides; <c>Request</c> the request
+/// to another program that the callee is known to be; <c>Lock</c> the lock that it takes or gives back,
+/// when its text does nothing else; <c>GivenTo</c> the places of the library calls that
 /// receive the function this call is written in; <c>ReadElsewhere</c> says that the function it
 /// runs is written where the caller hands it over; <c>Approximate</c> why the path may be wrong;
+/// <c>Handled</c> says that the class that handles what a mediator is given is known and followed;
 /// <c>LeadsTo</c> the methods that a person declares it to lead to; <c>Through</c> the places of
 /// the declared calls that the path goes through.
 /// </summary>
@@ -58,6 +60,7 @@ public sealed record Call(
     string? Callee,
     IReadOnlyList<string>? Overrides,
     string? Request,
+    string? Lock,
     string Source,
     int Line,
     int? EndLine,
@@ -67,6 +70,7 @@ public sealed record Call(
     IReadOnlyList<string>? GivenTo,
     bool ReadElsewhere,
     string? Approximate,
+    bool Handled,
     IReadOnlyList<string>? LeadsTo,
     IReadOnlyList<string>? Through);
 

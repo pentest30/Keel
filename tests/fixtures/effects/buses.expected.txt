@@ -1,0 +1,36 @@
+# What the reader must list for tests/fixtures/effects/buses, written before the reader knew MediatR 8
+# or took the type of a command through a bus, and before it was run on them.
+# form | id | callee | why the path may be wrong
+entry | Flow.Sends | Buses.Flow.Sends |
+call | Flow.Sends > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Sends > OpenHandler.Handle#1 > File.WriteAllTextAsync#1 | System.IO.File.WriteAllTextAsync |
+call | Flow.Sends > IMediator.Publish#1 | MediatR.IMediator.Publish |
+call | Flow.Sends > OpenedBell.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+call | Flow.Sends > OpenedHandler.Handle#1 > File.AppendAllTextAsync#1 | System.IO.File.AppendAllTextAsync |
+entry | Flow.Buys | Buses.Flow.Buys |
+call | Flow.Buys > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Buys > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Buys > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Buys > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+call | Flow.Buys > CommandBus.SendAsync#2 > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Buys > CommandBus.SendAsync#2 > PayHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Buys > File.WriteAllText#1 | System.IO.File.WriteAllText |
+entry | Flow.Hurries | Buses.Flow.Hurries |
+call | Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Hurries > Desk.NowAsync#1 > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText |
+call | Flow.Hurries > Desk.LaterAsync#1 > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send |
+call | Flow.Hurries > Desk.LaterAsync#1 > CommandBus.SendAsync#1 > PayHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText |
+entry | Flow.Relays | Buses.Flow.Relays |
+call | Flow.Relays > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send | sent as ICommand; the flow builds Note, Pay, Reserve: the handlers of these are followed
+call | Flow.Relays > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | sent as ICommand; the flow builds Note
+call | Flow.Relays > CommandBus.SendAsync#1 > PayHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | sent as ICommand; the flow builds Pay
+call | Flow.Relays > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > File.WriteAllText#1 | System.IO.File.WriteAllText | sent as ICommand; the flow builds Reserve
+call | Flow.Relays > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > IMediator.Send#1 | MediatR.IMediator.Send | sent as ICommand; the flow builds Reserve
+call | Flow.Relays > CommandBus.SendAsync#1 > ReserveHandler.Handle#1 > CommandBus.SendAsync#1 > NoteHandler.Handle#1 > File.AppendAllText#1 | System.IO.File.AppendAllText | sent as ICommand; the flow builds Reserve
+entry | Flow.Loses | Buses.Flow.Loses |
+call | Flow.Loses > JsonSerializer.DeserializeAsync#1 | System.Text.Json.JsonSerializer.DeserializeAsync |
+call | Flow.Loses > Stream.Flush#1 | System.IO.Stream.Flush |
+call | Flow.Loses > SmtpClient.SendMailAsync#1 | System.Net.Mail.SmtpClient.SendMailAsync |
+call | Flow.Loses > IMediator.Send#1 | MediatR.IMediator.Send | sent as Lose, and no project read handles it

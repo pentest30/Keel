@@ -112,6 +112,10 @@ public sealed class Code
 
     public SemanticModel Model(SyntaxTree tree) => _owner[tree].GetSemanticModel(tree);
 
+    /// <summary>Whether a project read knows this type of a library.</summary>
+    public bool Knows(string metadataName) =>
+        _owner.Values.Distinct().Any(c => c.GetTypesByMetadataName(metadataName).Length > 0);
+
     public bool InCode(ISymbol s) => s.ContainingAssembly is { } a && _assemblies.Contains(a.Name);
 
     // What nearly every type has: a call through them says nothing of what runs, and following
@@ -258,7 +262,7 @@ public sealed class Code
         || a.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             == b.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
-    private static bool IsOpen(ITypeSymbol t) => t switch
+    internal static bool IsOpen(ITypeSymbol t) => t switch
     {
         ITypeParameterSymbol => true,
         IArrayTypeSymbol a => IsOpen(a.ElementType),

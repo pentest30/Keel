@@ -208,14 +208,43 @@ fn the_reader_and_the_report_follow_a_layered_program() {
 /// makes a path doubtful.
 #[test]
 fn the_reader_takes_a_request_to_its_handler() {
-    let v = parsed(&format!("{DIR}/books.effects.json"));
+    assert_eq!(listed_with_why("books"), expected_list("books"));
+}
+
+/// MediatR 8 declares the sends on `IMediator`, and its base classes call the handler's method. A
+/// bus written around it leads each command to its own handler.
+#[test]
+fn a_bus_leads_each_command_to_its_own_handler() {
+    assert_eq!(listed_with_why("buses"), expected_list("buses"));
+}
+
+/// The class of a WCF proxy is made when the program runs: the only implementation read may be the
+/// very method that calls the proxy. Neither this call nor one that only leads round disappears.
+#[test]
+fn a_call_that_leads_back_to_itself_is_not_lost() {
+    assert_eq!(listed_with_why("couriers"), expected_list("couriers"));
+    let v = parsed(&format!("{DIR}/couriers.effects.json"));
+    let r = run(&no_links(), &v);
+    let kinds: Vec<&str> = r
+        .effects
+        .iter()
+        .filter(|e| e.id.ends_with("IOrders.CreateAsync#1"))
+        .map(|e| e.kind.as_str())
+        .collect();
+    assert_eq!(kinds, ["http"]);
+}
+
+/// The lines of an inventory with the request a call is, or what makes it doubtful.
+fn listed_with_why(program: &str) -> Vec<String> {
+    let v = parsed(&format!("{DIR}/{program}.effects.json"));
     let mut got = listed(&v, &[]);
     for (line, c) in got.iter_mut().zip(v["calls"].as_array().unwrap()) {
-        if let Some(why) = c.get("approximate") {
+        let why = ["request", "unresolved", "approximate"].iter();
+        if let Some(why) = why.filter_map(|f| c.get(*f)).next() {
             *line = format!("{line} {}", why.as_str().unwrap());
         }
     }
-    assert_eq!(got, expected_list("books"));
+    got
 }
 
 /// The texts of a list in an inventory, joined; empty when it is absent.
@@ -373,8 +402,7 @@ fn a_call_in_a_function_given_to_a_retry_says_which() {
     assert!(post[0].contains(&format!("retried by: {retry}")));
     assert!(post[1].contains("3 of the 5 paths that lead here; the others: 2 undecided"));
     assert!(!post[1].contains("retried by"), "{}", post[1]);
-    let alone =
-        "approximate: sent as IUnheard; the flow builds Unheard, and no project read handles it";
+    let alone = "approximate: sent as Unheard, and no project read handles it";
     assert!(shown.contains(alone), "{shown}");
     let guess = "approximate: sent as IDomainEvent; the flow builds OrderPlaced on 1 of 2 paths";
     assert!(shown.contains(guess), "{shown}");
@@ -695,6 +723,10 @@ fn the_most_precise_pattern_wins() {
         ),
         ("System.Linq.Queryable.Where".into(), Some("none")),
         (
+            "System.ServiceModel.ChannelFactory.CreateChannel".into(),
+            Some("none"),
+        ),
+        (
             "System.Linq.Queryable.FirstOrDefault".into(),
             Some("db.read"),
         ),
@@ -724,6 +756,34 @@ fn the_most_precise_pattern_wins() {
             None,
         ),
         ("MediatR.ISender.Send".into(), None),
+        // It begins to follow a new row; saving is another call.
+        (
+            "Microsoft.EntityFrameworkCore.DbSet.AddAsync".into(),
+            Some("none"),
+        ),
+        (
+            "FluentValidation.Results.ValidationFailure.new".into(),
+            Some("none"),
+        ),
+        (
+            "Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryExtensions.SetAbsoluteExpiration".into(),
+            Some("none"),
+        ),
+        // They run code that is not read there.
+        (
+            "Microsoft.Extensions.Caching.Memory.MemoryCacheEntryExtensions.RegisterPostEvictionCallback".into(),
+            None,
+        ),
+        (
+            "Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.ExecuteAsync".into(),
+            None,
+        ),
+        ("System.Reflection.MethodBase.Invoke".into(), None),
+        ("AutoMapper.IMapperBase.Map".into(), None),
+        (
+            "Microsoft.AspNetCore.Identity.UserManager.FindByIdAsync".into(),
+            None,
+        ),
         (
             "System.ArgumentNullException.ThrowIfNull".into(),
             Some("none"),

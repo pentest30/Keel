@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "note": "Known answers, written by hand from Desk.cs before the report counted a cache shared by several programs or knew a lock, and before the reader was run on it, in the form of trips.expected.json.",
+  "writes": {
+    "take": "IDatabaseAsync.StringDecrementAsync#1",
+    "save": "DbContext.SaveChangesAsync#1",
+    "forget": "IDistributedCache.RemoveAsync#1",
+    "close": "RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1",
+    "two statements": "RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2",
+    "another function": "RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3",
+    "put together": "RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#4",
+    "interpolated": "RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#5"
+  },
+  "entries": {
+    "Reserves": {
+      "order": ["take always save", "take always forget", "save always forget"],
+      "windows": {
+        "take always save": ["IMemoryCache.Remove#1"],
+        "save always forget": ["DistributedCacheExtensions.GetStringAsync#1"]
+      }
+    },
+    "Looks": { "order": [], "windows": {} },
+    "Locks": { "order": [], "windows": {} },
+    "Doubts": {
+      "order": [
+        "close always two statements", "close always another function", "close always put together",
+        "close always interpolated", "two statements always another function",
+        "two statements always put together", "two statements always interpolated",
+        "another function always put together", "another function always interpolated",
+        "put together always interpolated"
+      ],
+      "windows": {
+        "close always two statements": [],
+        "two statements always another function": [],
+        "another function always put together": [],
+        "put together always interpolated": []
+      }
+    }
+  }
+}

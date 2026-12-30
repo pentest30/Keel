@@ -1,0 +1,329 @@
+{
+  "format": 1,
+  "program": "stocks",
+  "commit": "v1",
+  "entries": [
+    "Stocks.Desk.Reserves",
+    "Stocks.Desk.Looks",
+    "Stocks.Desk.Locks",
+    "Stocks.Desk.Doubts"
+  ],
+  "read": {
+    "projects": 1,
+    "files": 1,
+    "methods_reached": 4,
+    "properties": 9,
+    "operators": 5,
+    "compile_errors": 0
+  },
+  "calls": [
+    {
+      "id": "Desk.Reserves",
+      "place": "Stocks.Desk.Reserves",
+      "form": "entry",
+      "callee": "Stocks.Desk.Reserves",
+      "source": "Desk.cs",
+      "line": 16,
+      "quote": "public async Task Reserves(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Reserves > IDatabaseAsync.StringGetAsync#1",
+      "place": "Stocks.Desk.Reserves > IDatabaseAsync.StringGetAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringGetAsync",
+      "source": "Desk.cs",
+      "line": 18,
+      "quote": "redis.StringGetAsync(name)"
+    },
+    {
+      "id": "Desk.Reserves > CacheExtensions.Set#1",
+      "place": "Stocks.Desk.Reserves > CacheExtensions.Set#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Memory.CacheExtensions.Set",
+      "source": "Desk.cs",
+      "line": 19,
+      "quote": "own.Set(name, left)"
+    },
+    {
+      "id": "Desk.Reserves > IDatabaseAsync.StringDecrementAsync#1",
+      "place": "Stocks.Desk.Reserves > IDatabaseAsync.StringDecrementAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.StringDecrementAsync",
+      "source": "Desk.cs",
+      "line": 20,
+      "quote": "redis.StringDecrementAsync(name)"
+    },
+    {
+      "id": "Desk.Reserves > IMemoryCache.Remove#1",
+      "place": "Stocks.Desk.Reserves > IMemoryCache.Remove#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Memory.IMemoryCache.Remove",
+      "source": "Desk.cs",
+      "line": 21,
+      "quote": "own.Remove(name)"
+    },
+    {
+      "id": "Desk.Reserves > DbContext.SaveChangesAsync#1",
+      "place": "Stocks.Desk.Reserves > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Desk.cs",
+      "line": 22,
+      "quote": "shop.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Reserves > DistributedCacheExtensions.GetStringAsync#1",
+      "place": "Stocks.Desk.Reserves > DistributedCacheExtensions.GetStringAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.DistributedCacheExtensions.GetStringAsync",
+      "source": "Desk.cs",
+      "line": 23,
+      "quote": "shared.GetStringAsync(name, stop)"
+    },
+    {
+      "id": "Desk.Reserves > IDistributedCache.RemoveAsync#1",
+      "place": "Stocks.Desk.Reserves > IDistributedCache.RemoveAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.IDistributedCache.RemoveAsync",
+      "source": "Desk.cs",
+      "line": 24,
+      "quote": "shared.RemoveAsync(name, stop)"
+    },
+    {
+      "id": "Desk.Looks",
+      "place": "Stocks.Desk.Looks",
+      "form": "entry",
+      "callee": "Stocks.Desk.Looks",
+      "source": "Desk.cs",
+      "line": 28,
+      "quote": "public async Task Looks(string name, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Looks > IDatabaseAsync.KeyExistsAsync#1",
+      "place": "Stocks.Desk.Looks > IDatabaseAsync.KeyExistsAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.KeyExistsAsync",
+      "source": "Desk.cs",
+      "line": 30,
+      "quote": "redis.KeyExistsAsync(name)"
+    },
+    {
+      "id": "Desk.Looks > IDatabaseAsync.SetMembersAsync#1",
+      "place": "Stocks.Desk.Looks > IDatabaseAsync.SetMembersAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.SetMembersAsync",
+      "source": "Desk.cs",
+      "line": 31,
+      "quote": "redis.SetMembersAsync(name)"
+    },
+    {
+      "id": "Desk.Looks > IDatabaseAsync.HashGetAllAsync#1",
+      "place": "Stocks.Desk.Looks > IDatabaseAsync.HashGetAllAsync#1",
+      "form": "call",
+      "callee": "StackExchange.Redis.IDatabaseAsync.HashGetAllAsync",
+      "source": "Desk.cs",
+      "line": 32,
+      "quote": "redis.HashGetAllAsync(name)"
+    },
+    {
+      "id": "Desk.Looks > IDistributedCache.GetAsync#1",
+      "place": "Stocks.Desk.Looks > IDistributedCache.GetAsync#1",
+      "form": "call",
+      "callee": "Microsoft.Extensions.Caching.Distributed.IDistributedCache.GetAsync",
+      "source": "Desk.cs",
+      "line": 33,
+      "quote": "shared.GetAsync(name, stop)"
+    },
+    {
+      "id": "Desk.Looks > DbContext.SaveChangesAsync#1",
+      "place": "Stocks.Desk.Looks > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Desk.cs",
+      "line": 34,
+      "quote": "shop.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Locks",
+      "place": "Stocks.Desk.Locks",
+      "form": "entry",
+      "callee": "Stocks.Desk.Locks",
+      "source": "Desk.cs",
+      "line": 38,
+      "quote": "public async Task Locks(long key, string name, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1",
+      "place": "Stocks.Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "lock": "pg_advisory_xact_lock",
+      "source": "Desk.cs",
+      "line": 40,
+      "quote": "shop.Database.ExecuteSqlRawAsync(Lock, [key], stop)"
+    },
+    {
+      "id": "Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlAsync#1",
+      "place": "Stocks.Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlAsync",
+      "lock": "pg_try_advisory_xact_lock",
+      "source": "Desk.cs",
+      "line": 41,
+      "quote": "shop.Database.ExecuteSqlAsync($\"select pg_try_advisory_xact_lock(hashtext({name}), 1);\", stop)"
+    },
+    {
+      "id": "Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2",
+      "place": "Stocks.Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "lock": "sp_getapplock",
+      "source": "Desk.cs",
+      "line": 42,
+      "quote": "shop.Database.ExecuteSqlRawAsync(\"EXEC sp_getapplock @Resource = {0}, @LockMode = 'Exclusive'\", [name], stop)"
+    },
+    {
+      "id": "Desk.Locks > DbContext.SaveChangesAsync#1",
+      "place": "Stocks.Desk.Locks > DbContext.SaveChangesAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync",
+      "source": "Desk.cs",
+      "line": 43,
+      "quote": "shop.SaveChangesAsync(stop)"
+    },
+    {
+      "id": "Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3",
+      "place": "Stocks.Desk.Locks > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "lock": "pg_advisory_unlock",
+      "source": "Desk.cs",
+      "line": 44,
+      "quote": "shop.Database.ExecuteSqlRawAsync(\"SELECT pg_advisory_unlock({0})\", [key], stop)"
+    },
+    {
+      "id": "Desk.Doubts",
+      "place": "Stocks.Desk.Doubts",
+      "form": "entry",
+      "callee": "Stocks.Desk.Doubts",
+      "source": "Desk.cs",
+      "line": 48,
+      "quote": "public async Task Doubts(long key, string table, CancellationToken stop)"
+    },
+    {
+      "id": "Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1",
+      "place": "Stocks.Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "source": "Desk.cs",
+      "line": 50,
+      "quote": "shop.Database.ExecuteSqlRawAsync(\"SELECT close_day({0})\", [key], stop)"
+    },
+    {
+      "id": "Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2",
+      "place": "Stocks.Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "source": "Desk.cs",
+      "line": 51,
+      "quote": "shop.Database.ExecuteSqlRawAsync(\"SELECT pg_advisory_xact_lock({0}); UPDATE stock SET kept = 0\", [key], stop)"
+    },
+    {
+      "id": "Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3",
+      "place": "Stocks.Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "source": "Desk.cs",
+      "line": 52,
+      "quote": "shop.Database.ExecuteSqlRawAsync(\"SELECT pg_advisory_xact_lock(close_day({0}))\", [key], stop)"
+    },
+    {
+      "id": "Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#4",
+      "place": "Stocks.Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#4",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "source": "Desk.cs",
+      "line": 53,
+      "quote": "shop.Database.ExecuteSqlRawAsync(\"SELECT pg_advisory_xact_lock(\" + table + \")\", stop)"
+    },
+    {
+      "id": "Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#5",
+      "place": "Stocks.Desk.Doubts > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#5",
+      "form": "call",
+      "callee": "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync",
+      "source": "Desk.cs",
+      "line": 54,
+      "quote": "shop.Database.ExecuteSqlRawAsync($\"SELECT pg_advisory_xact_lock({table})\", stop)"
+    }
+  ],
+  "flows": [
+    {
+      "of": "Stocks.Desk.Doubts",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":50,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":51,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":52,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3"],"cancel":true,"next":[6],"throws":[2]},
+        {"line":53,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#4"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":54,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#5"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Stocks.Desk.Locks",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":40,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#1"],"cancel":true,"next":[4],"throws":[2]},
+        {"line":41,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlAsync#1"],"cancel":true,"next":[5],"throws":[2]},
+        {"line":42,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#2"],"cancel":true,"next":[6],"throws":[2]},
+        {"line":43,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":44,"calls":[" > RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync#3"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Stocks.Desk.Looks",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":30,"calls":[" > IDatabaseAsync.KeyExistsAsync#1"],"next":[4],"throws":[2]},
+        {"line":31,"calls":[" > IDatabaseAsync.SetMembersAsync#1"],"next":[5],"throws":[2]},
+        {"line":32,"calls":[" > IDatabaseAsync.HashGetAllAsync#1"],"next":[6],"throws":[2]},
+        {"line":33,"calls":[" > IDistributedCache.GetAsync#1"],"cancel":true,"next":[7],"throws":[2]},
+        {"line":34,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    },
+    {
+      "of": "Stocks.Desk.Reserves",
+      "source": "Desk.cs",
+      "points": [
+        {"next":[3]},
+        {},
+        {},
+        {"line":18,"calls":[" > IDatabaseAsync.StringGetAsync#1"],"next":[4],"throws":[2]},
+        {"line":19,"calls":[" > CacheExtensions.Set#1"],"next":[5],"throws":[2]},
+        {"line":20,"calls":[" > IDatabaseAsync.StringDecrementAsync#1"],"next":[6],"throws":[2]},
+        {"line":21,"calls":[" > IMemoryCache.Remove#1"],"next":[7],"throws":[2]},
+        {"line":22,"calls":[" > DbContext.SaveChangesAsync#1"],"cancel":true,"next":[8],"throws":[2]},
+        {"line":23,"calls":[" > DistributedCacheExtensions.GetStringAsync#1"],"cancel":true,"next":[9],"throws":[2]},
+        {"line":24,"calls":[" > IDistributedCache.RemoveAsync#1"],"cancel":true,"next":[1],"throws":[2]}
+      ]
+    }
+  ],
+  "not_reached": [
+    {
+      "member": "Shop.new",
+      "source": "Desk.cs",
+      "line": 8,
+      "callees": [
+        "Microsoft.EntityFrameworkCore.DbContext.new"
+      ]
+    }
+  ]
+}

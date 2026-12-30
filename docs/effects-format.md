@@ -21,7 +21,7 @@ and [`sketches/account.sketch.json`](sketches/account.sketch.json). `layers/`, b
 shapes of a layered program that section 1 names: shared bodies, retries, `dynamic`, a mediator.
 `parcels/` holds calls whose code the reader cannot find, and `parcels.declared.json` where they lead.
 `books/` holds requests that a mediator takes to their handlers. `trips/`, `detours/` and `retakes/` hold
-writes whose order is to be told (section 7).
+writes whose order is to be told (section 7), and `plots/` what would make that report long.
 
 ## 1. Reading a flow
 
@@ -42,6 +42,11 @@ are read too. The handler's own project may only know interfaces.
   that derives from `Refit.HttpMethodAttribute`. The name of the interface says nothing: without the
   attribute, the call is not resolved. When a class of the code implements the interface too, both are
   listed, the request and what this class does.
+- **A call on a WCF proxy** is `http` too: `WCF IOrders.CreateAsync`. The object is the `Channel` of a
+  `ClientBase<T>` or what `ChannelFactory<T>.CreateChannel` gives, directly or through a variable, a
+  field, a property or a method of the code. A class of the code that implements the contract is not
+  followed there, since the proxy's own class is made when the program runs; it is when only some of the
+  values are proxies. Without an implementation in the code, `[ServiceContract]` on the interface is enough.
 - **Calls that no parenthesis shows** are read: `foreach` over a query, a query handed over as a plain
   sequence, `using`, `lock`, indexers, property bodies, subscriptions to a library's event, the
   initializers and base constructors of what is created.
@@ -60,16 +65,22 @@ are read too. The handler's own project may only know interfaces.
 - **What is given to a mediator** leads to its handlers, each one as its own class: a base class shared
   by all does not lead to the others. Two libraries are known, MediatR and the one named Mediator: their
   events (`IPublisher.Publish`), their requests, commands and queries (`ISender.Send`) and their streams
-  (`ISender.CreateStream`). An event leads to every handler of its type and of the types it derives
+  (`ISender.CreateStream`). In MediatR 8 and before, `IMediator` declares the first two itself, and a
+  handler may derive from a class of the library (`AsyncRequestHandler`): both are known. An event leads to every handler of its type and of the types it derives
   from; a request, to the handler of its own type. When several classes handle one request, all are
   followed, marked `approximate`, though only one runs.
+- **A bus written around the mediator** leads each command to its own handler: the type given to
+  `SendAsync<T>(ICommand<T> command)` is kept from the caller down to the send, through several methods,
+  as long as it goes from argument to parameter.
 - **If the type is known there only as an interface**, the handlers followed are those of the events or
   requests that the flow builds with `new`. **This is an approximation**, marked `approximate`: such a
   message may never be sent there, and one that comes from elsewhere is missed. "The flow" is every
   entry of the run. When no project read handles what is sent, the line says so. The call that sends is
   listed and stays to decide.
 - **A `catch`** is listed when it can end without throwing.
-- **A call back into a method of the same path** is listed once and not followed.
+- **A call back into a method of the same path** is listed once and not followed. So is a call that only
+  leads round in a circle. When the only implementation read of an interface is the very method that
+  calls it on another object (a decorator, a proxy), the call is also listed as not resolved.
 
 The reader stops with an error, and writes nothing, when:
 
@@ -159,13 +170,15 @@ Written by the reader, never by hand.
 | `form` | `entry`, `call`, `catch` or `recursion` |
 | `callee` | the method's full name without type arguments, or the exception caught |
 | `overrides` | the methods of base types it overrides, if any |
-| `request` | the HTTP request that the callee is declared to be, as its attribute says: `GET /parcels/{id}`. The verb is the attribute's name when the attribute is not one of Refit's |
+| `request` | the request to another program that the callee is: `GET /parcels/{id}`, as its attribute says, or `WCF IOrders.CreateAsync`. The verb is the attribute's name when the attribute is not one of Refit's |
+| `lock` | the lock function of the database that the call runs, when its SQL text is constant and does nothing else: `pg_advisory_xact_lock` |
 | `source`, `line`, `end_line`, `quote` | as in a citation |
 | `loop` | true when a loop repeats the path. A hand-written retry is not recognized as one |
 | `unresolved` | why the reader does not know what is called |
 | `given_to` | the places of the library calls that receive the function this call is written in |
-| `read_elsewhere` | true when what the call runs is a function that the caller hands over, listed there |
+| `read_elsewhere` | true when what the call runs is a function that the caller hands over, listed there. For an execution strategy of Entity Framework, a function written at the call too |
 | `approximate` | why the path may be wrong |
+| `handled` | true on a mediator's send when the class that handles the message is known and followed |
 | `leads_to` | the methods that the file of declared calls gives for this call, on this path |
 | `through` | the places of the declared calls that the path goes through |
 | `declared` | the declarations themselves, with `stale` when one matches no call. Absent without a file |
@@ -196,12 +209,15 @@ Keel's catalogue (`src/effects/catalogue.json`) gives each callee a kind:
   library only (`System.*`). Elsewhere it names one method at a time.
 - **What works on something already listed is `none`**: reading the body of a reply, the rows of a
   reader, a call marked `read_elsewhere`.
+- **Some `none` may do a little more.** `DbSet.AddAsync` may ask the database for the next number
+  of a sequence, as `Add` may. `ClaimsPrincipal.FindFirst` runs the function it is given, as LINQ does. `IMapper.Map`
+  stays `unknown`: it runs the converters of the code.
 - **An effect is "retried by" a call** when `given_to` leads to one whose kind is `retry`.
 - **The kind comes from the name**, except for a call that has a `request`: it is `http`, so a
   `callee` of the links does not set it aside. `ExecuteScalarAsync` is a `db.read` even if its SQL writes: read
-  the quote.
-- **Few rules for packages are covered by the repository's tests**: Polly's, Refit's attributes, and
-  how the two mediators are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
+  the quote. A `lock` keeps its kind here: only section 7 sets it aside.
+- **Few rules for packages are covered by the repository's tests**: Polly's, Refit's attributes, WCF's
+  proxies, and how the two mediators are followed. The others were tried once, on a throwaway program, for EF Core, Dapper, Npgsql,
   StackExchange.Redis, Confluent.Kafka, RabbitMQ.Client, MassTransit and SignalR. Those left (SqlClient, Azure, AWS, Hangfire, Quartz,
   NServiceBus, gRPC...) were not. A misspelt rule gives `unknown`, which shows.
 
@@ -289,9 +305,13 @@ lines for a replay, and the report lists the events of the map that no effect gi
   retry. Nothing on the line of `Send` says that there are some; those of the code base are in
   `not_reached`. Whether the program registers a handler is not checked either.
 - **Other mediators**, an event or a request built by reflection, and a handler that only inherits its
-  `Handle` from a library's class: the handlers are in `not_reached`, and can be declared.
+  `Handle` from a library's class and writes none: the handlers are in `not_reached`, and can be declared.
+- **A WCF proxy received from outside**, as a parameter or from injection, looks like any interface: the
+  classes of the code that implement it are followed.
 - **Generated code**: source generators are not run. Their methods are listed as not resolved, except
-  Refit's requests. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
+  Refit's requests. A `partial void` method that nobody wrote is not listed: the compiler removes its
+  calls. This holds when neither the method nor its class has an attribute that could ask a generator
+  to write it, `System.*` aside; a generator that needs none would be missed. In `not_reached`, these have only their name, so they show as `unknown`. A prefix
   or headers set elsewhere (`[PathPrefix]`, the client's base address) are not in `request`.
 - **A `none` by name**: a query already handed over as `IEnumerable` is counted where it is handed
   over, not where it is read. A collection that the code writes itself and reads through
@@ -313,11 +333,37 @@ keel sketch order <effects> [--method <name>] [--all] [--pairs] [--json]
 
 Needs only the inventory. It looks at the **lasting writes**: what stays when the program stops. These
 are the kinds `http`, `db.write`, `message.publish`, `message.consume` and `file`, less the calls that
-only read by their name or their verb, and the jobs that Hangfire and Quartz keep.
+only read by their name or their verb, and the jobs that Hangfire and Quartz keep. Two more rules:
+
+- **A cache that several programs share lasts**: Redis, `IDistributedCache`, `HybridCache`. Such a write
+  is always marked `[cache]`. A command that is not known to only read counts as a write, and
+  `GetOrCreate` counts as a read. `IMemoryCache` goes with the program: it does not count.
+- **A database lock does not last.** `SELECT pg_advisory_xact_lock({0})` has the name of a write, and
+  keeps nothing. This holds only for a constant text given to the call, that does nothing but call `pg_advisory_*`,
+  `sp_getapplock` or `sp_releaseapplock`. Any other text counts, a `SELECT` too: it may call a function
+  that writes. A lock kept in Redis (`LockTake`) counts: it stays until it expires.
+
+**The report starts with what it cannot say.** A call that the catalogue does not know may write, so the
+absence of a window proves nothing on a path that has one:
+
+```
+Cannot conclude for Buses.Flow.Loses: no write is known to follow another, but 4 calls on its paths are unknown and may write: MediatR.IMediator.Send, System.Net.Mail.SmtpClient.SendMailAsync, System.IO.Stream.Flush, System.Text.Json.JsonSerializer.DeserializeAsync.
+```
+
+The number counts places in the code. Five methods are named at most: first the sends to a handler that
+was not found, then what is not resolved, the functions received and the network clients, last what is
+named like a read, the JSON, the streams and the object mappers. The list of all of them ends the report. A send that is `handled`, or declared, is not one.
+Two more lists follow it, so that nothing is left out in silence:
+
+- **The calls that only log or print** (`ILogger`, Serilog, NLog, log4net, `Console.WriteLine`), by class and
+  method. They are `unknown` for section 3, and are not counted here: a line of a log is not a state of the program.
+- **The calls that run a function told where it is written.** `Func.Invoke` and the execution strategies of Entity
+  Framework do nothing else that lasts. Where the function comes from elsewhere, a field for example, the
+  same call is unknown, and named among the first.
 
 The method of each entry is told in full. Then each other method where a write may follow another takes
-one line: its file, the line of its first write, how many writes and windows. When no write follows
-another in the entry itself, the methods that its writes lead to are told in full instead, and the report
+one line: its file, the line of its first write, how many writes and windows. When no write is known to
+follow another in the entry itself, the methods that its writes lead to are told in full instead, and the report
 says so.
 `--method <name>` tells one method, by its name or the end of it. `--all` tells every method and every
 window.
@@ -341,14 +387,22 @@ Trips.Desk.Books  (Desk.cs)
 
 - **Per method.** A letter is a call of the method that writes, itself or further down. Two writes
   are told in the method where their paths part, once, whatever the number of paths to it.
+- **One letter per call.** When several classes may answer a call, it keeps one letter, and has one window
+  with each other call. `one of` names the classes that write and counts the others. The windows say
+  `always` only if each class always writes. What only some classes do is said with their name. Two calls on one
+  line are two letters. Several places that call the same method take one line, with their number:
+  `--all` gives each class and each place, `--json` each class with its own windows.
 - **Order.** `always`: no way reaches the second without the first being over. `maybe`: some way has
   the first, then the second. `order unknown`, with the reason: the second may start while the first
   runs (`Task.WhenAll`, a call not awaited), or the reader does not know when one runs (a function given
   to a library, a sequence read later, a declared call, a method it refuses to follow).
 - **Conditions.** The tests with a side that leads to the write and another that may not: `if`,
   `switch`, `??`, `?.`, loops, early returns, `catch`. Those of all the writes of a method are said
-  once, above them. Each is taken alone: **two tests on the same value are not tied**, so some ways
-  shown cannot happen.
+  once, above them. One that several writes have, not all, is told in full with a number at the first
+  of them, then by this number: `if      1 to 3 above`. Each is taken alone: **two tests on the same value are not tied**, so some ways
+  shown cannot happen. A test inside a loop, a branch or the filter of a `catch` counts when it is read. A test whose
+  two sides go on is not told because a call of one side may fail: only the `catch` that writes says
+  `caught`. In a function that is run again, what is thrown leaves it, or leads to a `catch` around it.
 - **Windows.** Two writes with none in between, and what the code shows that can stop the program
   there: a side that leaves, a call that may throw or be cancelled (reading or setting a plain
   `{ get; set; }` property is neither). **The process can stop in every window**, and the second write
@@ -376,8 +430,14 @@ Retakes.Desk.Moves  (Desk.cs)
   2 more windows only when the transaction opened line 18 is run again: A then A, B then A. What the first run committed is kept, and a write may commit on its own. --all tells them
 ```
 
+  A write that only fills a cache with what was just read is told like any other: the report does not
+  tell it from a value that is kept nowhere else.
+
 `--pairs` gives every two writes of each entry by their ids. `--json` always gives everything: `retry` on a
-window is the line of the transaction that is run again, and `starts` says where each entry is told. Exit
+window is the line of the transaction that is run again, `letter` on a write is its name
+in the text (`quote` and `one_of`: the call and how many classes may answer it), and `starts` says where each entry is told, how
+many calls on its paths are `unknown`, and what they call (`may_write`), in the order above; `only_say` and
+`told_elsewhere` are the two last lists. Exit
 code: 0, or 1 on an input error or when no method has the name asked for.
 
 A method in `flows` has `of` (its name, and what it runs for when that changes what it calls), `place`
@@ -405,6 +465,9 @@ What it refuses or does not see, besides section 6:
   `unknown` says it, and every order that goes through the method is unknown.
 - **Every call may throw; other expressions are not told as stops**: an index out of range, a null
   receiver, a division, a cast.
+- **A call that throws counts as not having written.** In `try { await ReserveAll(); } catch { await
+  Restore(); }`, no window goes from the first to the second, though `ReserveAll` may have written some
+  lines before it failed. Its own block says so: a write, then the same one at the next turn.
 - **What runs a function it is given** is known for `Task.Run`, the execution strategies of Entity
   Framework and Polly. For any other library the order is unknown.
 - **A transaction opened elsewhere**, a `TransactionScope` or a mediator's behavior around the handler, is

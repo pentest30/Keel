@@ -467,7 +467,8 @@
       "callee": "MediatR.IPublisher.Publish",
       "source": "src/Layers.App/Flow.cs",
       "line": 41,
-      "quote": "publisher.Publish(new OrderPlaced(\"1\"), stop)"
+      "quote": "publisher.Publish(new OrderPlaced(\"1\"), stop)",
+      "handled": true
     },
     {
       "id": "Flow.Publishes > EveryEventHandler.Handle#1 > File.WriteAllText#1",
@@ -714,7 +715,7 @@
       "source": "src/Layers.App/Events.cs",
       "line": 23,
       "quote": "publisher.Publish(e, stop)",
-      "approximate": "sent as IUnheard; the flow builds Unheard, and no project read handles it"
+      "approximate": "sent as Unheard, and no project read handles it"
     }
   ],
   "flows": [
@@ -790,7 +791,7 @@
       "leads": {
         " > HttpShop.BillAsync#1": "Layers.HttpShop.BillAsync",
         " > HttpShop.OrderAsync#1": "Layers.HttpShop.OrderAsync",
-        " > Pending.Tell#1": "Layers.Pending.Tell",
+        " > Pending.Tell#1": "Layers.Pending.Tell given e: Layers.Unheard",
         " > Steps.RunAsync#1": "Layers.Steps.RunAsync"
       },
       "points": [
@@ -1026,7 +1027,8 @@
       ]
     },
     {
-      "of": "Layers.Pending.Tell",
+      "of": "Layers.Pending.Tell given e: Layers.Unheard",
+      "place": "Layers.Pending.Tell",
       "source": "src/Layers.App/Events.cs",
       "points": [
         {"next":[3]},

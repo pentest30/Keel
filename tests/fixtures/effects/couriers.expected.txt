@@ -1,0 +1,23 @@
+# What the reader must list for tests/fixtures/effects/couriers, written before the reader knew WCF or
+# listed a call that only leads round in a circle, and before it was run on them.
+# form | id | callee | the request it is, or why it is not known
+entry | Flow.Orders | Couriers.Flow.Orders |
+call | Flow.Orders > OrdersClient.CreateAsync#1 > OrdersClient.CreateAsync#1 > IOrders.CreateAsync#1 | Couriers.IOrders.CreateAsync | WCF IOrders.CreateAsync
+call | Flow.Orders > File.WriteAllText#1 | System.IO.File.WriteAllText |
+call | Flow.Orders > OrdersClient.FindAsync#1 > IOrders.FindAsync#1 | Couriers.IOrders.FindAsync | WCF IOrders.FindAsync
+entry | Flow.Moves | Couriers.Flow.Moves |
+call | Flow.Moves > Depot.TakeAsync#1 > ChannelFactory.CreateChannel#1 | System.ServiceModel.ChannelFactory.CreateChannel |
+call | Flow.Moves > Depot.TakeAsync#1 > IStock.TakeAsync#1 | Couriers.IStock.TakeAsync | WCF IStock.TakeAsync
+call | Flow.Moves > Depot.PutAsync#1 > IStock.PutAsync#1 | Couriers.IStock.PutAsync | WCF IStock.PutAsync
+call | Flow.Moves > Depot.CountAsync#1 > Depot.Fresh.get#1 > ChannelFactory.CreateChannel#1 | System.ServiceModel.ChannelFactory.CreateChannel |
+call | Flow.Moves > Depot.CountAsync#1 > IStock.CountAsync#1 | Couriers.IStock.CountAsync | WCF IStock.CountAsync
+call | Flow.Moves > Depot.KeepAsync#1 > IStock.PutAsync#1 | Couriers.IStock.PutAsync | WCF IStock.PutAsync
+call | Flow.Moves > Depot.KeepAsync#1 > StoredStock.PutAsync#1 > File.WriteAllTextAsync#1 | System.IO.File.WriteAllTextAsync |
+call | Flow.Moves > IRates.TodayAsync#1 | Couriers.IRates.TodayAsync | WCF IRates.TodayAsync
+entry | Flow.Circles | Couriers.Flow.Circles |
+recursion | Flow.Circles > Rounds.Down#1 | Couriers.Rounds.Down |
+call | Flow.Circles > Noted.SendAsync#1 > IPost.SendAsync#1 | Couriers.IPost.SendAsync | the only implementation read is this very method: another class runs, or it calls itself
+recursion | Flow.Circles > Noted.SendAsync#1 > Noted.SendAsync#1 | Couriers.Noted.SendAsync |
+not reached | StoredStock.TakeAsync | System.IO.File.WriteAllTextAsync |
+not reached | StoredStock.CountAsync | System.IO.File.ReadAllTextAsync |
+not reached | Depot.new | System.ServiceModel.ChannelFactory.CreateChannel |

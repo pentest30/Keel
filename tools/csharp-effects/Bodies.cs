@@ -61,14 +61,25 @@ public sealed record Site(
     /// written here, or the one that a parameter of this body received.</summary>
     public IReadOnlyList<(int Parameter, int? From)> Functions { get; init; } = [];
 
-    /// <summary>The parameter whose function this call runs.</summary>
-    public int? Runs { get; init; }
+    /// <summary>For a call that only runs functions told elsewhere: the parameters that must have
+    /// received one. The others are written in this body.</summary>
+    public IReadOnlyList<int>? Runs { get; init; }
 
-    /// <summary>The HTTP request that the method called is declared to be.</summary>
+    /// <summary>The request to another program that the method called is known to be.</summary>
     public string? Request { get; init; }
+
+    /// <summary>The lock that the call takes or gives back, when its text does nothing else.</summary>
+    public string? Lock { get; init; }
 
     /// <summary>What a mediator is given to send.</summary>
     public Message? Message { get; init; }
+
+    /// <summary>The class that handles what a mediator is given is known, and followed.</summary>
+    public bool Handled { get; init; }
+
+    /// <summary>The arguments of the followed method that may be given to a mediator there: the type
+    /// of each, or the parameter of this body that it comes from.</summary>
+    public IReadOnlyList<(int Parameter, INamedTypeSymbol? Type, int? From)> Gives { get; init; } = [];
 
     /// <summary>Why the path that goes through here may be wrong.</summary>
     public string? Approximate { get; init; }
@@ -84,8 +95,9 @@ public sealed record Site(
 /// parameter of a method of the code.</summary>
 public sealed record Use(SyntaxNode Call, string? Method, int Parameter);
 
-/// <summary>An event or a request, as the code that gives it to a mediator knows it.</summary>
-public sealed record Message(ITypeSymbol Type, bool ByReflection, Channel Channel);
+/// <summary>An event or a request, as the code that gives it to a mediator knows it, and the
+/// parameter that it comes from.</summary>
+public sealed record Message(ITypeSymbol Type, bool ByReflection, Channel Channel, int? Parameter);
 
 /// <summary>
 /// What one body holds: its sites in source order, the methods its calls would run if a class
@@ -111,7 +123,12 @@ public sealed class Bodies(Code code)
     /// <summary>Why a body is not followed.</summary>
     public const string NoClass = "abstract, and no concrete class of the loaded projects derives from it";
 
+    /// <summary>Why a call that leads back to the method that makes it is listed all the same.</summary>
+    public const string OnlyItself =
+        "the only implementation read is this very method: another class runs, or it calls itself";
+
     private readonly Dictionary<string, Body> _read = [];
+    private readonly Proxies _proxies = new(code);
 
     /// <summary>The body of a method; run on an object of the class <paramref name="self"/>, when
     /// it is known, its calls to itself go where that class sends them.</summary>
@@ -120,7 +137,7 @@ public sealed class Bodies(Code code)
         var key = Key(method, self);
         if (!_read.TryGetValue(key, out var body))
         {
-            _read[key] = body = Read(new Reader(code, method, self), Roots(method), ImplicitBase(method));
+            _read[key] = body = Read(new Reader(code, _proxies, method, self), Roots(method), ImplicitBase(method));
         }
 
         return body;
@@ -130,7 +147,7 @@ public sealed class Bodies(Code code)
         self is null ? Code.Key(method) : $"{Code.Key(method)} as {self.ToDisplayString()}";
 
     /// <summary>The initializers of a type's static members: no line of the code calls them.</summary>
-    public Body Statics(INamedTypeSymbol type) => Read(new Reader(code, null, null), Initializers(type, isStatic: true));
+    public Body Statics(INamedTypeSymbol type) => Read(new Reader(code, _proxies, null, null), Initializers(type, isStatic: true));
 
     // The base constructor that runs when none is named, and where the type or the constructor
     // that runs it is declared.
@@ -232,7 +249,7 @@ public sealed class Bodies(Code code)
         };
     }
 
-    private sealed class Reader(Code code, IMethodSymbol? method, INamedTypeSymbol? self)
+    private sealed class Reader(Code code, Proxies proxies, IMethodSymbol? method, INamedTypeSymbol? self)
     {
         private readonly string? _method = method is null ? null : Code.Key(method);
         private SyntaxNode _root = null!;
@@ -275,12 +292,18 @@ public sealed class Bodies(Code code)
                         break;
                     case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } i:
                         Outside(i.TargetMethod, i.Syntax, null);
-                        Sites[^1] = Sites[^1] with { Runs = _functions.Parameter(i.Instance) };
+                        Sites[^1] = Sites[^1] with { Runs = _functions.Parameter(i.Instance) is { } run ? [run] : null };
                         break;
                     case IInvocationOperation i:
                         var first = Sites.Count;
                         Called(i.TargetMethod, i.IsVirtual, i.Syntax);
-                        if (Mediator.Sends(i.TargetMethod) is { } channel && !code.InCode(i.TargetMethod))
+                        if (code.InCode(i.TargetMethod))
+                        {
+                            break;
+                        }
+
+                        Sites[first] = Sites[first] with { Lock = Locks.In(i, _functions), Runs = Strategies.Runs(i, _functions) };
+                        if (Mediator.Sends(i.TargetMethod) is { } channel)
                         {
                             var sent = i.Arguments.First(a => a.Parameter?.Ordinal == 0).Value;
                             Sites[first] = Sites[first] with { Message = _functions.Sent(sent, channel) };
@@ -366,11 +389,18 @@ public sealed class Bodies(Code code)
         {
             var library = !code.InCode(method);
             // A class of the code may implement a declared request too: the generated one is no less there.
-            var request = Requests.Of(method);
+            var on = Receiver(_now);
+            var proxy = proxies.Of(method, on);
+            var request = proxy.May ? Proxies.Request(method) : Requests.Of(method);
             if (library || request is not null)
             {
                 Outside(method, syntax, null);
-                Sites[^1] = Sites[^1] with { Request = request };
+                Sites[^1] = Sites[^1] with { Request = request, How = proxy is { May: true, Must: false } ? How.Maybe : How.Itself };
+            }
+
+            if (proxy.Must)
+            {
+                return;
             }
 
             var itself = self is not null && !method.IsStatic && OnItself(_now) ? self : null;
@@ -385,6 +415,11 @@ public sealed class Bodies(Code code)
                     var types = left.Select(m => Names.Type(m.ContainingType));
                     Outside(method, syntax, $"its body is in {string.Join(", ", types)}: {NoClass}");
                 }
+                else if (Proxies.IsContract(method.ContainingType))
+                {
+                    Outside(method, syntax, null);
+                    Sites[^1] = Sites[^1] with { Request = Proxies.Request(method) };
+                }
                 else if (!method.IsImplicitlyDeclared)
                 {
                     Outside(method, syntax, "no implementation in the loaded projects");
@@ -393,14 +428,22 @@ public sealed class Bodies(Code code)
                 return;
             }
 
+            // A proxy, a decorator: what it holds is given by code that was not read.
+            var alone = !library && request is null && left.Count == 0 && on is not (null or IInstanceReferenceOperation)
+                && method.ContainingType.TypeKind == TypeKind.Interface && targets is [var only] && Code.Key(only) == _method;
+            if (alone)
+            {
+                Outside(method, syntax, OnlyItself);
+            }
+
             var first = Sites.Count;
             foreach (var t in targets)
             {
                 Follow(t, itself, syntax);
             }
 
-            // A class of another project may run instead.
-            for (var i = left.Count > 0 ? first : Sites.Count; i < Sites.Count; i++)
+            // Another class may run instead: one of a project that was not read, or a proxy.
+            for (var i = left.Count > 0 || proxy.May || alone ? first : Sites.Count; i < Sites.Count; i++)
             {
                 Sites[i] = Sites[i] with { How = How.Maybe };
             }
@@ -428,21 +471,50 @@ public sealed class Bodies(Code code)
             }
             else if (t is { IsPartialDefinition: true, PartialImplementationPart: null })
             {
+                if (NotCompiled(t))
+                {
+                    return;
+                }
+
                 Outside(t, syntax, "no body in the sources: generated code is not read");
             }
             else
             {
                 Add(Names.Short(t), "follow", Names.Full(t), null, Code.Key(t), null, syntax);
-                Sites[^1] = Sites[^1] with { As = itself, Functions = _functions.Given(_now) };
+                Sites[^1] = Sites[^1] with { As = itself, Functions = _functions.Given(_now), Gives = _functions.Messages(_now) };
             }
         }
 
-        private static bool OnItself(IOperation o) => o switch
+        // The compiler removes the calls to an optional partial method that nobody wrote. A generator
+        // could write it, since none is run here: it would be told what to do by an attribute.
+        private static bool NotCompiled(IMethodSymbol t) =>
+            t.ReturnsVoid && t.Parameters.All(p => p.RefKind != RefKind.Out) && t.GetAttributes().IsEmpty
+            && t.DeclaringSyntaxReferences.All(r => r.GetSyntax() is MethodDeclarationSyntax m
+                && !m.Modifiers.Any(k => k.IsKind(SyntaxKind.PrivateKeyword) || k.IsKind(SyntaxKind.PublicKeyword)
+                    || k.IsKind(SyntaxKind.InternalKeyword) || k.IsKind(SyntaxKind.ProtectedKeyword)))
+            && t.ContainingType.GetAttributes().All(a => a.AttributeClass is { } c && Names.FullType(c).StartsWith("System.", StringComparison.Ordinal));
+
+        private static IOperation? Instance(IOperation o) => o switch
         {
             IInvocationOperation i => i.Instance,
             IMemberReferenceOperation m => m.Instance,
             _ => null,
-        } is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance };
+        };
+
+        private static bool OnItself(IOperation o) =>
+            Instance(o) is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance };
+
+        // The object that a method is called on, before what it is taken for.
+        private static IOperation? Receiver(IOperation call)
+        {
+            var o = Instance(call);
+            while (o is IConversionOperation c)
+            {
+                o = c.Operand;
+            }
+
+            return o;
+        }
 
         // An argument is dynamic: what the receiver's type offers is known all the same.
         private void Late(SymbolInfo found, SyntaxNode syntax)

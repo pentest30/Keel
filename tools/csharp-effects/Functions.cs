@@ -105,14 +105,8 @@ public sealed class Functions(Code code, IOperation root, string? method)
     /// <summary>The parameters of the method called that receive a function of the code.</summary>
     public IReadOnlyList<(int Parameter, int? From)> Given(IOperation call)
     {
-        var arguments = call switch
-        {
-            IInvocationOperation i => i.Arguments,
-            IObjectCreationOperation c => c.Arguments,
-            _ => [],
-        };
         var found = new List<(int, int?)>();
-        foreach (var a in arguments)
+        foreach (var a in Arguments(call))
         {
             if (a.Parameter is not { Type.TypeKind: TypeKind.Delegate } p)
             {
@@ -139,17 +133,55 @@ public sealed class Functions(Code code, IOperation root, string? method)
         var origin = Traced(value);
         var reflection = origin is IInvocationOperation i
             && Names.Full(i.TargetMethod) is "System.Activator.CreateInstance" or "System.Reflection.ConstructorInfo.Invoke";
+        return new Message(
+            TypeOf(value, origin) ?? root.SemanticModel!.Compilation.ObjectType, reflection, channel, Parameter(origin));
+    }
+
+    /// <summary>What a call gives that a mediator may be given further on: an event or a request whose
+    /// type is known here and not there, or what a parameter of this body received.</summary>
+    public IReadOnlyList<(int Parameter, INamedTypeSymbol? Type, int? From)> Messages(IOperation call)
+    {
+        var found = new List<(int, INamedTypeSymbol?, int?)>();
+        foreach (var a in Arguments(call))
+        {
+            // As the method declares it: SendAsync<T>(T command) does not know what T is.
+            if (a.Parameter?.OriginalDefinition is not { } p
+                || !(p.Type is ITypeParameterSymbol or { IsAbstract: true } or { SpecialType: SpecialType.System_Object }))
+            {
+                continue;
+            }
+
+            var origin = Traced(a.Value);
+            var type = TypeOf(a.Value, origin) is INamedTypeSymbol t && Mediator.IsMessage(t) ? t : null;
+            var from = Parameter(origin);
+            if (type is not null || from is not null)
+            {
+                found.Add((p.Ordinal, type, from));
+            }
+        }
+
+        return found;
+    }
+
+    private static ITypeSymbol? TypeOf(IOperation value, IOperation origin)
+    {
         while (value is IConversionOperation { IsImplicit: true } c)
         {
             value = c.Operand;
         }
 
-        var type = origin is IObjectCreationOperation ? origin.Type : value.Type;
-        return new Message(type ?? root.SemanticModel!.Compilation.ObjectType, reflection, channel);
+        return origin is IObjectCreationOperation ? origin.Type : value.Type;
     }
 
-    // The value itself: without conversions, and where a local variable got it.
-    private IOperation Traced(IOperation o)
+    private static IEnumerable<IArgumentOperation> Arguments(IOperation call) => call switch
+    {
+        IInvocationOperation i => i.Arguments,
+        IObjectCreationOperation c => c.Arguments,
+        _ => [],
+    };
+
+    /// <summary>The value itself: without conversions, and where a local variable got it.</summary>
+    public IOperation Traced(IOperation o)
     {
         for (; ; )
         {

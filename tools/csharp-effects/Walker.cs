@@ -14,10 +14,12 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
     private const int LongestQuote = 160;
 
     // A method as a path reaches it, on an object of the class As when it is known. Callers are the
-    // methods of the path that a declared call names: where this call leads depends on them.
-    private sealed record Node(IMethodSymbol Method, INamedTypeSymbol? As, IReadOnlyList<string> Callers)
+    // methods of the path that a declared call names: where this call leads depends on them. Given are
+    // the events and the requests that its parameters receive, when it gives them to a mediator.
+    private sealed record Node(
+        IMethodSymbol Method, INamedTypeSymbol? As, IReadOnlyList<(int Parameter, INamedTypeSymbol Type)> Given, IReadOnlyList<string> Callers)
     {
-        public string Key { get; } = string.Join(" after ", Callers.Prepend(Bodies.Key(Method, As)));
+        public string Key { get; } = string.Join(" after ", Callers.Prepend(Bodies.Key(Method, As) + GivenTo(Method, Given)));
     }
 
     // What a path has gone through: a loop, the calls its functions are handed to, a guess, the
@@ -32,7 +34,9 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
     private readonly Dictionary<string, Node> _reached = [];
     private readonly Dictionary<string, IReadOnlyList<(Site Site, string Hop)>> _sites = [];
     private readonly Dictionary<(string Method, int Parameter), IReadOnlyList<string>> _handed = [];
+    private readonly Dictionary<(string Method, int Parameter), bool> _sent = [];
     private readonly HashSet<string> _leads = [];
+    private readonly HashSet<string> _circles = [];
     private readonly HashSet<string> _onPath = [];
 
     public Inventory Walk(string program, IReadOnlyList<string> entries, IReadOnlyList<CSharpCompilation> compilations, IReadOnlyList<string> missing)
@@ -48,7 +52,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
             }
 
             _calls.Add(Entry(start, id));
-            Follow(At(start, null, []), id, new Way(false, [], null, [], []));
+            Follow(At(start, null, [], []), id, new Way(false, [], null, [], []));
         }
 
         var bodies = _reached.Values.DistinctBy(n => Code.Key(n.Method)).Select(BodyOf).ToList();
@@ -97,10 +101,14 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
         }
     }
 
-    // The method as a path reaches it: on an object of a class, after the callers that count.
+    private static string GivenTo(IMethodSymbol method, IReadOnlyList<(int Parameter, INamedTypeSymbol Type)> given) =>
+        given.Count == 0 ? "" : $" given {string.Join(", ", given.Select(g => $"{method.Parameters[g.Parameter].Name}: {g.Type.ToDisplayString()}"))}";
+
+    // The method as a path reaches it: on an object of a class, given a message, after the callers
+    // that count.
     private string OfFlow(Node node) =>
         string.Join(" after ", node.Callers.Select(c => code.NameOf(code.Methods[c]))
-            .Prepend(code.NameOf(node.Method) + (node.As is null ? "" : $" as {node.As.ToDisplayString()}")));
+            .Prepend(code.NameOf(node.Method) + (node.As is null ? "" : $" as {node.As.ToDisplayString()}") + GivenTo(node.Method, node.Given)));
 
     private List<NotFollowed>? NotFollowed(IEnumerable<Body> bodies)
     {
@@ -121,15 +129,65 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
 
     private Body BodyOf(Node n) => _bodies.Of(n.Method, n.As);
 
-    private Node At(IMethodSymbol method, INamedTypeSymbol? self, IReadOnlyList<string> callers)
+    private Node At(
+        IMethodSymbol method, INamedTypeSymbol? self, IReadOnlyList<(int Parameter, INamedTypeSymbol Type)> given, IReadOnlyList<string> callers)
     {
         var key = Code.Key(method);
-        return new(method, self, declared.IsCaller(key) && !callers.Contains(key)
+        return new(method, self, given, declared.IsCaller(key) && !callers.Contains(key)
             ? [.. callers.Append(key).Order(StringComparer.Ordinal)]
             : callers);
     }
 
-    private Node To(Node from, Site site) => At(code.Methods[site.Follow!], site.As, from.Callers);
+    private Node To(Node from, Site site) => At(code.Methods[site.Follow!], site.As, Given(from, site), from.Callers);
+
+    // The messages that a call hands to a method that gives them to a mediator: what this one received,
+    // or what the call shows.
+    private List<(int Parameter, INamedTypeSymbol Type)> Given(Node from, Site site)
+    {
+        var found = new List<(int, INamedTypeSymbol)>();
+        foreach (var (parameter, shown, own) in site.Gives)
+        {
+            if ((Received(from, own) ?? shown) is { } type && IsSent(site.Follow!, parameter))
+            {
+                found.Add((parameter, type));
+            }
+        }
+
+        return found;
+    }
+
+    private static INamedTypeSymbol? Received(Node node, int? parameter) =>
+        node.Given.Where(g => g.Parameter == parameter).Select(g => g.Type).FirstOrDefault();
+
+    // Whether a mediator is given what a parameter receives, in this method or in one it hands it to.
+    private bool IsSent(string method, int parameter)
+    {
+        var start = (method, parameter);
+        if (_sent.TryGetValue(start, out var known))
+        {
+            return known;
+        }
+
+        var seen = new HashSet<(string, int)> { start };
+        var next = new Queue<(string Method, int Parameter)>(seen);
+        while (next.TryDequeue(out var at))
+        {
+            foreach (var s in _bodies.Of(code.Methods[at.Method]).Sites)
+            {
+                if (s.Message?.Parameter == at.Parameter)
+                {
+                    return _sent[start] = true;
+                }
+
+                foreach (var g in s.Gives.Where(g => g.From == at.Parameter && seen.Add((s.Follow!, g.Parameter))))
+                {
+                    next.Enqueue((s.Follow!, g.Parameter));
+                }
+            }
+        }
+
+        return _sent[start] = false;
+    }
 
     // The sites of a body with their hop: each name numbered, the handlers of a message added, and
     // the methods that a call is declared to lead to.
@@ -141,7 +199,9 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
             var here = code.NameOf(node.Method);
             _sites[node.Key] = sites =
             [
-                .. BodyOf(node).Sites.SelectMany(s => _mediator.Expand(s, _messages.Values))
+                .. BodyOf(node).Sites
+                    .Select(s => s.Message is { } m && Received(node, m.Parameter) is { } type ? s with { Message = m with { Type = type } } : s)
+                    .SelectMany(s => _mediator.Expand(s, _messages.Values))
                     .Select(s => (Site: s, Hop: $" > {s.Name}#{counts[s.Name] = counts.GetValueOrDefault(s.Name) + 1}"))
                     .SelectMany(s => declared.Expand(s.Site, s.Hop, here + s.Hop, node.Callers, QuoteOf)),
             ];
@@ -163,7 +223,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
             callers.Clear();
             _reached.Clear();
             _sites.Clear();
-            var next = new Stack<Node>(starts.Select(s => At(s, null, [])));
+            var next = new Stack<Node>(starts.Select(s => At(s, null, [], [])));
             while (next.TryPop(out var node))
             {
                 if (!_reached.TryAdd(node.Key, node))
@@ -203,6 +263,23 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
                 }
             }
         }
+
+        // What ends without leaving the code has nothing to tell. What is left only leads round in a
+        // circle: one line says so, since nothing else would.
+        var open = _reached.Values.ToDictionary(n => n.Key, n => Sites(n).Count(s => s.Site.Follow is not null));
+        var ends = new Stack<string>(open.Where(o => o.Value == 0).Select(o => o.Key));
+        _circles.UnionWith(open.Keys.Except(_leads));
+        while (ends.TryPop(out var key))
+        {
+            _circles.Remove(key);
+            foreach (var c in callers.GetValueOrDefault(key) ?? [])
+            {
+                if (--open[c] == 0)
+                {
+                    ends.Push(c);
+                }
+            }
+        }
     }
 
     private void Follow(Node node, string path, Way way)
@@ -220,9 +297,9 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
                 [.. site.Functions.Where(f => f.From is not { } p || way.Functions.Contains(p)).Select(f => f.Parameter)]);
             if (site.Follow is null)
             {
-                List(site, id, here + hop, site.Form, next, site.Runs is { } p && way.Functions.Contains(p));
+                List(site, id, here + hop, site.Form, next, site.Runs is { } runs && runs.All(way.Functions.Contains));
             }
-            else if (To(node, site) is var to && _onPath.Contains(to.Key))
+            else if (To(node, site) is var to && (_onPath.Contains(to.Key) || _circles.Contains(to.Key)))
             {
                 List(site, id, here + hop, "recursion", next, false);
             }
@@ -258,7 +335,7 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
         var next = new Queue<(string Method, int Parameter)>(seen);
         while (next.TryDequeue(out var at))
         {
-            var to = At(code.Methods[at.Method], null, []);
+            var to = At(code.Methods[at.Method], null, [], []);
             foreach (var u in BodyOf(to).Parameters[at.Parameter])
             {
                 if (u.Method is null)
@@ -285,9 +362,9 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
 
         var (line, end, quote) = Excerpt(site.Tree, site.Start, site.End, site.At);
         _calls.Add(new Call(
-            id, place, form, site.Callee, site.Overrides, site.Request, repository.Relative(site.Tree.FilePath), line, end, quote,
+            id, place, form, site.Callee, site.Overrides, site.Request, site.Lock, repository.Relative(site.Tree.FilePath), line, end, quote,
             way.Loop, site.Unresolved, way.GivenTo.Count > 0 ? way.GivenTo : null, readElsewhere, way.Approximate,
-            site.LeadsTo, way.Through.Count > 0 ? way.Through : null));
+            site.Handled, site.LeadsTo, way.Through.Count > 0 ? way.Through : null));
     }
 
     private Call Entry(IMethodSymbol method, string id)
@@ -302,8 +379,8 @@ public sealed class Walker(Code code, Declared declared, Repository repository, 
         };
         var (line, last, quote) = Excerpt(node.SyntaxTree, start, end, start);
         return new Call(
-            id, code.NameOf(method), "entry", Names.Full(method), null, null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
-            false, null, null, false, null, null, null);
+            id, code.NameOf(method), "entry", Names.Full(method), null, null, null, repository.Relative(node.SyntaxTree.FilePath), line, last, quote,
+            false, null, null, false, null, false, null, null);
     }
 
     private static string QuoteOf(Site site) => Excerpt(site.Tree, site.Start, site.End, site.At).Quote;

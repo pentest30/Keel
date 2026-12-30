@@ -1006,9 +1006,7 @@ public sealed class FlowBuilder
         return name switch
         {
             "System.Threading.Tasks.Task.Run" => new(false, false),
-            _ when name.StartsWith("Microsoft.EntityFrameworkCore.ExecutionStrategyExtensions.Execute", StringComparison.Ordinal)
-                || name.StartsWith("Microsoft.EntityFrameworkCore.Storage.IExecutionStrategy.Execute", StringComparison.Ordinal) =>
-                new(true, false),
+            _ when Strategies.Is(i.TargetMethod) => new(true, false),
             _ when name.StartsWith("Polly.", StringComparison.Ordinal)
                 && i.TargetMethod.Name.StartsWith("Execute", StringComparison.Ordinal) => new(true, true),
             _ => null,
