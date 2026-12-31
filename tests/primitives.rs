@@ -860,7 +860,7 @@ fn split_sets() -> [Vec<(String, Problem)>; 2] {
     [one, ends]
 }
 
-/// The outbox, its relays, its cleanup and its consumer, with every failure on: under all
+/// The primitives of slices 1 and 2, with every failure on: under all
 /// the hypotheses, without each one, and without any.
 #[test]
 fn the_same_graph_as_the_rust_model() {
@@ -873,7 +873,7 @@ fn the_same_graph_as_the_rust_model() {
 }
 
 #[test]
-#[ignore = "about 4 minutes: cargo test --release --test primitives deep -- --ignored --nocapture"]
+#[ignore = "about 10 minutes: cargo test --release --test primitives deep -- --ignored --nocapture"]
 fn the_same_graph_as_the_rust_model_deep() {
     let [one, ends] = split_sets();
     println!(
@@ -1286,10 +1286,6 @@ fn three_ops() -> Problem {
     p.domain.stock = 10;
     p.domain.quantities = vec![1, 2, 1];
     p
-}
-
-fn get(id: &'static str) -> impl Fn() -> Protocol {
-    move || catalog::get(id).unwrap()
 }
 
 /// One changed word per declaration of slice 2: the comparison sees each.
