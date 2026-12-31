@@ -559,10 +559,11 @@ ask and an operation may be in (`docs/sketch-format.md` §16).
   any: 52,622,572 states compared, up to 60,000 per graph. The suite reads fewer; the longer test is
   `#[ignore]`d;
 - every label the model can give to a step of these primitives is reached by a walk of the suite and
-  compared there: a test lists them, about 70 patterns;
+  compared there: a test lists them, 73 patterns. Four of them, an append or a journal under an
+  authority that does not decide there, no reference design has: the test builds two;
 - 232 candidates, 40 at most of each of the six syntheses, to the end of their graphs: 35,287,683
-  states. All 2,700 candidates are too many for the memory of one machine in one run;
-- twelve changed declarations, at least one per primitive, are all seen.
+  states. All 30,234 candidates, to the end, would take hours and more memory than a desktop has;
+- fourteen changed declarations, at least one per primitive, are all seen.
 
 The list of the hypotheses that apply is the same on every candidate of the six syntheses (an
 `#[ignore]`d test; the suite reads four of them), with one known difference, recorded by its own test:

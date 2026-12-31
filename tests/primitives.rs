@@ -1145,6 +1145,8 @@ const LABELS: &[&str] = &[
     "AUTHORIZE fails: the journal does not answer",
     "APPEND accepted [A, P, log entry]",
     "APPEND accepted [A, P, log entry], response to client lost",
+    "APPEND accepted [P, log entry]",
+    "APPEND accepted [P, log entry], response to client lost",
     "APPEND deduplicated by operation id",
     "APPEND fails: broker unavailable",
     "APPEND rejected: expected-version guard failed (available=* < *)",
@@ -1153,6 +1155,8 @@ const LABELS: &[&str] = &[
     "APPEND retry after the dedup window: appended again [second record], response to client lost",
     "JOURNAL append accepted [A, journal entry]",
     "JOURNAL append accepted [A, journal entry], response to client lost",
+    "JOURNAL append accepted [journal entry]",
+    "JOURNAL append accepted [journal entry], response to client lost",
     "JOURNAL append deduplicated by operation id",
     "JOURNAL append fails: journal unavailable",
     "JOURNAL append rejected: expected-version guard failed (available=* < *)",
@@ -1225,6 +1229,13 @@ fn every_label_of_the_model_is_compared() {
         for d in designs() {
             walk(p, &d, 400, &|_| 0);
         }
+    }
+    // An append and a journal under an authority that does not decide there: no reference
+    // design has one, the syntheses have some.
+    for id in ["listen-to-yourself", "event-sourcing-journal"] {
+        let mut d = catalog::get(id).unwrap();
+        d.authority = Authority::Database;
+        walk(&problems[0], &d, 400, &|_| 0);
     }
     // A retry after the append window, an entry held, three rows waiting.
     let mut p = worst("event-first", false);
@@ -1376,6 +1387,22 @@ fn a_changed_declaration_of_slice_two_is_seen() {
             what: "the journal expires unfinished entries",
             from: "\"when\": \"!require_done && journal_entry[self]",
             to: "\"when\": \"journal_entry[self]",
+            design: || catalog::get("event-sourcing-journal").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the journal's projector projects twice",
+            from: "\"guard\": \"journal_entry[self] && !effect_in_db[self]\"",
+            to: "\"guard\": \"journal_entry[self]\"",
+            design: || catalog::get("event-sourcing-journal").unwrap(),
+            problem: db_first,
+            score: none,
+        },
+        Change {
+            what: "the journal relay never checkpoints",
+            from: "{ \"in\": \"journal\", \"do\": [\"journal_ckpt[self] = true\"] }",
+            to: "{ \"in\": \"journal\", \"do\": [] }",
             design: || catalog::get("event-sourcing-journal").unwrap(),
             problem: db_first,
             score: none,
@@ -1651,4 +1678,29 @@ fn the_engine_names_no_primitive() {
         );
         assert!(both.is_empty(), "{file} names {both:?}");
     }
+}
+
+/// A design that names no authority links when nothing of its own that can act reads it,
+/// whatever the hypotheses: the append window waits for an entry no step of the outbox
+/// writes. A step that asks the authority still needs one.
+#[test]
+fn a_design_without_an_authority_links_when_nothing_that_acts_reads_it() {
+    let p = worst("db-first", false);
+    assert!(!p.assumes(Hypothesis::AppendDedupUnbounded));
+    for id in ["outbox", "dual-write-db-first"] {
+        let d = catalog::get(id).unwrap();
+        let mut s = setup(&p, &d);
+        s.authority = None;
+        if let Err(e) = keel().link(&design(&d), &s) {
+            panic!("{id}: {e}");
+        }
+    }
+    let d = catalog::get("listen-to-yourself").unwrap();
+    let mut s = setup(&p, &d);
+    s.authority = None;
+    let e = keel()
+        .link(&design(&d), &s)
+        .err()
+        .expect("an append asks the authority");
+    assert!(e.contains("authority"), "{e}");
 }

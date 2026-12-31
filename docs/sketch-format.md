@@ -758,5 +758,7 @@ not have, and a setting, a hypothesis or a constant that is missing.
 **The store of the authority.** `AUTHORIZE` reads the database, the broker or the journal, by the
 design's authority, and is refused by that store's failure. A step that `asks: authority`, and an
 operation `in: authority`, take the store the design names when it is linked: its `refuses` and its
-`outcome_known`. A design that names no authority links only if none of its steps reads it; one that names
+`outcome_known`. A design that names no authority links only if nothing of it that can act uses it: no step, worker
+or consumer of its own, and no element of the environment whose guard can hold (the append window
+waits for an entry that no step of an outbox writes). One that names
 a store the library does not have is refused, with the stores it has.

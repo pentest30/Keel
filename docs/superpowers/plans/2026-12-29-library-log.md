@@ -234,3 +234,20 @@ slice 2).
 - [ ] Write in the design: what slice 2 gave, the ratios, the lines per declaration against `model.rs`, what
   differed on the way, decision 4's difference, and whether the two conditions hold.
 - [ ] Commit. Then one review of the whole branch by a fresh reviewer, and a pass of fixes.
+
+## What changed while it was carried out
+
+The plan above is left as it was approved. The code differs from it on these points; the design records
+the results ("What slice 2 gave").
+
+- `Setup.authority` is an `Option<String>`: the libraries of the tests of slice 1 give no authority. A
+  design that names none links if nothing of it that can act uses the authority's store; an element of
+  the environment that can never act is left out when linking.
+- 42 designs, not 40: a log that expires entries not yet projected, which no reference design has.
+- The tests `the_log_gives_the_same_graph`, `the_history_gives_the_same_graph` and
+  `the_journal_gives_the_same_graph` are folded into `the_same_graph_as_the_rust_model` and its deep form.
+- Decision 5 is moot: the rank `authorize` gives an accepted append is always the newest, so `publish`
+  before or after it gives the same graph. The test stays, as a comparison.
+- The candidates are compared to the end on a sample of 40 per synthesis (232); the hypotheses that
+  apply, on all 30,234 (`#[ignore]`d), and on four syntheses in the suite.
+- The journal's variable is `journal_entry`, the guard's parameter `expected_version`.

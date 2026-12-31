@@ -364,7 +364,7 @@ impl<'a, 's> Linker<'a, 's> {
         let steps = list("primitive", &c.primitives, &d.steps)?;
         let workers = list("worker", &c.workers, &d.workers)?;
         let consumer = list("consumer", &c.consumer, std::slice::from_ref(&d.consumer))?;
-        let applies =
+        let (applies, acts) =
             applies::hypotheses(c, self.setup, self.authority, &steps, &workers, &consumer);
         let active = self.setup.active.clone().unwrap_or(vec![true; ops]);
         let none = BTreeMap::new();
@@ -393,7 +393,9 @@ impl<'a, 's> Linker<'a, 's> {
             for (x, params) in &consumer {
                 others.push(self.element(x, params, e, Role::Other)?);
             }
-            for x in &c.environment {
+            // An element of the environment that can never act is left out: it might ask
+            // the store of an authority the design does not give.
+            for (x, _) in c.environment.iter().zip(&acts).filter(|(_, a)| **a) {
                 others.push(self.element(x, &none, e, Role::Other)?);
             }
         }
@@ -535,7 +537,7 @@ impl<'a, 's> Linker<'a, 's> {
             match (k, self.authority) {
                 (AUTHORITY, Some(a)) => Ok(a),
                 (AUTHORITY, None) => Err(format!(
-                    "{} asks the store of the authority, and the design gives no authority",
+                    "{} uses the store of the authority, and the design gives no authority",
                     e.name
                 )),
                 (k, _) => Ok(k),

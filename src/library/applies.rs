@@ -67,7 +67,7 @@ pub(super) fn hypotheses(
     steps: &[Used],
     workers: &[Used],
     consumer: &[Used],
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, Vec<bool>) {
     let mut holes = vec![Some(0); c.sk.holes.len()];
     for (n, h) in &c.settings {
         holes[*h] = setup.settings.get(n).map(|&v| u8::from(v));
@@ -87,6 +87,7 @@ pub(super) fn hypotheses(
         authority,
     };
     let none = BTreeMap::new();
+    let mut acts = vec![false; c.environment.len()];
     // What acts writes, and what is written lets other elements act.
     while std::mem::take(&mut r.more) {
         for (e, params) in steps {
@@ -95,16 +96,20 @@ pub(super) fn hypotheses(
         for (e, params) in workers.iter().chain(consumer) {
             r.element(e, params, false);
         }
-        for e in c.client.iter().chain(&c.environment) {
+        for e in &c.client {
             r.element(e, &none, false);
+        }
+        for (k, e) in c.environment.iter().enumerate() {
+            acts[k] |= r.element(e, &none, false);
         }
     }
     let name = |(n, h): &(String, usize)| r.of.contains(h).then(|| n.clone());
-    c.hypotheses.iter().filter_map(name).collect()
+    (c.hypotheses.iter().filter_map(name).collect(), acts)
 }
 
 impl<'a> Reader<'a> {
-    fn element(&mut self, e: &Element, params: &BTreeMap<String, bool>, program: bool) {
+    /// Returns whether the element can act.
+    fn element(&mut self, e: &Element, params: &BTreeMap<String, bool>, program: bool) -> bool {
         for (n, h) in &e.params {
             self.holes[*h] = Some(u8::from(params.get(n).copied().unwrap_or(false)));
         }
@@ -114,7 +119,7 @@ impl<'a> Reader<'a> {
             self.lets[*k] = self.expr(x);
         }
         let Some(guard) = self.condition(&e.guard) else {
-            return;
+            return false;
         };
         self.of.extend(guard);
         for case in &e.cases {
@@ -135,6 +140,7 @@ impl<'a> Reader<'a> {
                 break;
             }
         }
+        true
     }
 
     fn outcome(&mut self, o: &Outcome, program: bool) {
@@ -163,8 +169,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The store `k` names: the authority's for `authority`. Linking has refused a design that
-    /// asks the authority and gives none.
+    /// The store `k` names: the authority's for `authority`, none when the design gives no
+    /// authority. Linking then refuses the design if an element that can act uses it.
     fn store(&self, k: usize) -> Option<&'a crate::sketch_file::library::Store> {
         let c: &'a Compiled = self.c;
         match k {

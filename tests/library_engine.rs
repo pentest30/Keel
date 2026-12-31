@@ -1112,7 +1112,7 @@ fn the_authority_is_a_store_of_the_library() {
     );
     assert_eq!(
         err(&setup(1)),
-        "look asks the store of the authority, and the design gives no authority"
+        "look uses the store of the authority, and the design gives no authority"
     );
     // A design that does not ask it needs none.
     assert!(
@@ -1144,8 +1144,8 @@ fn authority_is_not_a_name_for_a_store() {
     );
 }
 
-/// The hypotheses of the authority's store, of an operation's own answer, and of an
-/// environment's guard through a derived value, are all listed.
+/// The hypotheses of the authority's store (its answer and its refusal), of an operation's own
+/// answer, and of an environment's guard through a derived value, are all listed.
 #[test]
 fn no_hypothesis_of_the_new_places_is_missed() {
     let mut st = authority(2, "line");
@@ -1162,6 +1162,18 @@ fn no_hypothesis_of_the_new_places_is_missed() {
     let mut shelf = st.clone();
     shelf.authority = Some("shelf".into());
     has(applying(&lib, &stamp, &shelf), "shelf_answers");
+
+    // The authority's store refuses by a hypothesis: through an operation in it, and through
+    // a step that asks it.
+    let mut v = with_authority();
+    v["stores"][1]["refuses"] = json!("line_refuses && !careful");
+    let lib = library(&v);
+    has(applying(&lib, &stamp, &st), "careful");
+    has(
+        applying(&lib, &design(vec![element("look", &[])]), &st),
+        "careful",
+    );
+    not(applying(&lib, &stamp, &shelf), "careful");
 
     // An operation's own answer.
     let mut v = with_authority();
