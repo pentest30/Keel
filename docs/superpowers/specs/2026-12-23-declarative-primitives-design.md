@@ -533,10 +533,67 @@ The engine and its checks are about 3,400 lines, which these five mechanisms alo
 **Not compared:** the whole judgement (each verdict and its premises), which is a function of the
 graphs and of that list; a range of stocks; `aborted`; id collisions.
 
+### Slice 2: the log, the history and the journal
+
+**Done**, on a local branch. The plan is `docs/superpowers/plans/2026-12-29-library-log.md`.
+
+`append`, `read_check`, the projector, the log's expiry; history and the journal, with their relays,
+projector and expiries. One thing is new in the format: the store of the authority, which a step may
+ask and an operation may be in (`docs/sketch-format.md` §16).
+
+#### What slice 2 gave
+
+**Neither condition stops the project.**
+
+| Condition | Measured |
+|---|---|
+| at most 3 times the time of Rust | from 0.45 to 0.57 on a sample of 40 candidates of each of the six syntheses that use these primitives (`db-first` 13.2 s, 6.4 s; `ordered-db-first` 117.9 s, 67.1 s; `journal` 291.6 s, 132.6 s; `journal-db-first` 233.8 s, 107.3 s; `event-first` 14.5 s, 6.6 s; `broker-only-db-first` 0.30 s, 0.15 s). Medians of five runs, by turns |
+| at most twice the memory | 0.69: the peak of a process that explores the largest candidate of the `journal` sample is 599 MB in Rust and 413 MB with the library, three runs each |
+| no rule of the engine names a primitive | none does: the same test reads the sources |
+
+**The same steps, in the same order, with the same texts:**
+
+- 42 designs: the 8 of slice 1, the 10 reference designs of the log, the history and the journal, three
+  made for the test (a positional history, an ordered journal, a log that expires entries not yet
+  projected), and their weaker forms. On 9 scenarios, with every hypothesis, without each one, without
+  any: 52,622,572 states compared, up to 60,000 per graph. The suite reads fewer; the longer test is
+  `#[ignore]`d;
+- every label the model can give to a step of these primitives is reached by a walk of the suite and
+  compared there: a test lists them, 73 patterns. Four of them, an append or a journal under an
+  authority that does not decide there, no reference design has: the test builds two;
+- 232 candidates, 40 at most of each of the six syntheses, to the end of their graphs: 35,287,683
+  states. All 30,234 candidates, to the end, would take hours and more memory than a desktop has;
+- fourteen changed declarations, at least one per primitive, are all seen.
+
+The list of the hypotheses that apply is the same on every candidate of the six syntheses (an
+`#[ignore]`d test; the suite reads four of them), with one known difference, recorded by its own test:
+with the failure `append_dedup_window` on, the answer of an append is always lost, no step reads
+`send_outcome_known`, and the library leaves it out where Rust lists it. No scenario of the catalogue
+sets that failure, and the graph does not depend on that hypothesis there. Slice 6 changes the reports.
+
+**Nothing differed on the way that needed a change in Rust.**
+
+**Lines of a declaration, against `model.rs`:**
+
+| Mechanism | Library | Rust |
+|---|---|---|
+| `read_check` | 11 | 33 |
+| `append`, and its window | 31 | 53 |
+| the journal | 25 | 55 |
+| the projector of the log | 4 | 12 |
+| the log's expiry | 11 | 12 |
+| the history relay | 13 | 31 |
+| the history's expiry | 11 | 14 |
+| the journal's projector | 4 | 12 |
+| the journal relay | 11 | 22 |
+| the journal's expiry | 11 | 13 |
+
+Rust also shares a late retry of 48 lines between the append and the journal.
+
+**Not compared:** as in slice 1, and the candidates of the six syntheses beyond the sample.
+
 ### Then
 
-2. `append`, `read_check`, the projector, the log's expiry; history and the journal, with their
-   relays, projector and expiries.
 3. `stage`, `release`, the resolver (see the first risk).
 4. Batches (a record that stops or holds a pass), id collisions.
 5. Names Rust does not know: steps, components, losses and premises become generic (Rust). Then

@@ -152,6 +152,7 @@ fn setup(n: usize) -> Setup {
         lost_acks: false,
         max_crashes: 0,
         active: None,
+        authority: None,
     }
 }
 
@@ -1016,4 +1017,187 @@ fn a_run_time_error_stops_the_run() {
     let mut out = Vec::new();
     l.successors(&l.initial(), &mut out);
     assert!(out.is_empty());
+}
+
+// ---------------------------------------------------------------- the store of the authority
+
+/// The test's library, with a step that asks the store of the authority, a step that writes
+/// there, and a variable of the authority's.
+fn with_authority() -> Value {
+    let mut lib = made_up();
+    lib["primitives"][3]["asks"] = json!("authority");
+    lib["state"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "stamp", "type": "item -> bool", "in": "authority" }));
+    lib["primitives"].as_array_mut().unwrap().push(json!({
+        "name": "stamp",
+        "operations": [{ "in": "authority", "do": ["stamp[self] = true"] }],
+        "label": "STAMP",
+        "text": { "unknown": "{label}, no answer" }
+    }));
+    lib
+}
+
+fn authority(n: usize, store: &str) -> Setup {
+    let mut st = setup(n);
+    st.authority = Some(store.into());
+    st
+}
+
+/// A step that asks `authority` is refused by the store the design's authority names, and only
+/// by it.
+#[test]
+fn a_step_asks_the_store_of_the_authority() {
+    let lib = library(&with_authority());
+    let d = design(vec![element("look", &[])]);
+    let refusal = "~item1: LOOK not there: refused, nothing done";
+    for (store, on_, refused) in [
+        ("line", "line_refuses", true),
+        ("line", "shelf_refuses", false),
+        ("shelf", "shelf_refuses", true),
+        ("shelf", "line_refuses", false),
+    ] {
+        let mut st = authority(1, store);
+        on(&mut st, &[on_]);
+        let l = lib.link(&d, &st).unwrap();
+        let all = labels(&l, &l.initial());
+        assert_eq!(
+            all.iter().any(|x| x == refusal),
+            refused,
+            "{store}, {on_}: {all:?}"
+        );
+        assert_eq!(all[0], "item1: LOOK not there");
+    }
+}
+
+/// An operation in `authority` loses its answer by the hypothesis of the store the authority
+/// names.
+#[test]
+fn an_operation_in_the_authority_follows_its_store() {
+    let lib = library(&with_authority());
+    let d = design(vec![element("stamp", &[])]);
+    let lost = "~item1: STAMP, no answer";
+    for (store, withdrawn, unknown) in [
+        ("line", "line_answers", true),
+        ("line", "shelf_answers", false),
+        ("shelf", "shelf_answers", true),
+    ] {
+        let mut st = authority(1, store);
+        withdraw(&mut st, &[withdrawn]);
+        let l = lib.link(&d, &st).unwrap();
+        let all = labels(&l, &l.initial());
+        assert_eq!(
+            all.iter().any(|x| x == lost),
+            unknown,
+            "{store}, {withdrawn}: {all:?}"
+        );
+        let s = after(&l, &l.initial(), "item1: STAMP");
+        assert_eq!(l.value(&s, "stamp", 0), 1);
+    }
+}
+
+/// The authority is a store of the library, given when a design that asks it is linked.
+#[test]
+fn the_authority_is_a_store_of_the_library() {
+    let lib = library(&with_authority());
+    let d = design(vec![element("look", &[])]);
+    let err = |st: &Setup| match lib.link(&d, st) {
+        Ok(_) => panic!("linked"),
+        Err(e) => e,
+    };
+    assert_eq!(
+        err(&authority(1, "attic")),
+        "the authority 'attic' is not a store of the library: it has shelf, line"
+    );
+    assert_eq!(
+        err(&setup(1)),
+        "look uses the store of the authority, and the design gives no authority"
+    );
+    // A design that does not ask it needs none.
+    assert!(
+        lib.link(&design(vec![element("tell", &[])]), &setup(1))
+            .is_ok()
+    );
+}
+
+#[test]
+fn authority_is_not_a_name_for_a_store() {
+    let mut lib = made_up();
+    lib["stores"][1]["name"] = json!("authority");
+    assert!(
+        refused(&lib)
+            .iter()
+            .any(|e| e == "stores[1].name: 'authority' has a meaning of its own"),
+        "{:?}",
+        refused(&lib)
+    );
+    let mut lib = with_authority();
+    lib["primitives"][4]["operations"][0]["do"] = json!(["told[self] = one"]);
+    assert!(
+        refused(&lib)
+            .iter()
+            .any(|e| e
+                == "primitives[4]: an operation in 'authority' writes 'told', which is in 'line'"),
+        "{:?}",
+        refused(&lib)
+    );
+}
+
+/// The hypotheses of the authority's store (its answer and its refusal), of an operation's own
+/// answer, and of an environment's guard through a derived value, are all listed.
+#[test]
+fn no_hypothesis_of_the_new_places_is_missed() {
+    let mut st = authority(2, "line");
+    st.max_crashes = 1;
+    on(&mut st, &["shelf_refuses", "line_refuses", "retries"]);
+    let has = |all: Vec<String>, h: &str| assert!(all.iter().any(|x| x == h), "{h}: {all:?}");
+    let not = |all: Vec<String>, h: &str| assert!(!all.iter().any(|x| x == h), "{h}: {all:?}");
+
+    // The authority's store answers by `line_answers`, not by `shelf_answers`.
+    let lib = library(&with_authority());
+    let stamp = design(vec![element("stamp", &[])]);
+    has(applying(&lib, &stamp, &st), "line_answers");
+    not(applying(&lib, &stamp, &st), "shelf_answers");
+    let mut shelf = st.clone();
+    shelf.authority = Some("shelf".into());
+    has(applying(&lib, &stamp, &shelf), "shelf_answers");
+
+    // The authority's store refuses by a hypothesis: through an operation in it, and through
+    // a step that asks it.
+    let mut v = with_authority();
+    v["stores"][1]["refuses"] = json!("line_refuses && !careful");
+    let lib = library(&v);
+    has(applying(&lib, &stamp, &st), "careful");
+    has(
+        applying(&lib, &design(vec![element("look", &[])]), &st),
+        "careful",
+    );
+    not(applying(&lib, &stamp, &shelf), "careful");
+
+    // An operation's own answer.
+    let mut v = with_authority();
+    v["primitives"][4]["operations"][0]["outcome_known"] = json!("careful");
+    let lib = library(&v);
+    has(applying(&lib, &stamp, &st), "careful");
+    not(applying(&lib, &stamp, &st), "line_answers");
+
+    // An environment's guard, through a derived value.
+    let mut v = made_up();
+    v["derived"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "fading", "value": "line_refuses || !careful" }));
+    v["environment"] = json!([{ "name": "fade", "guard": "fading && on_shelf[self]", "fair": false,
+        "operations": [{ "in": "shelf", "do": ["on_shelf[self] = false"] }], "label": "FADE" }]);
+    let lib = library(&v);
+    let put = design(vec![element("put", &[])]);
+    let mut quiet = setup(2);
+    quiet.max_crashes = 1;
+    has(applying(&lib, &put, &quiet), "careful");
+    // Nothing writes what the guard reads: the environment never acts.
+    not(
+        applying(&lib, &design(vec![element("tell", &[])]), &quiet),
+        "careful",
+    );
 }

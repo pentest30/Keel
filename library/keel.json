@@ -11,6 +11,8 @@
   ],
   "settings": [
     "decides_in_database",
+    "decides_in_broker",
+    "decides_in_journal",
     "dedup",
     "tracks_order",
     "per_key_order",
@@ -18,7 +20,9 @@
     "client_retries",
     "db_rollback",
     "broker_unavailable",
-    "dedup_expiry"
+    "dedup_expiry",
+    "journal_unavailable",
+    "append_dedup_window"
   ],
   "hypotheses": [
     "commit_replay_is_noop",
@@ -28,12 +32,14 @@
     "relay_marks_only_sent_rows",
     "relay_loses_only_in_outage",
     "consumer_dedup_kept",
-    "consumer_redelivers_failures"
+    "consumer_redelivers_failures",
+    "append_dedup_unbounded"
   ],
   "stores": [
     { "name": "database", "refuses": "db_rollback", "outcome_known": "commit_outcome_known" },
     { "name": "broker", "refuses": "broker_unavailable", "outcome_known": "send_outcome_known" },
-    { "name": "consumer_database", "refuses": "db_rollback" }
+    { "name": "consumer_database", "refuses": "db_rollback" },
+    { "name": "journal", "refuses": "journal_unavailable", "outcome_known": "send_outcome_known" }
   ],
   "state": [
     { "name": "authorized", "type": "op -> bool", "in": "authority" },
@@ -42,11 +48,17 @@
     { "name": "effect_in_db", "type": "op -> bool", "in": "database" },
     { "name": "row", "type": "op -> row", "in": "database", "note": "the outbox row" },
     { "name": "change", "type": "op -> bool", "in": "database", "note": "the change history" },
+    { "name": "history_ckpt", "type": "op -> bool", "in": "database", "note": "the history relay confirmed the change is published" },
+    { "name": "log", "type": "op -> bool", "in": "broker", "note": "the authoritative log entry" },
+    { "name": "journal_entry", "type": "op -> bool", "in": "journal" },
+    { "name": "journal_ckpt", "type": "op -> bool", "in": "journal", "note": "the journal relay confirmed the entry is published" },
+    { "name": "window_lapsed", "type": "op -> bool", "in": "authority", "note": "the deduplication window of the append, kept by the store of the authority: an append is made only under the broker's authority, a journal entry under the journal's" },
     { "name": "published", "type": "op -> count", "in": "broker" },
     { "name": "consumed", "type": "op -> count", "in": "broker" },
     { "name": "effects", "type": "op -> count", "in": "consumer_database" },
     { "name": "seen", "type": "op -> bool", "in": "consumer_database" },
     { "name": "applied", "type": "op -> count", "in": "facts", "note": "times the business transaction committed" },
+    { "name": "duplicate_record", "type": "op -> bool", "in": "facts", "note": "a second authoritative record of the same decision" },
     { "name": "stale_delivery", "type": "op -> bool", "in": "facts", "note": "published after a later decision of its aggregate, and the consumer applies it" },
     { "name": "last_applied", "type": "op -> bool", "in": "facts", "note": "the copy its aggregate's consumer applies last" }
   ],
@@ -58,7 +70,12 @@
       "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && published[f] == zero && row[f] != given_up)" },
     { "name": "earlier_pending", "for": "e in op",
       "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && row[f] == pending)" },
-    { "name": "seen_expires", "value": "dedup_expiry || !consumer_dedup_kept" }
+    { "name": "earlier_unrelayed_change", "for": "e in op",
+      "note": "a change of the same aggregate made before, whose publication the history relay has not checkpointed",
+      "value": "rank[e] != none && (exists f in op: f != e && key[f] == key[e] && rank[f] != none && rank[f] < rank[e] && change[f] && !history_ckpt[f])" },
+    { "name": "seen_expires", "value": "dedup_expiry || !consumer_dedup_kept" },
+    { "name": "append_window", "value": "append_dedup_window || !append_dedup_unbounded",
+      "note": "an append is deduplicated only within a window: declared, or not excluded" }
   ],
   "defs": [
     { "def": "authorize(e in op)", "do": [
@@ -73,6 +90,17 @@
     ] }
   ],
   "primitives": [
+    { "name": "read_check",
+      "note": "reads the authority's state outside any transaction; its verdict, kept in memory, is read by no later step",
+      "text": { "refused": "AUTHORIZE fails: the {decides_in_database ? 'database' : decides_in_broker ? 'broker' : 'journal'} does not answer" },
+      "cases": [
+        { "when": "available[self] >= quantity[self]",
+          "asks": "authority",
+          "label": "AUTHORIZE reads available={available[self]} ≥ {quantity[self]}: ok (no lock held)" },
+        { "asks": "authority",
+          "do": ["request[self] = rejected"],
+          "label": "AUTHORIZE reads available={available[self]} < {quantity[self]}: rejected" }
+      ] },
     { "name": "db_commit",
       "params": ["check", "effect", "outbox", "history", "swallows_errors"],
       "text": { "refused": "DB_COMMIT rolls back (nothing persisted)" },
@@ -102,6 +130,57 @@
           ],
           "label": "{id_done[self] ? 'DB_COMMIT replayed: ' : ''}DB_COMMIT commits [{done}]",
           "text": { "unknown": "{label}, but the handler sees a failure (response lost)" } }
+      ] },
+    { "name": "append",
+      "params": ["expected_version"],
+      "note": "the log deduplicates by operation id. After its window, a guarded append finds the same id at the position it names, an unguarded one is written again",
+      "text": { "refused": "APPEND fails: broker unavailable" },
+      "cases": [
+        { "when": "(log[self] || (decides_in_broker && authorized[self])) && window_lapsed[self] && expected_version",
+          "asks": "broker",
+          "label": "APPEND retry after the dedup window: same event id at the expected position -> idempotent" },
+        { "when": "(log[self] || (decides_in_broker && authorized[self])) && window_lapsed[self]",
+          "operations": [{ "in": "broker", "do": ["duplicate_record[self] = true", "publish(self)"],
+            "outcome_known": "false" }],
+          "label": "APPEND retry after the dedup window: appended again [second record]",
+          "text": { "unknown": "{label}, response to client lost" } },
+        { "when": "log[self] || (decides_in_broker && authorized[self])",
+          "asks": "broker",
+          "label": "APPEND deduplicated by operation id" },
+        { "when": "expected_version && available[self] < quantity[self]",
+          "asks": "broker",
+          "do": ["request[self] = rejected"],
+          "label": "APPEND rejected: expected-version guard failed (available={available[self]} < {quantity[self]})" },
+        { "operations": [{ "in": "broker",
+            "do": ["if decides_in_broker: authorize(self)", "log[self] = true", "publish(self)"],
+            "outcome_known": "!append_dedup_window && append_dedup_unbounded && send_outcome_known" }],
+          "label": "APPEND accepted [{decides_in_broker ? 'A, ' : ''}P, log entry]",
+          "text": { "unknown": "{label}, response to client lost" } }
+      ] },
+    { "name": "journal",
+      "params": ["expected_version"],
+      "note": "an independent journal, not visible to consumers. It deduplicates as the log does",
+      "text": { "refused": "JOURNAL append fails: journal unavailable" },
+      "cases": [
+        { "when": "(journal_entry[self] || (decides_in_journal && authorized[self])) && window_lapsed[self] && expected_version",
+          "asks": "journal",
+          "label": "JOURNAL retry after the dedup window: same event id at the expected position -> idempotent" },
+        { "when": "(journal_entry[self] || (decides_in_journal && authorized[self])) && window_lapsed[self]",
+          "operations": [{ "in": "journal", "do": ["duplicate_record[self] = true"], "outcome_known": "false" }],
+          "label": "JOURNAL retry after the dedup window: appended again [second record]",
+          "text": { "unknown": "{label}, response to client lost" } },
+        { "when": "journal_entry[self] || (decides_in_journal && authorized[self])",
+          "asks": "journal",
+          "label": "JOURNAL append deduplicated by operation id" },
+        { "when": "expected_version && available[self] < quantity[self]",
+          "asks": "journal",
+          "do": ["request[self] = rejected"],
+          "label": "JOURNAL append rejected: expected-version guard failed (available={available[self]} < {quantity[self]})" },
+        { "operations": [{ "in": "journal",
+            "do": ["journal_entry[self] = true", "if decides_in_journal: authorize(self)"],
+            "outcome_known": "!append_dedup_window && append_dedup_unbounded && send_outcome_known" }],
+          "label": "JOURNAL append accepted [{decides_in_journal ? 'A, ' : ''}journal entry]",
+          "text": { "unknown": "{label}, response to client lost" } }
       ] },
     { "name": "publish",
       "operations": [{ "in": "broker", "do": ["publish(self)"] }],
@@ -149,6 +228,71 @@
           ],
           "label": "RELAY outbox row -> broker, ACK received [P]; the range it marks sent also covers {f}'s row, never sent" }
       ] },
+    { "name": "projector",
+      "guard": "log[self] && !effect_in_db[self]",
+      "operations": [{ "in": "database", "do": ["effect_in_db[self] = true", "applied[self] = more(applied[self])"] }],
+      "label": "PROJECT log entry -> database [D] + checkpoint" },
+    { "name": "log_expiry",
+      "params": ["require_projected"],
+      "outcomes": [
+        { "when": "log[self] && effect_in_db[self]",
+          "operations": [{ "in": "broker", "do": ["log[self] = false"] }],
+          "label": "EXPIRE projected log entry" },
+        { "when": "!require_projected && log[self] && !effect_in_db[self]",
+          "loses": "expiry_before_done",
+          "operations": [{ "in": "broker", "do": ["log[self] = false"] }],
+          "label": "EXPIRE UNPROJECTED log entry" }
+      ] },
+    { "name": "history_relay",
+      "params": ["ordered", "positional"],
+      "note": "reconstructs the event from the retained change history; positional: one recorded position per aggregate",
+      "let": ["let held = positional && earlier_unrelayed_change[self]"],
+      "guard": "change[self] && !history_ckpt[self] && !(ordered && earlier_unpublished[self]) && !(held && published[self] > zero)",
+      "text": { "cut": {
+        "lost_ack": "RECONSTRUCT from history + RELAY, ACK lost",
+        "crash": "RECONSTRUCT from history + RELAY, relay crashes before its checkpoint" } },
+      "operations": [
+        { "in": "broker", "do": ["publish(self)"] },
+        { "in": "database", "do": ["if !held: history_ckpt[self] = true"] }
+      ],
+      "label": "{held ? 'RECONSTRUCT + RELAY, ACK received; position held at an earlier change [P]' : 'RECONSTRUCT from history + RELAY, ACK received [P]'}" },
+    { "name": "history_expiry",
+      "params": ["require_published"],
+      "outcomes": [
+        { "when": "change[self] && history_ckpt[self]",
+          "operations": [{ "in": "database", "do": ["change[self] = false"] }],
+          "label": "EXPIRE published change history" },
+        { "when": "!require_published && change[self] && !history_ckpt[self]",
+          "loses": "expiry_before_done",
+          "operations": [{ "in": "database", "do": ["change[self] = false"] }],
+          "label": "EXPIRE UNPUBLISHED change history" }
+      ] },
+    { "name": "journal_projector",
+      "guard": "journal_entry[self] && !effect_in_db[self]",
+      "operations": [{ "in": "database", "do": ["effect_in_db[self] = true", "applied[self] = more(applied[self])"] }],
+      "label": "PROJECT journal entry -> database [D] + checkpoint" },
+    { "name": "journal_relay",
+      "params": ["ordered", "after_projection"],
+      "guard": "journal_entry[self] && !journal_ckpt[self] && (effect_in_db[self] || !after_projection) && !(ordered && earlier_unpublished[self])",
+      "text": { "cut": {
+        "lost_ack": "RELAY journal entry -> broker, ACK lost (no checkpoint)",
+        "crash": "RELAY journal entry -> broker, relay crashes before its checkpoint" } },
+      "operations": [
+        { "in": "broker", "do": ["publish(self)"] },
+        { "in": "journal", "do": ["journal_ckpt[self] = true"] }
+      ],
+      "label": "RELAY journal entry -> broker, ACK received [P]" },
+    { "name": "journal_expiry",
+      "params": ["require_done"],
+      "outcomes": [
+        { "when": "journal_entry[self] && effect_in_db[self] && journal_ckpt[self]",
+          "operations": [{ "in": "journal", "do": ["journal_entry[self] = false"] }],
+          "label": "EXPIRE projected and published journal entry" },
+        { "when": "!require_done && journal_entry[self] && !(effect_in_db[self] && journal_ckpt[self])",
+          "loses": "expiry_before_done",
+          "operations": [{ "in": "journal", "do": ["journal_entry[self] = false"] }],
+          "label": "EXPIRE UNFINISHED journal entry" }
+      ] },
     { "name": "outbox_cleanup",
       "params": ["require_sent"],
       "outcomes": [
@@ -185,6 +329,11 @@
     ]
   },
   "environment": [
+    { "name": "append_window",
+      "guard": "append_window && (log[self] || journal_entry[self]) && !window_lapsed[self] && request[self] != completed",
+      "fair": false,
+      "operations": [{ "in": "authority", "do": ["window_lapsed[self] = true"] }],
+      "label": "append dedup window lapses" },
     { "name": "dedup_retention",
       "guard": "seen_expires && seen[self]",
       "fair": false,

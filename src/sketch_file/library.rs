@@ -129,6 +129,10 @@ pub(crate) struct Write {
     pub act: Vec<CStmt>,
 }
 
+/// The store of an operation, or the one a step asks, when it is `authority`: the store the
+/// design's authority names, known when a design is linked.
+pub(crate) const AUTHORITY: usize = usize::MAX;
+
 #[derive(Clone, Debug)]
 pub(crate) struct Operation {
     pub store: usize,
@@ -989,6 +993,9 @@ impl Compiler<'_> {
         };
         let store = |c: &mut Self, o: &Map<String, Value>, path: &str, key: &str| {
             let s = c.str_of(o, path, key)?;
+            if s == "authority" {
+                return Some(AUTHORITY);
+            }
             let k = stores.iter().position(|x| x == s);
             if k.is_none() {
                 c.error(at(path, key), format!("unknown store '{s}'"));
@@ -1323,7 +1330,11 @@ impl Compiler<'_> {
                                 match place(v) {
                                     Place::Store(k) if k != op.store => errs.push(format!(
                                         "an operation in '{}' writes '{name}', which is in '{}'",
-                                        stores.get(op.store).map_or("?", String::as_str),
+                                        if op.store == AUTHORITY {
+                                            "authority"
+                                        } else {
+                                            stores.get(op.store).map_or("?", String::as_str)
+                                        },
                                         stores.get(k).map_or("?", String::as_str),
                                     )),
                                     Place::Engine => errs.push(format!(

@@ -15,7 +15,9 @@
 
 use super::Setup;
 use crate::sketch_file::ir::{Cmp as Order, *};
-use crate::sketch_file::library::{Compiled, Element, Operation, Outcome, Place, Reaction, Then};
+use crate::sketch_file::library::{
+    AUTHORITY, Compiled, Element, Operation, Outcome, Place, Reaction, Then,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An element of the design, and its parameters.
@@ -54,15 +56,18 @@ struct Reader<'a> {
     /// A fact is being written: a condition whose value is known reads nothing.
     fact: bool,
     more: bool,
+    /// The store of the authority, when the design gives one.
+    authority: Option<usize>,
 }
 
 pub(super) fn hypotheses(
     c: &Compiled,
     setup: &Setup,
+    authority: Option<usize>,
     steps: &[Used],
     workers: &[Used],
     consumer: &[Used],
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, Vec<bool>) {
     let mut holes = vec![Some(0); c.sk.holes.len()];
     for (n, h) in &c.settings {
         holes[*h] = setup.settings.get(n).map(|&v| u8::from(v));
@@ -79,8 +84,10 @@ pub(super) fn hypotheses(
         of: BTreeSet::new(),
         fact: false,
         more: true,
+        authority,
     };
     let none = BTreeMap::new();
+    let mut acts = vec![false; c.environment.len()];
     // What acts writes, and what is written lets other elements act.
     while std::mem::take(&mut r.more) {
         for (e, params) in steps {
@@ -89,16 +96,20 @@ pub(super) fn hypotheses(
         for (e, params) in workers.iter().chain(consumer) {
             r.element(e, params, false);
         }
-        for e in c.client.iter().chain(&c.environment) {
+        for e in &c.client {
             r.element(e, &none, false);
+        }
+        for (k, e) in c.environment.iter().enumerate() {
+            acts[k] |= r.element(e, &none, false);
         }
     }
     let name = |(n, h): &(String, usize)| r.of.contains(h).then(|| n.clone());
-    c.hypotheses.iter().filter_map(name).collect()
+    (c.hypotheses.iter().filter_map(name).collect(), acts)
 }
 
-impl Reader<'_> {
-    fn element(&mut self, e: &Element, params: &BTreeMap<String, bool>, program: bool) {
+impl<'a> Reader<'a> {
+    /// Returns whether the element can act.
+    fn element(&mut self, e: &Element, params: &BTreeMap<String, bool>, program: bool) -> bool {
         for (n, h) in &e.params {
             self.holes[*h] = Some(u8::from(params.get(n).copied().unwrap_or(false)));
         }
@@ -108,7 +119,7 @@ impl Reader<'_> {
             self.lets[*k] = self.expr(x);
         }
         let Some(guard) = self.condition(&e.guard) else {
-            return;
+            return false;
         };
         self.of.extend(guard);
         for case in &e.cases {
@@ -129,6 +140,7 @@ impl Reader<'_> {
                 break;
             }
         }
+        true
     }
 
     fn outcome(&mut self, o: &Outcome, program: bool) {
@@ -138,8 +150,8 @@ impl Reader<'_> {
             wrote = self.operation(x);
         }
         let Some(first) = o.operations.first() else {
-            if let Some(store) = o.asks {
-                self.condition_of(&self.c.stores[store].refuses);
+            if let Some(store) = o.asks.and_then(|k| self.store(k)) {
+                self.condition_of(&store.refuses);
             }
             return;
         };
@@ -149,9 +161,21 @@ impl Reader<'_> {
         }
         // The outcome of the last operation, for a program that stops on an error.
         if let (true, true, true, Some(last)) = (program, stops, wrote, o.operations.last()) {
-            let store = &self.c.stores[last.store];
+            let Some(store) = self.store(last.store) else {
+                return;
+            };
             let own = &last.outcome_known;
             self.condition_of(own.as_ref().map_or(&store.outcome_known, |_| own));
+        }
+    }
+
+    /// The store `k` names: the authority's for `authority`, none when the design gives no
+    /// authority. Linking then refuses the design if an element that can act uses it.
+    fn store(&self, k: usize) -> Option<&'a crate::sketch_file::library::Store> {
+        let c: &'a Compiled = self.c;
+        match k {
+            AUTHORITY => self.authority.map(|a| &c.stores[a]),
+            k => Some(&c.stores[k]),
         }
     }
 
@@ -176,7 +200,9 @@ impl Reader<'_> {
 
     /// When the store refuses the operation.
     fn refusal(&mut self, x: &Operation) {
-        let store = &self.c.stores[x.store];
+        let Some(store) = self.store(x.store) else {
+            return;
+        };
         self.condition_of(x.refuses.as_ref().map_or(&store.refuses, |_| &x.refuses));
     }
 
